@@ -184,7 +184,7 @@ fieldset { border: 0; display: grid; gap: 10px; min-width: 0; } legend { margin-
 .stage video { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .overlay { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .cap { position: absolute; left: 7%; right: 7%; text-align: center; transform: translateY(-50%); text-wrap: balance; paint-order: stroke fill; }
-.cap span { position: relative; display: inline-block; white-space: pre; transform-origin: 50% 60%; } .cap span b { position: relative; font-weight: inherit; }
+.cap span { position: relative; display: inline-block; white-space: pre; transform-origin: 50% 60%; } .cap span b { position: relative; isolation: isolate; font-weight: inherit; }
 .cap span i { position: absolute; }
 .cap s { position: absolute; } .cap span em { position: absolute; left: 0; top: 0; font-style: normal; white-space: pre; }
 [data-grip] { pointer-events: auto; cursor: grab; touch-action: none; user-select: none; } [data-grip]:hover { outline: 1.5px dashed rgba(255, 255, 255, .7); outline-offset: 4px; } [data-grip]:active { cursor: grabbing; }
@@ -302,3 +302,6 @@ dialog footer { display: flex; justify-content: space-between; align-items: cent
 .words .em { font-style: normal; font-size: .85em; margin-left: 2px; }
 .faces { display: grid; grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)); gap: 6px; } .faces button { padding: 8px; border: 2px solid transparent; border-radius: var(--r-s); background: var(--raise); cursor: pointer; } .faces button:hover { background: var(--well); } .faces [aria-pressed=true] { border-color: var(--accent); } .faces img { display: block; width: 100%; aspect-ratio: 1; }
 .more { position: relative; } .more summary { list-style: none; } .more summary::-webkit-details-marker { display: none; } .more > div { position: absolute; z-index: 9; right: 0; bottom: calc(100% + 6px); min-width: 170px; display: grid; padding: 6px; border-radius: 12px; background: var(--raise); box-shadow: 0 14px 34px -12px var(--shade); } .head .more > div { bottom: auto; top: calc(100% + 6px); } .more a { padding: 9px 12px; border-radius: 8px; color: inherit; text-decoration: none; } .more a:hover { background: var(--well); }
+.local { display: grid; gap: 8px; } .local li { display: flex; gap: 12px; align-items: center; padding: 11px 13px; border-radius: var(--r-s); background: var(--raise); } .local li > span { flex: 1; min-width: 0; } .local b { display: block; font-weight: 600; } .local small { color: var(--dim); font-size: 13px; } .local em { font-style: normal; font-size: 13px; color: var(--dim); text-align: right; } .local .on > .icon { color: var(--value); }
+.wordbar select { width: auto; min-height: 38px; }
+.monitor .playpad, .media .playpad { place-content: end start; padding: 12px; } .monitor .playpad span, .media .playpad span { width: 50px; height: 50px; } /* in the corner, so that it does not cover the subtitles */

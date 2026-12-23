@@ -63,7 +63,7 @@ def _cpu() -> str:
 
 
 def text(versions: dict[str, str], device: str) -> str:
-    from . import store
+    from . import brain, store
     s = config.load_settings().model_dump()
     s["llm_api_key"] = "saved" if s["llm_api_key"] else ""
     s["llm_base_url"] = re.sub(r"//[^/@]*@", "//", s["llm_base_url"])
@@ -74,7 +74,7 @@ def text(versions: dict[str, str], device: str) -> str:
              f"System: {platform.platform()}", f"Processor: {_cpu()}, {os.cpu_count()} threads",
              f"Memory: {m[0] / gb:.1f} GB free of {m[1] / gb:.1f}" if m else "Memory: unknown",
              f"Disk: {free_disk(config.DATA) / gb:.1f} GB free in {config.DATA}, {free_disk(config.MODELS) / gb:.1f} in {config.MODELS}",
-             f"Transcribing on: {device}", f"deno: {shutil.which('deno') or 'missing'}", "", "Settings:", *(f"  {k}: {v}" for k, v in s.items() if v != ""), "", "Projects:"]
+             f"Transcribing on: {device}", f"Local models: {', '.join(k for k, v in brain.ready().items() if v) or 'none yet'}", f"deno: {shutil.which('deno') or 'missing'}", "", "Settings:", *(f"  {k}: {v}" for k, v in s.items() if v != ""), "", "Projects:"]
     for p in store.all_projects():
         done = sum(c.render.status == "done" for c in p.clips)
         lines.append(f"  {p.id} {p.status}/{p.stage} {p.source.duration:.0f}s {p.source.width}x{p.source.height}, {done} of {len(p.clips)} clips rendered {p.error}".rstrip())

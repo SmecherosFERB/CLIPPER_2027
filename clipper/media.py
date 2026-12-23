@@ -10,11 +10,12 @@ import shutil
 import subprocess
 import sys
 import threading
+import uuid
 from pathlib import Path
 
 import numpy as np
 
-from .config import swap
+from .config import TMP, swap
 from .safe import Watch, explain_exit
 
 log = logging.getLogger("clipper")
@@ -206,6 +207,23 @@ def read_wav(path: Path, start: float = 0, end: float | None = None) -> np.ndarr
 def filter_path(p: Path) -> str:
     """The path inside an ffmpeg filter argument (including "C:" on Windows)."""
     return "'" + str(p).replace("\\", "/").replace("'", "'\\\\\\''").replace(":", "\\:") + "'"
+
+
+@functools.cache
+def draws_sd_colors() -> bool:
+    """ffmpeg 6 and older mix the text colors with the matrix of SD video, so red comes out orange. Checked by drawing something red."""
+    f = TMP / f"red_{uuid.uuid4().hex}.ass"
+    f.write_text("[Script Info]\nScriptType: v4.00+\nPlayResX: 64\nPlayResY: 64\nYCbCr Matrix: TV.709\n[V4+ Styles]\nFormat: Name, PrimaryColour, BorderStyle, Outline, Alignment\n"
+                 "Style: A,&H000000FF,1,0,7\n[Events]\nFormat: Layer, Start, End, Style, Text\n"
+                 "Dialogue: 0,0:00:00.00,0:00:09.00,A,{\\pos(0,0)\\p1}m 0 0 l 64 0 64 64 0 64\n", "utf-8")
+    try:
+        y = quick(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=64x64:d=1,format=yuv420p", "-vf", f"setparams=colorspace=bt709:range=tv,ass={filter_path(f)}",
+                   "-frames:v", "1", "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"]).stdout
+        return len(y) > 2080 and y[2080] > 72  # red is 63 for HD and 81 for SD
+    except (OSError, MediaError, subprocess.SubprocessError):
+        return False
+    finally:
+        f.unlink(missing_ok=True)
 
 
 def thumbnail(src: Path, t: float, dst: Path, width: int = 480) -> None:

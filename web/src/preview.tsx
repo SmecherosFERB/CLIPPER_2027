@@ -36,12 +36,19 @@ const unit = (W: number, H: number) => Math.min(H, (W * 16) / 9) / 100;
 /** The text color of whoever is speaking. */
 const inkOf = (c: Recipe["captions"], sp: number) => (c.by_speaker ? [c.color, c.color2, c.color3][Math.max(0, sp) % 3] : c.color);
 
-function Title({ x, text, from, to, t, upper, W, H, move, tap }: { x: Titled; text: string; from: number; to: number; t: number; upper?: boolean; W: number; H: number; move?: (y: number) => void; tap?: () => void }) {
+/** Where the closing text goes: just above the subtitles if it would cover them. The same rule as end_height in captions.py. */
+function endHeight(r: Recipe, levels: number[], W: number, H: number) {
+  const u = unit(W, H), e = r.end, per = Math.max(10, Math.floor((W * 0.86 - (40 * u) / 19.2) / (e.size * u * 0.64)));
+  const need = ((r.captions.lines * r.captions.size * 0.62 + Math.min(3, Math.max(1, Math.ceil(e.text.trim().length / per))) * e.size * 0.75 + 1.4) * u) / H;
+  return levels.reduce((y, at) => (Math.abs(y - at) >= need ? y : at - need > 0.06 ? at - need : at + need), e.y);
+}
+
+function Title({ x, at, text, from, to, t, upper, W, H, move, tap }: { x: Titled; at?: number; text: string; from: number; to: number; t: number; upper?: boolean; W: number; H: number; move?: (y: number) => void; tap?: () => void }) {
   const { boot } = useStore(), u = unit(W, H), k = u / 19.2, fs = x.size * u;
   if (!x.enabled || !text.trim() || t < from || t >= to) return null;
   const dt = t - from, p = Math.min(1, dt / 0.14);
   const style: React.CSSProperties = {
-    top: `${x.y * 100}%`, fontFamily: `"${x.font}"`, fontSize: fs, lineHeight: boot.fonts.find((f) => f.name === x.font)?.line ?? 1.5, color: x.color, textTransform: upper ? "uppercase" : "none",
+    top: `${(at ?? x.y) * 100}%`, fontFamily: `"${x.font}"`, fontSize: fs, lineHeight: boot.fonts.find((f) => f.name === x.font)?.line ?? 1.5, color: x.color, textTransform: upper ? "uppercase" : "none",
     opacity: x.entrance === "none" ? 1 : Math.min(1, (to - t) / 0.16, x.entrance === "fade" ? dt / 0.22 : 1),
     transform: `translate(${x.entrance === "slide" ? -W * (1 - Math.min(1, dt / 0.26)) : 0}px, -50%) scale(${x.entrance === "pop" ? 0.88 + 0.12 * p : 1})`,
   };
@@ -85,9 +92,8 @@ function Caption({ r, g, end, t, W, H, move, tap }: { r: Recipe; g: Group; end: 
         if (!now && c.dim && ["highlight", "underline", "box", "glow"].includes(one)) s.opacity = 1 - c.dim;
         const said = within((t - w.s) / Math.max(0.01, w.e - w.s), 0, 1);
         return <span key={i} style={s}>
-          {one === "box" && now && <i style={{ background: c.accent, inset: `${-0.02 * fs}px ${-0.18 * fs}px`, borderRadius: 0.2 * fs }} />}
           {one === "glow" && now && <em style={{ color: c.accent, WebkitTextStroke: `${0.2 * fs}px ${c.accent}`, filter: `blur(${0.14 * fs}px)`, textShadow: "none" }}>{w.t}</em>}
-          <b>{w.t}</b>{one === "karaoke" && said > 0 && <em style={{ color: c.accent, clipPath: `inset(-20% ${100 - said * 100}% -20% ${said < 1 ? 0 : -20}%)` }}>{w.t}</em>}{" "}</span>;
+          <b>{one === "box" && now && <i style={{ zIndex: -1, background: c.accent, inset: `${-0.1 * fs}px ${-0.16 * fs}px`, borderRadius: 0.1 * fs }} />}{w.t}</b>{one === "karaoke" && said > 0 && <em style={{ color: c.accent, clipPath: `inset(-20% ${100 - said * 100}% -20% ${said < 1 ? 0 : -20}%)` }}>{w.t}</em>}{" "}</span>;
       })}
     </div>
   );
@@ -101,20 +107,22 @@ export function Overlay({ r, title, groups, stickers, t, length, W, H, logo, set
   const gi = groups.findIndex((g, i) => t >= g.words[0].s && t < Math.min(groups[i + 1]?.words[0].s ?? length, g.words[g.words.length - 1].e + 0.35)), g = groups[gi];
   const place: React.CSSProperties = b.logo_pos === "free" ? { left: `${b.logo_x * 100}%`, top: `${b.logo_y * 100}%`, transform: "translate(-50%,-50%)" }
     : { [b.logo_pos[0] === "t" ? "top" : "bottom"]: W * 0.045, [b.logo_pos[1] === "l" ? "left" : "right"]: W * 0.045 };
+  const from = Math.max(0, length - r.end.seconds), closing = r.end.enabled && r.end.text.trim() !== "" && t >= from;
+  const near = closing && c.enabled ? groups.filter((g, i) => Math.min(groups[i + 1]?.words[0].s ?? length, g.words[g.words.length - 1].e + 0.35) > from).map((g) => g.y ?? c.y) : [];
   const { fade_in: fi, fade_out: fo } = r.cuts;
   const dark = Math.max(fi ? 1 - t / Math.min(fi, length / 2) : 0, fo ? 1 - (length - t) / Math.min(fo, length / 2) : 0);
   return (
     <div className="overlay" aria-hidden>
       {logo && <img alt="" src={logo} draggable={false} style={{ position: "absolute", width: `${b.logo_size * 100}%`, opacity: b.logo_opacity, ...place }}
         {...grip(set && ((x, y) => set("brand", { logo_pos: "free", logo_x: within(x, 0, 1), logo_y: within(y, 0, 1) })), tap)} />}
-      {c.enabled && c.emoji && stickers.filter((s) => t >= s.a && t < s.b).map((s) => {
+      {c.enabled && c.emoji && !closing && stickers.filter((s) => t >= s.a && t < s.b).map((s) => {
         const p = Math.min(1, (t - s.a) / 0.24) - 1;
         return <img key={s.a} alt="" src={`/emoji/${s.file}`} style={{ position: "absolute", left: `${s.x * 100}%`, top: `${s.y * 100}%`, width: `${s.size * 100}%`, transform: `translate(-50%,-50%) scale(${1 + 2.2 * p ** 3 + 1.2 * p * p})` }} />;
       })}
       {b.progress && <div className="progressbar" style={{ background: b.progress_color, width: `${(t / Math.max(0.1, length)) * 100}%`, height: Math.max(1, (H * b.progress_height) / 100), [b.progress_pos]: 0 }} />}
       {c.enabled && g && <Caption key={gi} r={r} g={g} end={length} t={t} W={W} H={H} tap={tap} move={set && ((y) => set("captions", g.y === null ? { y } : { y, smart: false }))} />}
       <Title x={r.hook} text={title} from={0} to={r.hook.seconds || length + 1} t={t} upper={r.hook.uppercase} W={W} H={H} tap={tap} move={set && ((y) => set("hook", { y }))} />
-      <Title x={r.end} text={r.end.text} from={Math.max(0, length - r.end.seconds)} to={length + 1} t={t} W={W} H={H} tap={tap} move={set && ((y) => set("end", { y }))} />
+      <Title x={r.end} at={endHeight(r, near, W, H)} text={r.end.text} from={from} to={length + 1} t={t} W={W} H={H} tap={tap} move={set && ((y) => set("end", { y }))} />
       {b.handle.trim() && <div className="stamp" style={{ top: `${b.handle_y * 100}%`, fontSize: size }} {...grip(set && ((_, y) => set("brand", { handle_y: within(y, 0.03, 0.97) })), tap)}>{b.handle}</div>}
       {b.disclosure.trim() && t < 10 && <div className="stamp left" style={{ top: "4.5%", fontSize: size }}>{b.disclosure}</div>}
       {dark > 0 && <div className="fade" style={{ opacity: Math.min(1, dark) }} />}

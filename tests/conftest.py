@@ -21,6 +21,7 @@ def _no_downloads():
 
     def fetch(name):
         raise brain.Unavailable(name)
+    fetch.real = brain.fetch
     brain.fetch = fetch
 
 

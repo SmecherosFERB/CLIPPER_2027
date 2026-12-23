@@ -17,12 +17,12 @@ import numpy as np
 
 from . import brain, effects, fonts
 from . import lexicon as lx
-from .captions import build_ass, build_srt, ink, keyword, level, shown, split, stickers
+from .captions import build_ass, build_srt, for_sd, ink, keyword, level, shown, split, stickers
 from .compose import Compositor, planes
 from .config import LIBRARY, load_settings, swap
 from .framing import build, cached, moments, output_size
 from .look import NEUTRAL, BadLut, hdr_to_sdr, look_filter, lut_file, lut_filter, measure
-from .media import Cancelled, MediaError, encoder_args, filter_path, last_line, probe, quick, seek_opts
+from .media import Cancelled, MediaError, draws_sd_colors, encoder_args, filter_path, last_line, probe, quick, seek_opts
 from .models import Clip, HookTitle, Recipe, Source
 from .safe import Watch, explain_exit, need_disk
 from .signals import voice
@@ -194,7 +194,7 @@ def preview(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str) -> dic
     gs = split(tl.words(clip, r.cuts.remove_fillers), st, W, H)
     sm = seams(pl, tl) if st.smart else []
     return pl | dict(keep=tl.keep, length=round(tl.duration, 3), width=W, height=H, auto=auto_look(folder, src, clip, r),
-                     stickers=stickers(gs, tl.duration, W, H, st, sm), groups=[
+                     stickers=stickers(gs, tl.duration, W, H, st, sm, r.end), groups=[
         dict(y=level(g[0]["s"], st, sm) if sm else None, color=ink(st, g[0]["sp"]),
              words=[dict(s=w["s"], e=w["e"], t=shown(w["t"], st, censor), key=keyword(w["t"])) for w in g]) for g in gs])
 
@@ -389,11 +389,15 @@ def _worth(img: np.ndarray, W: int, H: int) -> float:
     return float(cv2.Laplacian(y, cv2.CV_32F).var()) ** .5 * max(.2, 1 - abs(float(y.mean()) - 115) / 130)
 
 
+def _write_ass(f: Path, text: str) -> None:
+    f.write_text(for_sd(text) if draws_sd_colors() else text, "utf-8")
+
+
 def _cover(img: np.ndarray, W: int, H: int, clip: Clip, r: Recipe, where: Path, ass: Path, out: Path, y: float) -> None:
     """The cover picture: the chosen frame + the title, larger and in the part that no app hides."""
     big = r.hook.model_copy(update=dict(enabled=True, seconds=0, entrance="none", size=min(7, r.hook.size * 1.35), y=y))
-    ass.write_text(build_ass([], 1, W, H, r.captions.model_copy(update=dict(enabled=False)), HookTitle.model_validate(big.model_dump()), clip.title,
-                             r.brand.model_copy(update=dict(disclosure="")), False), "utf-8")
+    _write_ass(ass, build_ass([], 1, W, H, r.captions.model_copy(update=dict(enabled=False)), HookTitle.model_validate(big.model_dump()), clip.title,
+                             r.brand.model_copy(update=dict(disclosure="")), False))
     p = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{W}x{H}", "-i", "-",
                         "-vf", f"setparams=colorspace=bt709:range=tv,ass={filter_path(ass)}:fontsdir={filter_path(where)},"
                                "scale=in_color_matrix=bt709:in_range=tv:out_color_matrix=bt601:out_range=pc,format=yuvj420p",
@@ -441,7 +445,7 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     ass = folder / "cache" / f"{stem}.ass"
     ass.parent.mkdir(exist_ok=True)
     sm = seams(pl, tl) if r.captions.smart else []
-    ass.write_text(build_ass(words, tl.duration, W, H, r.captions, r.hook, clip.title, r.brand, r.audio.censor != "off", sm, r.end), "utf-8")
+    _write_ass(ass, build_ass(words, tl.duration, W, H, r.captions, r.hook, clip.title, r.brand, r.audio.censor != "off", sm, r.end))
     if not aspect:
         (out_dir / f"{clip.id}.srt").write_text(build_srt(words), "utf-8")
     look = look_filter(r.look, auto_look(folder, src, clip, r))
@@ -480,7 +484,7 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     cmd += ["-filter_complex", f"{vf};{graph}", "-map", "[v]", "-map", f"[{label}]", *enc, "-pix_fmt", "yuv420p",
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-g", str(int(fps * 2)),
             "-c:a", "aac", "-b:a", f"{r.export.audio_kbps}k", "-ar", "48000", "-t", f"{n_out / fps:.4f}", "-movflags", "+faststart", str(tmp)]
-    icons = stickers(split(words, r.captions, W, H), tl.duration, W, H, r.captions, sm)
+    icons = stickers(split(words, r.captions, W, H), tl.duration, W, H, r.captions, sm, r.end)
     comp = Compositor(pl, W, H, r, beats, icons)  # before the processes: if it fails, nothing stays running
     d = subprocess.Popen(dec, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
     e = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)

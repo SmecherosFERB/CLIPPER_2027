@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 
+import numpy as np
+
 from . import annotate, fonts
 from . import lexicon as lx
 from .models import Brand, Captions, End, HookTitle
@@ -21,6 +23,19 @@ def _face(font: str) -> tuple[str, int]:
 def col(hexa: str, alpha: int = 0) -> str:
     r, g, b = hexa[1:3], hexa[3:5], hexa[5:7]
     return f"&H{alpha:02X}{b}{g}{r}".upper()
+
+
+def for_sd(ass: str) -> str:
+    """The same subtitles with colors that look right after an old ffmpeg converts them with the wrong matrix."""
+    to_709 = np.array([[.2126, .7152, .0722], [-.1146, -.3854, .5], [.5, -.4542, -.0458]])
+    to_601 = np.array([[.299, .587, .114], [-.168736, -.331264, .5], [.5, -.418688, -.081312]])
+    m = np.linalg.inv(to_601) @ to_709
+
+    def swap(x: re.Match) -> str:
+        rgb = m @ [int(x[2][k:k + 2], 16) for k in (4, 2, 0)]
+        r, g, b = (int(v) for v in np.clip(np.rint(rgb), 0, 255))
+        return f"{x[1]}{b:02X}{g:02X}{r:02X}"
+    return re.sub(r"(&H[0-9A-F]{2})([0-9A-F]{6})\b", swap, ass)
 
 
 def esc(t: str) -> str:
@@ -90,6 +105,9 @@ def build_ass(words: list[dict], dur: float, W: int, H: int, st: Captions, hook:
         # BorderStyle 4 = one panel behind all the lines; the text itself is drawn by the layers above
         f"Style: Plate,{cap},{col(st.color, 255)},{col(st.color, 255)},{col(st.outline, 255)},{col(st.plate_color, round(255 * (1 - st.plate_opacity)))},"
         f"{bold},0,0,0,100,100,{st.spacing * k:.1f},0,4,0,{fs * .32:.1f},5,{mx},{mx},0,1",
+        # BorderStyle 3 = a rectangle behind the text; here only the spoken word shows its own
+        f"Style: Box,{cap},{col(st.accent)},{col(st.accent)},{col(st.accent)},{col(st.accent)},"
+        f"{bold},0,0,0,100,100,{st.spacing * k:.1f},0,3,1,0,5,{mx},{mx},0,1",
         f"Style: Small,Inter,{ass_size('Inter', 1.7 * unit):.1f},{col('#FFFFFF', 20)},{col('#FFFFFF')},{col('#000000', 90)},{col('#000000', 120)},"
         f"-1,0,0,0,100,100,0,0,1,{2.5 * k:.1f},0,5,{mx},{mx},0,1"]
     ev: list[str] = []
@@ -105,7 +123,10 @@ def build_ass(words: list[dict], dur: float, W: int, H: int, st: Captions, hook:
         _title(add, "Hook", hook, title, 0, dur if hook.seconds == 0 else min(dur, hook.seconds), W, H, unit, k, mx, hook.uppercase)
     if end and end.enabled and end.text.strip():
         head.append(_title_style("End", end, unit, k, mx))
-        _title(add, "End", end, end.text, max(0, dur - end.seconds), dur, W, H, unit, k, mx)
+        a = max(0, dur - end.seconds)
+        gs = split(words, st, W, H) if st.enabled else []
+        near = [level(g[0]["s"], st, seams) for g, b in zip(gs, ends(gs, dur)) if b > a]
+        _title(add, "End", end, end.text, a, dur, W, H, unit, k, mx, at=end_height(end, st, near, W, H))
     if brand.handle.strip():
         add(4, 0, dur, "Small", f"{{\\pos({W // 2},{int(brand.handle_y * H)})}}" + esc(brand.handle.strip()))
     if brand.disclosure.strip():
@@ -122,10 +143,24 @@ def _title_style(name: str, t: HookTitle | End, unit: float, k: float, mx: int) 
             f"{bold},0,0,0,100,100,0,0,{kind},5,{mx},{mx},0,1")
 
 
-def _title(add, style: str, t: HookTitle | End, text: str, a: float, b: float, W, H, unit, k, mx, upper=False) -> None:
+def per_line(t: HookTitle | End, W: int, unit: float) -> int:
+    return max(10, int((W - 2 * int(W * .07) - 40 * unit / 19.2) / (t.size * unit * .64)))
+
+
+def end_height(end: End, st: Captions, levels: list[float], W: int, H: int) -> float:
+    """Where the closing text goes: where it was asked to, or just above the subtitles if it would cover them. Same rule in preview.tsx."""
+    unit, y = min(H, W * 16 / 9) / 100, end.y
+    need = (st.lines * st.size * .62 + len(balance(end.text.strip(), per_line(end, W, unit))) * end.size * .75 + 1.4) * unit / H
+    for at in levels:
+        if abs(y - at) < need:
+            y = at - need if at - need > .06 else at + need
+    return y
+
+
+def _title(add, style: str, t: HookTitle | End, text: str, a: float, b: float, W, H, unit, k, mx, upper=False, at: float | None = None) -> None:
     text = text.strip().upper() if upper else text.strip()
-    lines = balance(esc(text), max(10, int((W - 2 * mx - 40 * k) / (t.size * unit * .64))))
-    x, y = W // 2, int(t.y * H)
+    lines = balance(esc(text), per_line(t, W, unit))
+    x, y = W // 2, int((t.y if at is None else at) * H)
     pos = f"\\pos({x},{y})"
     go = {"none": pos, "fade": pos + "\\fad(220,160)", "pop": pos + "\\fad(0,160)\\fscx88\\fscy88\\t(0,140,\\fscx100\\fscy100)",
           "slide": f"\\move({x - W},{y},{x},{y},0,260)\\fad(0,160)"}[t.entrance]
@@ -152,13 +187,16 @@ def level(a: float, st: Captions, seams) -> float:
     return next((v for s0, s1, v in seams if s0 <= a + .05 < s1), st.y)
 
 
-def stickers(gs: list[list[dict]], dur: float, W: int, H: int, st: Captions, seams=()) -> list[dict]:
-    """The emoji: when, which and where. x, y = center and size = width, all as a share of the frame width or height."""
+def stickers(gs: list[list[dict]], dur: float, W: int, H: int, st: Captions, seams=(), end: End | None = None) -> list[dict]:
+    """The emoji: when, which and where. x, y = center and size = width, all as a share of the frame width or height.
+    They make room for the closing text."""
     if not (st.enabled and st.emoji):
         return []
     unit = min(H, W * 16 / 9) / 100
     fs, size = st.size * unit, st.size * unit * st.emoji_size
     line = max_chars(st, W, H) / st.lines
+    if end and end.enabled and end.text.strip():
+        dur = max(0, dur - end.seconds)
     out: list[dict] = []
     for g, b in zip(gs, ends(gs, dur)):
         w = next((w for w in g if w.get("em") in annotate.catalog()), None)
@@ -169,6 +207,8 @@ def stickers(gs: list[list[dict]], dur: float, W: int, H: int, st: Captions, sea
         y = level(g[0]["s"], st, seams) * H + (far if st.emoji_pos == "below" else -far)
         x = {"center": W / 2, "left": W * .07 + size / 2, "right": W * .93 - size / 2}[st.align]
         a = w["s"]
+        if a > dur - .3:
+            continue
         if out and a < out[-1]["b"]:
             out[-1]["b"] = round(a, 3)
         out.append(dict(a=round(a, 3), b=round(min(dur, max(b, a + .9)), 3), em=w["em"], file=annotate.catalog()[w["em"]][0],
@@ -235,9 +275,12 @@ def _caption_events(add, words, dur, W, H, st, fs, k, mx, censor, seams):
                 row.append(word if here or not st.dim else f"{{{dim}}}{word}{{\\alpha&H00&}}")
                 if st.animation in ("box", "glow"):  # the same text, invisible, with a thick outline only on the active word
                     under.append(f"{{\\alpha&H00&}}{t}{{\\alpha&HFF&}}" if here else t)
-            if under:
-                soft = f"\\bord{fs * .1:.1f}\\blur{fs * .14:.1f}" if st.animation == "glow" else f"\\bord{fs * .2:.1f}"
-                add(1, t0, t1, "Cap", f"{{{lead}\\alpha&HFF&\\shad0{soft}\\3c{acc}\\c{acc}}}" + " ".join(under))
+            if under and st.animation == "glow":
+                add(1, t0, t1, "Cap", f"{{{lead}\\alpha&HFF&\\shad0\\bord{fs * .1:.1f}\\blur{fs * .14:.1f}\\3c{acc}\\c{acc}}}" + " ".join(under))
+            elif under:  # rectangles from wide and low to narrow and tall: together, one with round corners
+                for q in range(6):
+                    turn = np.pi / 2 * q / 5
+                    add(1, t0, t1, "Box", f"{{{lead}\\alpha&HFF&\\xbord{fs * (.06 + .1 * np.cos(turn)):.1f}\\ybord{fs * .1 * np.sin(turn):.1f}}}" + " ".join(under))
             add(2, t0, t1, "Cap", "{" + lead + ink_ + "}" + " ".join(row))
 
 

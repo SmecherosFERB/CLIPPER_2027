@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
@@ -31,7 +31,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 
-from . import __version__, config, download, fonts, jobs, llm, look, media, presets, report, store, transcribe
+from . import __version__, brain, config, download, effects, fonts, jobs, llm, look, media, presets, report, store, transcribe
 from . import lexicon as lx
 from .annotate import EMOJI
 from .models import Clip, Project, Recipe, Source, Word
@@ -243,8 +243,14 @@ async def health():
 def system():
     enc, _ = media.encoder_args(config.load_settings().encoder)
     return dict(encoder=enc, device=transcribe.device(), models=transcribe.model_names("ro"), models_en=transcribe.model_names("en"), data=str(config.DATA),
-                versions=versions(), threads=os.cpu_count(),
+                versions=versions(), threads=os.cpu_count(), local=brain.ready(), local_busy=brain._getting.is_set(),
                 codecs=[c for c in ("h264", "hevc", "av1") if media.encoder_works("x264", c) or media.encoder_works(enc, c)])
+
+
+@app.post("/api/models")
+def get_models():
+    """Downloads the small models now, for example before going offline."""
+    return dict(started=brain.fetch_all())
 
 
 def versions() -> dict[str, str]:
@@ -443,6 +449,14 @@ def _my_font(name: str) -> Path:
     if not re.fullmatch(r"my-[a-f0-9]{8}\.(ttf|otf)", name) or not f.is_file():
         raise KeyError(name)
     return f
+
+
+@app.get("/api/sfx/{kind}")
+def hear_effect(kind: str):
+    if kind not in ("whoosh", "pop", "click", "ding"):
+        raise KeyError(kind)
+    f = effects.track(kind, [.25], 1.2, .6, config.TMP / f"sfx_{uuid.uuid4().hex}.wav")
+    return Response(f.read_bytes(), media_type="audio/wav", background=BackgroundTask(f.unlink, missing_ok=True))
 
 
 def _asset(aid: str) -> Path:

@@ -38,6 +38,8 @@ def read(path: Path, _stamp: float = 0) -> dict:
         for k in range(struct.unpack(">H", b[4:6])[0]):
             tag, _, off, size = struct.unpack(">4sIII", b[12 + 16 * k:28 + 16 * k])
             tab[tag.decode("latin-1")] = off, size
+            if off + size > len(b):
+                raise BadFont("The font file is incomplete.")
         em = struct.unpack(">H", b[tab["head"][0] + 18:tab["head"][0] + 20])[0]
         o = tab["hhea"][0]
         up, down = struct.unpack(">hh", b[o + 4:o + 8])

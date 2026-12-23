@@ -12,7 +12,7 @@ const NAV: NavItem<Id>[] = [
 ];
 const SERVER: Id[] = ["ai", "youtube", "transcription", "dictionary", "performance"]; // these have a save button; the rest applies immediately
 const plan = ([a, b]: [string, string]) => (a === b ? a : `${a} then ${b}`);
-interface Sys { encoder: string; device: string; models: [string, string]; models_en: [string, string]; data: string; versions: Record<string, string>; threads: number; codecs: string[] }
+interface Sys { encoder: string; device: string; models: [string, string]; models_en: [string, string]; data: string; versions: Record<string, string>; threads: number; codecs: string[]; local: Record<"meaning" | "speakers" | "studio", boolean>; local_busy: boolean }
 interface Disk { projects: { id: string; title: string; bytes: number }[]; models: number; library: number; free: number }
 const ENC: Record<string, string> = { x264: "the processor", nvenc: "the NVIDIA card", videotoolbox: "the Apple chip", qsv: "Intel Quick Sync" };
 const size = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(b ? 1 : 0, Math.round(b / 1e6))} MB`);
@@ -37,7 +37,7 @@ export function SettingsPage({ at }: { at?: string }) {
       <Sections label="Settings" at={tab} go={(id) => { history.replaceState(null, "", `#/settings/${id}`); dispatchEvent(new HashChangeEvent("hashchange")); }} items={NAV}>
         <h2>{NAV.find((n) => n.id === tab)!.name}</h2>
         {tab === "appearance" && <AppPart />}
-        {tab === "ai" && <AiPart {...x} />}
+        {tab === "ai" && <><AiPart {...x} /><LocalPart sys={sys} reload={loadSys} /></>}
         {tab === "youtube" && <TubePart {...x} />}
         {tab === "transcription" && <SpeechPart {...x} />}
         {tab === "dictionary" && <WordsPart {...x} />}
@@ -101,6 +101,20 @@ function AiPart({ s, up, save }: Part) {
           {s.has_key && <button type="button" className="btn quiet" onClick={() => save(s, { clear_key: true })}>Delete key</button>}</div>
       </>}
     </>
+  );
+}
+
+const LOCAL = [["meaning", "Understands meaning", "Chooses clips and emoji by what is said, in over 50 languages. 135 MB."], ["speakers", "Tells voices apart", "A subtitle color for each person. 29 MB."], ["studio", "Studio voice", "Removes noise and echo. 9 MB."]] as const;
+/** The small models that run on this computer. */
+function LocalPart({ sys, reload }: { sys: Sys | null; reload: () => void }) {
+  const { toast } = useStore();
+  useEffect(() => { if (!sys?.local_busy) return; const t = setTimeout(reload, 2000); return () => clearTimeout(t); }, [sys]);
+  if (!sys?.local) return null;
+  return (
+    <Group title="On this computer" hint="Free models that need no account. Nothing is sent anywhere. Each is downloaded the first time it is needed.">
+      <ul className="local">{LOCAL.map(([id, name, what]) => <li key={id} className={sys.local[id] ? "on" : ""}><Icon n={sys.local[id] ? "check" : "down"} /><span><b>{name}</b><small>{what}</small></span><em>{sys.local[id] ? "Ready" : "Not downloaded yet"}</em></li>)}</ul>
+      {LOCAL.some(([id]) => !sys.local[id]) && <div className="actions"><button type="button" className="btn" disabled={sys.local_busy} onClick={async () => { try { await post("/api/models"); reload(); } catch (e) { toast((e as Error).message, true); } }}><Icon n="down" />{sys.local_busy ? "Downloading" : "Download now"}</button></div>}
+    </Group>
   );
 }
 

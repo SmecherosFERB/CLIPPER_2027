@@ -100,6 +100,29 @@ def ready() -> dict[str, bool]:
                 studio=all((MODELS / f).exists() for f in ("studio.onnx", "studio.bin")))
 
 
+_getting = threading.Event()
+
+
+def fetch_all() -> bool:
+    """Downloads everything that is missing, in the background. False = it was already running."""
+    if _getting.is_set():
+        return False
+    _getting.set()
+    _failed.clear()  # asked for by hand: try again now
+
+    def go():
+        try:
+            for n in FILES:
+                try:
+                    fetch(n)
+                except Unavailable as e:
+                    log.warning("the model could not be downloaded: %s", e)
+        finally:
+            _getting.clear()
+    threading.Thread(target=go, daemon=True, name="models").start()
+    return True
+
+
 def release() -> None:
     """Gives the memory back when the analysis is over."""
     for f in (_meaning, _speaker, _studio):

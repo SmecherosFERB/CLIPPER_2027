@@ -232,7 +232,7 @@ function Transcript({ c, now, onSeek, onWords, onBounds }: { c: Clip; now: numbe
             onKeyDown={(e) => {
               if (e.key === "Enter") { e.preventDefault(); if (i >= lo && i <= hi) setTyping(W.slice(lo, hi + 1).map((x) => x.t).join(" ")); else { setA(i); setB(i); onSeek(w.s); } }
               if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); if (some) cut(); }
-            }}>{w.t}{w.em && <i className="em" aria-label="emoji">{w.em}</i>} </span></Fragment>
+            }}>{w.t}{w.em && <>{"\u2060"}<i className="em" aria-hidden>{w.em}</i></>} </span></Fragment>
         ))}
       </div>
       {faces && some && <Faces value={W[lo].em} onClose={() => setFaces(false)} onPick={(em) => { setFaces(false); onWords(W.map((w, i) => (i === lo ? { ...w, em } : w)), !!em); }} />}

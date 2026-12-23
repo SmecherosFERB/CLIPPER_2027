@@ -455,18 +455,20 @@ function EndTab({ r, set }: T) {
 }
 
 const SFX = [{ v: "none", t: "None" }, { v: "whoosh", t: "Whoosh" }, { v: "pop", t: "Pop" }, { v: "click", t: "Click" }, { v: "ding", t: "Ding" }];
+const hear = (kind: string) => { if (kind !== "none") new Audio(`/api/sfx/${kind}`).play().catch(() => {}); };
 function MovesTab({ r, set }: T) {
   const c = r.cuts, a = r.audio, secs = (v: number) => (v ? `${v.toFixed(1)} s` : "none");
   return (
     <>
       <Group>
         <Seg label="Effect when the shot changes or a new idea starts" value={c.transition} onChange={(v) => set("cuts", { transition: v })} options={Object.entries(MOVES).map(([v, t]) => ({ v, t: t || "None" }))} />
-        <Seg label="Sound effect" value={a.sfx} onChange={(v) => set("audio", { sfx: v })} options={SFX} />
-        <div className="row-fields">
+        <div className="with-btn"><Seg label="Sound effect" value={a.sfx} onChange={(v) => { set("audio", { sfx: v }); hear(v); }} options={SFX} />
+          {a.sfx !== "none" && <button type="button" className="btn quiet" onClick={() => hear(a.sfx)}><Icon n="sound" />Listen</button>}</div>
+        {(c.transition !== "none" || a.sfx !== "none") && <div className="row-fields">
           {a.sfx !== "none" && <Slider label="Effect volume" value={a.sfx_volume} min={0.05} max={1} step={0.05} show={pct} onChange={(v) => set("audio", { sfx_volume: v })} />}
-          {(c.transition !== "none" || a.sfx !== "none") && <Slider label="Time between two effects" value={c.transition_gap} min={1} max={30} step={0.5} show={(v) => `at least ${v} s`} onChange={(v) => set("cuts", { transition_gap: v })} />}
-        </div>
-        <small className="hint">The sounds are made by the app itself, so they need no license. You will hear them after rendering.</small>
+          <Slider label="Time between two effects" value={c.transition_gap} min={1} max={30} step={0.5} show={(v) => `at least ${v} s`} onChange={(v) => set("cuts", { transition_gap: v })} />
+        </div>}
+        <small className="hint">The sounds are made by the app itself, so they need no license.</small>
       </Group>
       <Group title="Fades">
         <div className="row-fields">
