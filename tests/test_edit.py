@@ -106,6 +106,15 @@ def test_every_layout_stays_inside_the_frame(aspect, layout, n):
     assert W % 2 == H % 2 == 0
 
 
+def test_the_neighbour_is_not_cut_by_the_edge_of_a_half():
+    left, right = (.2, .4, .16, .42, 1.), (.65, .55, .13, .31, 1.)
+    for a, b in ((left, right), (tuple(1 - v if k == 0 else v for k, v in enumerate(right)), tuple(1 - v if k == 0 else v for k, v in enumerate(left)))):
+        top, bottom = (at(p["path"], 3) for p in build(analysis([a, b]), Frame(), 1920, 1080)["shots"][0]["panels"])
+        for (x, _, w, h), me, other in ((top, a, b), (bottom, b, a)):
+            assert x <= me[0] - me[2] / 2 and me[0] + me[2] / 2 <= x + w and h > 1.2 * me[3] and w * 1920 / (h * 1080) == pytest.approx(9 / 8, rel=.01)
+            assert x + w <= other[0] - other[2] / 2 or x >= other[0] + other[2] / 2
+
+
 def test_follow_centers_the_face():
     pl = build(analysis([(.75, .4, .1, .18, 1.)]), Frame(layout="follow"), 1920, 1080)
     x, _, w, _ = at(pl["shots"][0]["panels"][0]["path"], 3)

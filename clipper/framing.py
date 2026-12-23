@@ -405,6 +405,11 @@ def _shot(fr: Frame, tr: list[Track], a: float, b: float, src_a: float, out_a: f
                 if pw > gap_x * 1.6:  # the neighbour should not appear in both halves
                     k2 = max(gap_x * 1.6 / pw, .45)
                     pw, ph = pw * k2, ph * k2
+                other = right if k == 0 else left
+                x, wall = (t.x, other.x - .8 * other.w) if k == 0 else (1 - t.x, 1 - other.x - .8 * other.w)  # measured from this person's side
+                room = min(wall, 2 * (wall - x))  # how wide the crop can be before its edge cuts the neighbour's face
+                if room < pw and room > max(.6 * pw, 1.6 * t.w) and ph * room / pw > 1.25 * t.h:
+                    pw, ph = room, ph * room / pw
                 path = _path(t, a, b, pw, ph, .06)
                 panels.append(dict(dst=[0, k / 2, 1, .5], path=path))
             return dict(layout="split", panels=panels)

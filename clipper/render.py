@@ -594,4 +594,4 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
                    next((v for u, w, v in seams(pl, Timeline([(0, clip.end - clip.start)], 1, grid)) if u <= best[2] <= w), .74))  # not over a face
         except (OSError, subprocess.SubprocessError) as x:  # the clip itself is fine
             log.warning("cover of clip %s: %s", clip.id, x)
-    return dict(cover=cover.exists(), file=final.name, size=final.stat().st_size, duration=round(n_out / fps + late + sum(probe(x)["duration"] for x in after), 2), took=round(time.time() - t_start, 1), at=time.time())
+    return dict(starts=round(late, 2), cover=cover.exists(), file=final.name, size=final.stat().st_size, duration=round(n_out / fps + late + sum(probe(x)["duration"] for x in after), 2), took=round(time.time() - t_start, 1), at=time.time())

@@ -6,6 +6,7 @@
 
 - A multilingual model reads the meaning of the transcript: topics are found in other words, and clips no longer repeat the same idea.
 - Speakers are recognised by voice; each can have a subtitle color.
+- With two speakers, each half of the frame shows only one of them.
 - Slow transitions are recognised, so the framing changes with the picture. Photos shown during a talk appear whole, without their black edges.
 - Subtitles, title and post text translated into 25 languages, on your computer or with the AI from Settings. Every line can be corrected.
 

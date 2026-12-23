@@ -842,8 +842,9 @@ def _render_one(pid: str, cid: str, ev: threading.Event) -> None:
                     raise media.Cancelled() from None
                 _make_room(2)
                 res = render(store.folder(pid), p.source, c, r, genre_of(p), progress, ev, plain=True)
+        starts = res.pop("starts", 0)  # after your own intro
         try:
-            media.thumbnail(store.folder(pid) / "clips" / res["file"], min(1.2, res["duration"] / 3),
+            media.thumbnail(store.folder(pid) / "clips" / res["file"], starts + min(1.2, (res["duration"] - starts) / 3),
                             store.folder(pid) / f"thumb_{cid}.jpg")
         except media.MediaError:
             pass
