@@ -12,7 +12,7 @@ import numpy as np
 
 from . import lexicon as lx
 from .captions import build_ass, build_srt
-from .config import FONTS, LIBRARY, load_settings
+from .config import FONTS, LIBRARY, load_settings, swap
 from .framing import at, build, cached, output_size
 from .media import Cancelled, MediaError, encoder_args, last_line, seek_opts
 from .models import Clip, Recipe, Source
@@ -473,5 +473,5 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     if e.returncode:
         raise MediaError("Randarea a eșuat: " + last_line(b"".join(err)))
     final = out_dir / f"{clip.id}.mp4"
-    tmp.replace(final)
+    swap(tmp, final)
     return dict(file=final.name, size=final.stat().st_size, duration=round(n_out / fps, 2), took=round(time.time() - t_start, 1), at=time.time())

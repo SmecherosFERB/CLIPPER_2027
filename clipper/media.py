@@ -12,6 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .config import swap
+
 
 class MediaError(RuntimeError):
     pass
@@ -109,13 +111,13 @@ def make_preview(src: Path, dst: Path, cancel=None) -> None:
     run(["-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=-2:'trunc(min(540,ih)/2)*2'", "-c:v", "libx264",
          "-preset", "ultrafast", "-crf", "27", "-g", "48", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
          "-ac", "2", "-movflags", "+faststart", tmp], cancel)
-    tmp.replace(dst)
+    swap(tmp, dst)
 
 
 def extract_wav(src: Path, dst: Path, cancel=None) -> None:
     tmp = dst.with_suffix(".part.wav")
     run(["-i", src, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", tmp], cancel)
-    tmp.replace(dst)
+    swap(tmp, dst)
 
 
 def read_wav(path: Path, start: float = 0, end: float | None = None) -> np.ndarray:

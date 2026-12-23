@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Literal
 
@@ -20,6 +21,18 @@ MODELS = Path(os.environ.get("CLIPPER_MODELS", DATA / "models")).resolve()
 COOKIES = DATA / "cookies.txt"
 for _d in (PROJECTS, LIBRARY, MODELS):
     _d.mkdir(parents=True, exist_ok=True)
+
+
+def swap(tmp: Path, dst: Path) -> None:
+    """Pune fișierul nou în locul celui vechi. Pe Windows, cât timp cineva îl citește, mai încercăm câteva secunde."""
+    for k in range(25):
+        try:
+            tmp.replace(dst)
+            return
+        except PermissionError:
+            if k == 24:
+                raise
+            time.sleep(.2)
 
 
 class Settings(BaseModel):
@@ -61,4 +74,4 @@ def save_settings(s: Settings) -> None:
             tmp.chmod(0o600)  # conține chei API
         except OSError:
             pass
-        tmp.replace(_FILE)
+        swap(tmp, _FILE)

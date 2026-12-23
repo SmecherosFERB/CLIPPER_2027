@@ -43,7 +43,7 @@ _loop: asyncio.AbstractEventLoop | None = None
 def summary(p: Project) -> dict:
     return dict(id=p.id, created=p.created, status=p.status, stage=p.stage, progress=p.progress, error=p.error,
                 title=p.source.title or p.source.url, channel=p.source.channel, duration=p.source.duration,
-                clips=len(p.clips), rendered=sum(c.render.status == "done" for c in p.clips),
+                preview=p.source.preview, clips=len(p.clips), rendered=sum(c.render.status == "done" for c in p.clips),
                 busy=sum(c.render.status in ("queued", "running") for c in p.clips), best=max((c.score for c in p.clips), default=0))
 
 

@@ -146,6 +146,8 @@ export function LivePlayer({ src, start, end, plan, r, title, logo, onTime, api 
   const live = useRef({ plan, start, end, onTime, r });
   live.current = { plan, start, end, onTime, r };
 
+  useEffect(() => setBad(false), [src]);
+
   if (api) api.current = {
     seek: (t) => { if (video.current) video.current.currentTime = Math.min(live.current.end - 0.05, Math.max(live.current.start, t)); },
     toggle: () => toggle(),

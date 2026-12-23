@@ -23,7 +23,7 @@ export function ProjectPage({ id, clip }: { id: string; clip?: string }) {
   const [ticked, setPicked] = useState<Set<string>>(new Set());
   const load = useCallback(() => get<Project>(`/api/projects/${id}`).then(setP).catch((e) => setGone(e.message)), [id]);
   const ev = live[id];
-  useEffect(() => { load(); }, [load, ev?.summary?.status, ev?.summary?.clips]);
+  useEffect(() => { load(); }, [load, ev?.summary?.status, ev?.summary?.clips, ev?.summary?.preview]);
   // progresul vine prin evenimente; restul datelor rămân cele încărcate
   const view = useMemo(() => {
     if (!p || !ev?.summary) return p;

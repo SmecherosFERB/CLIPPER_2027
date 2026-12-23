@@ -5,7 +5,7 @@ import json
 import re
 import uuid
 
-from .config import DATA
+from .config import DATA, swap
 from .models import Recipe
 
 _FILE = DATA / "presets.json"
@@ -76,4 +76,4 @@ def delete(pid: str) -> None:
 def _write(items: list[dict]) -> None:
     tmp = _FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(items, ensure_ascii=False, indent=1), "utf-8")
-    tmp.replace(_FILE)
+    swap(tmp, _FILE)

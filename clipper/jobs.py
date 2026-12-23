@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from . import download, llm, media, signals, store, transcribe
-from .config import load_settings
+from .config import load_settings, swap
 from .finder import Cand, Finder, calibrate, make_tags, make_title
 from .models import Clip, Project, Word
 from .render import render
@@ -140,7 +140,7 @@ def _cached(path: Path, make):
     d = make()
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(d), "utf-8")
-    tmp.replace(path)
+    swap(tmp, path)
     return d
 
 

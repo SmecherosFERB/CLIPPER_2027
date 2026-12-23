@@ -38,7 +38,7 @@ export interface Clip {
 }
 export interface Summary {
   id: string; created: number; status: "queued" | "running" | "ready" | "error" | "cancelled"; stage: string; progress: number;
-  error: string; title: string; channel: string; duration: number; clips: number; rendered: number; busy: number; best: number;
+  error: string; title: string; channel: string; duration: number; preview: string; clips: number; rendered: number; busy: number; best: number;
 }
 export interface Project {
   id: string; created: number; status: Summary["status"]; stage: string; progress: number; error: string; notes: string[];

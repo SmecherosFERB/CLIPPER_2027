@@ -28,6 +28,9 @@ def update_ytdlp() -> None:
 
 
 def main() -> None:
+    for f in (sys.stdout, sys.stderr):  # ieșire redirecționată pe Windows: fără eroare la „ă”
+        if hasattr(f, "reconfigure"):
+            f.reconfigure(errors="replace")
     ap = argparse.ArgumentParser(prog="clipper", description="Clipper 2027: taie videouri lungi în clipuri.")
     ap.add_argument("--host", default="127.0.0.1", help="0.0.0.0 pentru acces din rețea (setează și CLIPPER_PASSWORD)")
     ap.add_argument("--port", type=int, default=8027)

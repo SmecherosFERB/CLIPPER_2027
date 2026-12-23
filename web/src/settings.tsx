@@ -18,6 +18,8 @@ export function SettingsPage() {
   const up = (v: Partial<Settings>) => setS((x) => ({ ...x, ...v }));
   const dirty = JSON.stringify(s) !== JSON.stringify(boot.settings);
   const apply = (n: Settings) => { setS(n); setBoot((b) => ({ ...b, settings: n, ai: n.llm_provider === "anthropic" || (n.llm_provider === "openai" && !!(n.llm_base_url || n.has_key)) })); };
+  // separat de formular: ce e modificat și nesalvat acolo rămâne
+  const cookies = (has_cookies: boolean) => { up({ has_cookies }); setBoot((b) => ({ ...b, settings: { ...b.settings, has_cookies } })); };
   const save = async (v: Settings = s, extra = {}) => {
     try { apply(await put<Settings>("/api/settings", { values: { ...v, ...extra } })); loadSys(); return true; } catch (e) { toast((e as Error).message, true); return false; }
   };
@@ -48,12 +50,12 @@ export function SettingsPage() {
           hint="Alege-l dacă YouTube cere confirmarea că nu ești robot sau pentru videouri cu restricție de vârstă. Merge când Clipper rulează direct pe calculatorul tău, nu în Docker." />
         <div className="actions">
           <button type="button" className="btn" onClick={() => file.current!.click()}>{s.has_cookies ? "Înlocuiește cookies.txt" : "Încarcă cookies.txt"}</button>
-          {s.has_cookies && <button type="button" className="btn quiet" onClick={async () => { try { await del("/api/cookies"); apply({ ...boot.settings, has_cookies: false }); } catch (e) { toast((e as Error).message, true); } }}>Șterge cookies</button>}
+          {s.has_cookies && <button type="button" className="btn quiet" onClick={async () => { try { await del("/api/cookies"); cookies(false); } catch (e) { toast((e as Error).message, true); } }}>Șterge cookies</button>}
           <input ref={file} type="file" hidden accept=".txt" onChange={async (e) => {
             const f = e.target.files?.[0]; e.target.value = "";
             if (!f) return;
             const d = new FormData(); d.append("file", f);
-            try { const r = await fetch("/api/cookies", { method: "PUT", body: d }); if (!r.ok) throw new Error((await r.json()).detail); apply({ ...boot.settings, has_cookies: true }); toast("Cookies salvate"); } catch (x) { toast((x as Error).message, true); }
+            try { const r = await fetch("/api/cookies", { method: "PUT", body: d }); if (!r.ok) throw new Error((await r.json()).detail); cookies(true); toast("Cookies salvate"); } catch (x) { toast((x as Error).message, true); }
           }} />
         </div>
       </section>

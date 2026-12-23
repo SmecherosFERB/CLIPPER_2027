@@ -152,3 +152,22 @@ def test_black_bars_are_left_out(layout):
 def test_variable_frame_rate(avg, base, want):
     from clipper.media import steady_fps
     assert steady_fps(avg, base) == want
+
+
+def test_swap_waits_for_a_busy_file(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from clipper import config
+    a, b, tries, real = tmp_path / "a", tmp_path / "b", [], Path.replace
+    a.write_text("nou")
+    b.write_text("vechi")
+
+    def busy(self, dst):
+        tries.append(1)
+        if len(tries) < 3:
+            raise PermissionError
+        return real(self, dst)
+    monkeypatch.setattr(Path, "replace", busy)
+    monkeypatch.setattr(config.time, "sleep", lambda s: None)
+    config.swap(a, b)
+    assert b.read_text() == "nou" and len(tries) == 3

@@ -38,7 +38,7 @@ function App() {
   useEffect(() => {
     const es = new EventSource("/api/events");
     let first = true;
-    es.onopen = () => { if (!first) load(); first = false; };
+    es.onopen = () => { if (!first) { setLive({}); load(); } first = false; /* după o repornire, progresul vechi nu mai e valabil */ };
     es.onmessage = (e) => {
       const m = JSON.parse(e.data) as { kind: string; id: string; project?: Summary; renders?: any };
       if (m.kind === "deleted") return setProjects((ps) => ps.filter((p) => p.id !== m.id));

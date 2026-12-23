@@ -8,7 +8,7 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from .config import PROJECTS
+from .config import PROJECTS, swap
 from .models import Project
 
 _cache: dict[str, Project] = {}
@@ -37,7 +37,7 @@ def _write(p: Project) -> None:
     d.mkdir(parents=True, exist_ok=True)
     tmp = d / "project.tmp"
     tmp.write_text(p.model_dump_json(), "utf-8")
-    tmp.replace(d / "project.json")
+    swap(tmp, d / "project.json")
 
 
 def load_all() -> None:
