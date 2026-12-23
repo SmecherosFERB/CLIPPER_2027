@@ -64,7 +64,7 @@ export interface Sticker { a: number; b: number; em: string; file: string; x: nu
 export interface Preview {
   duration: number; length: number; width: number; height: number; background: string; background_color: string;
   keep: [number, number][]; zooms: [number, number, number][]; box: Rect;
-  shots: { s: number; e: number; layout: string; panels: { dst: Rect; path: [number, number, number, number, number][] }[] }[];
+  shots: { s: number; e: number; layout: string; area?: Rect; panels: { dst: Rect; path: [number, number, number, number, number][] }[] }[];
   groups: { y: number | null; color?: string; rows?: number[]; fit?: number; words: { s: number; e: number; t: string; key: boolean }[] }[];
   smooth: boolean; drift: number; divider: number; divider_color: string; beats: number[]; auto: [number, number, number, number, number]; stickers: Sticker[];
   inserts: Shown[]; title: string; translation: Translation | null;

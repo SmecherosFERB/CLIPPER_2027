@@ -50,6 +50,7 @@ def analyze(src: Path, start: float, end: float, w: int, h: int, fps: float, can
     pending = None  # faces of the previous frame, for lip movement
     diffs: list[float] = []
     motion = np.zeros((9, 16), np.float32)
+    every, seen = max(1, round(rate / 10)), []  # ten small pictures per second, to look back at
     i = 0
     try:
         with Watch(p, cancel=cancel) as guard:
@@ -94,6 +95,8 @@ def analyze(src: Path, start: float, end: float, w: int, h: int, fps: float, can
                                         w=round(float(fw / dw), 4), h=round(float(fh / dh), 4), mv=0.0, m=m))
                     pending = [(o, _mouth(g, o["m"])) for o in row]
                     faces.append([round(t, 4), row])
+                if i % every == 0:
+                    seen.append(small)
                 prev_small, prev_hist = small, hist
                 i += 1
     finally:
@@ -103,7 +106,68 @@ def analyze(src: Path, start: float, end: float, w: int, h: int, fps: float, can
         for o in row:
             o.pop("m", None)
     motion /= max(1, i)
-    return dict(duration=round(end - start, 3), cuts=cuts, faces=faces, motion=[[round(float(v), 2) for v in r] for r in motion])
+    seen, dur, gap = np.array(seen, np.uint8).reshape(-1, 27, 48, 3), end - start, every / rate
+    cuts = sorted([*cuts, *(t for t in _dissolves(seen, gap) if all(abs(t - c) > .5 for c in cuts))])
+    return dict(duration=round(dur, 3), cuts=cuts, still=_stills(seen, gap, _spans(cuts, dur)), faces=faces, motion=[[round(float(v), 2) for v in r] for r in motion])
+
+
+def _spans(cuts: list[float], dur: float) -> list[tuple[float, float]]:
+    edges = [0.0, *[c for c in cuts if .2 < c < dur - .1], dur]
+    return [(a, b) for a, b in zip(edges, edges[1:]) if b - a > .01]
+
+
+def _dissolves(seen: np.ndarray, gap: float) -> list[float]:
+    """Slow transitions: every picture in between is a mix of the one before and the one after. A moving camera is not."""
+    import cv2
+    v = np.array([cv2.resize(f, (16, 9), interpolation=cv2.INTER_AREA) for f in seen], np.float32).reshape(len(seen), -1)
+    found = []
+    for n in (6, 12, 20):
+        for i in range(len(v) - n):
+            a, d = v[i], v[i + n] - v[i]
+            size = float(d @ d)
+            if size < 20 ** 2 * len(d) or _alike(a, v[i + n]) > .75:  # nearly the same picture, or only the light changed
+                continue
+            pace = .6 * 3 / n * math.sqrt(size)  # before and after, the picture changes much slower than during the transition
+            if max(np.linalg.norm(a - v[max(0, i - 3)]), np.linalg.norm(v[min(len(v) - 1, i + n + 3)] - v[i + n])) > pace:
+                continue
+            m = v[i:i + n + 1] - a
+            k = m @ d / size
+            off = float(np.sqrt(((m - k[:, None] * d) ** 2).sum(1).max() / size))
+            if off < .22 and ((k > .15) & (k < .85)).sum() >= 2 and np.diff(k).min() > -.06 and k[1] < .15 and k[-2] > .85:
+                found.append((off, round((i + float(np.interp(.5, np.maximum.accumulate(k), np.arange(n + 1)))) * gap, 4)))
+    out: list[float] = []
+    for _, t in sorted(found):
+        if all(abs(t - x) > .6 for x in out):
+            out.append(t)
+    return out
+
+
+def _alike(a: np.ndarray, b: np.ndarray) -> float:
+    a, b = a - a.mean(), b - b.mean()
+    n = float(np.sqrt((a @ a) * (b @ b)))
+    return float(a @ b) / n if n > 1 else 0.0
+
+
+def _stills(seen: np.ndarray, gap: float, spans) -> list:
+    """Shots in which nothing moves, such as a photo: [start, end, the part of the frame without black edges]."""
+    out = []
+    for a, b in spans:
+        cut = min(.7, (b - a) * .3)  # the transition on either side
+        part = seen[math.ceil((a + (cut if a else 0)) / gap):int((b - cut) / gap) + 1].astype(np.int16)
+        if len(part) < 4 or b - a < .8:
+            continue
+        mid = np.median(part, 0)
+        if float(np.percentile(np.abs(part - mid), 99.5)) > 4:
+            continue
+        light = mid.max(2) > 24
+        if light.mean() < .05:
+            continue  # a black screen
+        cols, rows = np.flatnonzero(light.mean(0) > .06), np.flatnonzero(light.mean(1) > .06)
+        x0, x1, y0, y1 = (cols[0] / 48, (cols[-1] + 1) / 48, rows[0] / 27, (rows[-1] + 1) / 27) if len(cols) and len(rows) else (0, 1, 0, 1)
+        if (x1 - x0) * (y1 - y0) > .94:
+            x0, x1, y0, y1 = 0, 1, 0, 1
+        out.append([round(a, 4), round(b, 4), [round(float(v), 4) for v in (x0, y0, x1 - x0, y1 - y0)]])
+    return out
 
 
 def _mouth(gray, m):
@@ -122,7 +186,7 @@ def cached(folder: Path, src: Path, start: float, end: float, w: int, h: int, fp
     folder.mkdir(exist_ok=True)
     f = folder / f"faces_{int(start * 1000)}_{int(end * 1000)}.json"
     d = read_json(f)
-    if isinstance(d, dict) and {"duration", "cuts", "faces", "motion"} <= d.keys():
+    if isinstance(d, dict) and {"duration", "cuts", "faces", "motion", "still"} <= d.keys():
         return d
     d = analyze(src, start, end, w, h, fps, cancel)
     write_json(f, d)
@@ -201,18 +265,24 @@ def build(an: dict, fr: Frame, sw: int, sh: int, genre: str = "talk", beats: lis
                               for t, r in an["faces"]],
                        motion=mo[int(by * rows):max(1, round((by + bh) * rows)), int(bx * cols):max(1, round((bx + bw) * cols))].tolist())
     src_a, out_a = sw / sh, ASPECT[fr.aspect]
-    edges = [0.0, *[c for c in an["cuts"] if .2 < c < dur - .1], dur]
-    spans = [(a, b) for a, b in zip(edges, edges[1:]) if b - a > .01]
+    spans = _spans(an["cuts"], dur)
     cam = _facecam(an, spans) if fr.layout in ("auto", "stack") else None
     shots = []
     for a, b in spans:
         rows = [(t, r) for t, r in an["faces"] if a - 1e-3 <= t < b - 1e-3]
         tr = tracks(rows)
+        photo = next((p for s, e, p in an.get("still", []) if abs(s - a) < .02 and abs(e - b) < .02), None)
+        if photo and fr.layout == "auto" and fr.empty == "blur" and genre not in ("gaming", "sport") and not cam:
+            shots.append(dict(s=round(a, 4), e=round(b, 4), **_photo(fr, _within(photo, (bx, by, bw, bh)), a, src_a, out_a)))
+            continue
         shots.append(dict(s=round(a, 4), e=round(b, 4), **_shot(fr, tr, a, b, src_a, out_a, cam, genre, an)))
     if (bw, bh) != (1, 1):
         for s in shots:
             for p in s["panels"]:
                 p["path"] = [[t, round(bx + x * bw, 5), round(by + y * bh, 5), round(w * bw, 5), round(h * bh, 5)] for t, x, y, w, h in p["path"]]
+            if "area" in s:
+                x, y, w, h = s["area"]
+                s["area"] = [round(bx + x * bw, 5), round(by + y * bh, 5), round(w * bw, 5), round(h * bh, 5)]
     zooms = []
     if fr.punch > 0 and beats:
         pts = [0.0, *[x for x in beats if 0 < x < dur], dur]
@@ -360,6 +430,23 @@ def _fit(fr: Frame, a: float, src_a: float, out_a: float) -> dict:
         k = 1 - 2 * fr.inset
         dst = [round(.5 + (v - .5) * k, 5) for v in dst[:2]] + [round(v * k, 5) for v in dst[2:]]
     return dict(layout="fit", panels=[dict(dst=dst, path=_still(rect, a))])
+
+
+def _within(r, box) -> tuple[float, float, float, float]:
+    """A rectangle of the full frame, in the coordinates of a part of it."""
+    bx, by, bw, bh = box
+    x0, y0 = max(0, (r[0] - bx) / bw), max(0, (r[1] - by) / bh)
+    x1, y1 = min(1, (r[0] + r[2] - bx) / bw), min(1, (r[1] + r[3] - by) / bh)
+    return (x0, y0, x1 - x0, y1 - y0) if x1 - x0 > .1 and y1 - y0 > .1 else (0, 0, 1, 1)
+
+
+def _photo(fr: Frame, area, a: float, src_a: float, out_a: float) -> dict:
+    """A still picture is shown whole, without its own black edges."""
+    x, y, w, h = area
+    out = _fit(fr, a, src_a * w / h, out_a)
+    p = out["panels"][0]
+    p["path"] = [[t, round(x + px * w, 5), round(y + py * h, 5), round(pw * w, 5), round(ph * h, 5)] for t, px, py, pw, ph in p["path"]]
+    return out | dict(area=[round(v, 5) for v in area])
 
 
 def _stack(fr: Frame, cam: tuple, a: float, src_a: float, out_a: float, an: dict) -> dict:

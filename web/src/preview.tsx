@@ -362,7 +362,7 @@ export function LivePlayer({ src, start, end, plan, r, set, title, logo, onTime,
         if (shot.layout === "fit") {
           if (r.frame.background !== "blur") x.clearRect(0, 0, W, H); // the backdrop lies under the canvas
           else {
-            const [bx, by, bw, bh] = plan.box, a = W / H, sw = Math.min(vw * bw, vh * bh * a), sh = Math.min(vh * bh, (vw * bw) / a);
+            const [bx, by, bw, bh] = shot.area ?? plan.box, a = W / H, sw = Math.min(vw * bw, vh * bh * a), sh = Math.min(vh * bh, (vw * bw) / a);
             small.width = 20; small.height = Math.max(8, Math.round(20 / a));
             const y = small.getContext("2d")!;
             y.imageSmoothingQuality = "high";

@@ -6,6 +6,7 @@
 
 - A multilingual model reads the meaning of the transcript: topics are found in other words, and clips no longer repeat the same idea.
 - Speakers are recognised by voice; each can have a subtitle color.
+- Slow transitions are recognised, so the framing changes with the picture. Photos shown during a talk appear whole, without their black edges.
 - Subtitles, title and post text translated into 25 languages, on your computer or with the AI from Settings. Every line can be corrected.
 
 **More to customise**
@@ -21,6 +22,7 @@
 **Fixed**
 
 - Subtitle rows are measured with the real font once: they break in the same place in the preview and in the clip, and no longer jump when a word grows. A word too wide for the frame gets smaller.
+- An intro or ending joins without encoding at every frame rate (29.97 and 23.976 fps included), and the clip keeps its own rate.
 - Text colors are exact on every ffmpeg version.
 - Photos taken with a phone are no longer turned on their side.
 - On Windows, some files could be served with the wrong type.

@@ -160,7 +160,7 @@ class Compositor:
             dx = .022 * p * math.sin(dt * 75)
         fit = sh["layout"] == "fit"
         if fit:
-            self._background(src)
+            self._background(src, sh.get("area") or self.pl["box"])
         for q in sh["panels"]:
             x, y, w, h = q["dst"]
             x0, y0, x1, y1 = (round(v / 2) * 2 for v in (x * W, y * H, (x + w) * W, (y + h) * H))
@@ -252,14 +252,14 @@ class Compositor:
         dst[:] = cv2.warpAffine(f, M, (w, h), flags=(cv2.INTER_CUBIC if sx < .95 else cv2.INTER_LINEAR) | cv2.WARP_INVERSE_MAP,
                                 borderMode=cv2.BORDER_REPLICATE)
 
-    def _background(self, src):
+    def _background(self, src, box):
         cv2, W, H = self.cv2, self.W, self.H
         if self.still is not None:
             for o, c in zip(self.out, self.still):
                 o[:] = c
             return
         a = W / H
-        bx, by, bw, bh = self.pl["box"]
+        bx, by, bw, bh = box
         for k, (f, o) in enumerate(zip(src, self.out)):
             f = f[int(by * f.shape[0]):round((by + bh) * f.shape[0]), int(bx * f.shape[1]):round((bx + bw) * f.shape[1])]
             fh, fw = f.shape

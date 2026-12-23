@@ -600,3 +600,46 @@ def test_emoji_and_presets_are_served(client):
 
 if shutil.which("ffmpeg") is None:
     pytest.skip("ffmpeg is missing", allow_module_level=True)
+
+
+# -- slow transitions and photos -------------------------------------------------
+
+
+def _scene(seed: int, w: int = 480, h: int = 270) -> np.ndarray:
+    import cv2
+    return cv2.resize(np.random.default_rng(seed).integers(0, 255, (5, 9, 3), np.uint8), (w, h), interpolation=cv2.INTER_CUBIC)
+
+
+def _film(f: Path, frames: list[np.ndarray]) -> Path:
+    h, w = frames[0].shape[:2]
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}", "-r", "25", "-i", "-", "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", str(f)],
+                   input=b"".join(x.astype(np.uint8).tobytes() for x in frames), check=True)
+    return f
+
+
+def test_a_photo_that_fades_in_is_shown_whole(tmp_path):
+    from clipper import framing
+    wide = _scene(1, 960)
+    live = [wide[:, (x := min(k, 60) * 4):x + 480] for k in range(75)]  # the camera moves, then rests
+    photo = np.zeros((270, 480, 3), np.uint8)
+    photo[:, 120:360] = _scene(7, 240)
+    mix = [live[-1] * (1 - k / 20) + photo * (k / 20) for k in range(1, 20)]
+    f = _film(tmp_path / "a.mp4", live + mix + [photo] * 60)
+    an = framing.analyze(f, 0, 154 / 25, 480, 270, 25)
+    assert len(an["cuts"]) == 1 and an["cuts"][0] == pytest.approx(3.4, abs=.15)  # in the middle of the fade, none while the camera moves
+    a, _, box = an["still"][0]
+    assert len(an["still"]) == 1 and a == an["cuts"][0] and box == pytest.approx([.25, 0, .5, 1], abs=.03)
+    first, last = framing.build(an, Recipe().frame, 480, 270)["shots"]
+    assert last["layout"] == "fit" and "area" not in first
+    (w, h), (px, _, pw, ph) = last["panels"][0]["dst"][2:], last["panels"][0]["path"][0][1:]
+    assert w == 1 and (px, pw) == pytest.approx((.25, .5), abs=.03) and (pw * 480) / (ph * 270) == pytest.approx(w * 9 / (h * 16), rel=.02)  # nothing is stretched
+    part = framing.build(an, Recipe().frame, 480, 270, box=[.1, 0, .8, 1])["shots"][-1]
+    assert part["area"] == pytest.approx(last["area"], abs=.001)
+    assert "area" not in framing.build(an, Recipe(frame=dict(layout="follow")).frame, 480, 270)["shots"][-1]
+
+
+def test_light_that_changes_is_not_a_cut(tmp_path):
+    from clipper import framing
+    s = _scene(3)
+    f = _film(tmp_path / "a.mp4", [s * (.35 + .65 * min(1, max(0, (k - 40) / 20))) for k in range(100)])
+    assert framing.analyze(f, 0, 4, 480, 270, 25)["cuts"] == []
