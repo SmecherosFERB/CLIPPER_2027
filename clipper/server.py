@@ -196,7 +196,7 @@ def _build() -> str:
 @app.get("/api/boot")
 def boot():
     s = config.load_settings()
-    return dict(version=__version__, build=_build(), settings=_public(s), defaults=Recipe().model_dump(), presets=presets.every(),
+    return dict(version=__version__, build=_build(), free=free_disk(config.DATA), settings=_public(s), defaults=Recipe().model_dump(), presets=presets.every(),
                 fonts=[dict(name=n, file=f, line=k) for n, (f, k) in FONT_INFO.items()],
                 library=library(), ai=llm.enabled(s), projects=[summary(p) for p in store.all_projects()])
 
@@ -214,8 +214,12 @@ def system():
                 codecs=[c for c in ("h264", "hevc", "av1") if media.encoder_works("x264", c) or media.encoder_works(enc, c)])
 
 
-@functools.lru_cache(maxsize=1)
 def versions() -> dict[str, str]:
+    return _versions() | {"yt-dlp": download.version()}  # se actualizează cât rulează aplicația
+
+
+@functools.lru_cache(maxsize=1)
+def _versions() -> dict[str, str]:
     from importlib.metadata import PackageNotFoundError, version
     out = {"Clipper": __version__, "ffmpeg": media.ffmpeg_version(), "Python": platform.python_version()}
     for name, pkg in (("yt-dlp", "yt-dlp"), ("faster-whisper", "faster-whisper"), ("CTranslate2", "ctranslate2"), ("ONNX Runtime", "onnxruntime"),
@@ -599,6 +603,8 @@ def add_clip(pid: str, body: NewClip):
         pass
     with store.edit(pid) as q:
         q.clips.append(c)
+    if words and not refined:
+        jobs.refine_later(pid, c.id)
     return c.model_dump()
 
 

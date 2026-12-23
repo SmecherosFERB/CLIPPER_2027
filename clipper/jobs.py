@@ -16,7 +16,7 @@ from .config import load_settings
 from .finder import Cand, Finder, calibrate, make_tags, make_title
 from .models import Clip, Project, Word
 from .render import render
-from .safe import FULL, GB, explain, memory, need_disk, read_json, write_json
+from .safe import FULL, GB, explain, give_back, memory, need_disk, read_json, tight, write_json
 
 log = logging.getLogger("clipper")
 _analysis = ThreadPoolExecutor(1, "analysis")
@@ -45,7 +45,7 @@ def resize(n: int) -> None:
 def _submit(pid: str, cid: str, ev: threading.Event) -> None:
     for _ in range(3):
         try:
-            _renders.submit(_render, pid, cid, ev)
+            _renders.submit(_render, pid, cid, ev).add_done_callback(lambda _: _cool())
             return
         except RuntimeError:  # coada tocmai a fost schimbată din Setări
             time.sleep(.05)
@@ -82,6 +82,8 @@ def shutdown() -> None:
     """Oprire cerută (actualizare, repornire): ce e în lucru rămâne notat „la rând” și continuă la pornire."""
     global _closing
     _closing = True
+    if _rest:
+        _rest.cancel()
     for p in store.all_projects():
         if p.tries:
             try:
@@ -133,13 +135,12 @@ class Progress:
 
 
 def start(pid: str, again: bool = False) -> None:
-    transcribe.lowered = False
     ev = _runs[pid] = _event(pid, fresh=True)
     with store.edit(pid) as p:
         p.status, p.stage, p.progress, p.error, p.notes = "queued", "queued", 0, "", []
         if not again:
             p.tries = 0
-    _analysis.submit(_run, pid, ev)
+    _analysis.submit(_run, pid, ev).add_done_callback(lambda _: _cool())
 
 
 def _run(pid: str, ev: threading.Event) -> None:
@@ -149,6 +150,7 @@ def _run(pid: str, ev: threading.Event) -> None:
         with store.edit(pid) as p:
             p.status = "running"
         t = time.time()
+        transcribe.fresh()
         analyze(pid, ev)
         log.info("analiză %s gata în %.1fs", pid, time.time() - t)
     except media.Cancelled:
@@ -185,6 +187,12 @@ def _cached(path: Path, make, kind: type = dict, keys: set[str] = frozenset()):
     d = make()
     write_json(path, d)
     return d
+
+
+def _good(d) -> bool:
+    """O transcriere salvată care chiar arată a transcriere."""
+    return (isinstance(d, dict) and isinstance(d.get("lang"), str) and isinstance(d.get("words"), list)
+            and all(isinstance(w, list) and len(w) == 3 and isinstance(w[2], str) and all(isinstance(x, (int, float)) for x in w[:2]) for w in d["words"]))
 
 
 def analyze(pid: str, ev: threading.Event) -> None:
@@ -249,6 +257,9 @@ def _preview(pid: str, ev: threading.Event) -> None:
         src = d / store.get(pid).source.file
         if media.browser_ok(media.probe(src), src):
             return
+        while tight(1.2) and any(p.status == "running" for p in store.all_projects()):  # analiza are întâietate la memorie
+            if ev.wait(2):
+                raise media.Cancelled()
         media.make_preview(src, d / "preview.mp4", ev)
         with store.edit(pid) as q:
             q.source.preview = "preview.mp4"
@@ -281,7 +292,7 @@ def _listen(pid, p: Project, d: Path, src: Path, wav: Path, info: dict, prog, ev
         want = p.recipe.find.language
         cap = d / "captions.json"
         c = read_json(cap)
-        if isinstance(c, dict) and c.get("words"):
+        if _good(c) and c["words"]:
             if want in ("auto", c["lang"]):
                 part("words")(1)
                 return dict(lang=c["lang"], words=c["words"], kind="captions")
@@ -290,6 +301,8 @@ def _listen(pid, p: Project, d: Path, src: Path, wav: Path, info: dict, prog, ev
             lang, w = transcribe.full(wav, dur, want, part("words"), ev, d / "words.part.json")
             return dict(lang=lang, words=w, kind="whisper")
         r = _cached(d / f"words_{want}_{st.speech_quality}{vocab}.json", make, keys={"lang", "words", "kind"})
+        if not _good(r):  # fișier salvat, dar cu alt conținut decât ne așteptăm
+            r = make()
         part("words")(1)
         return r
 
@@ -315,8 +328,9 @@ def _listen(pid, p: Project, d: Path, src: Path, wav: Path, info: dict, prog, ev
         part("visual")(1)
         return np.array(r["m"], np.float32), r["c"]
 
-    with ThreadPoolExecutor(3) as ex:
-        fw, fr, fv = ex.submit(words), ex.submit(react), ex.submit(visual)
+    # cu memorie puțină, pe rând: transcrierea la urmă, când celelalte au terminat
+    with ThreadPoolExecutor(1 if tight(2) else 3) as ex:
+        fv, fr, fw = ex.submit(visual), ex.submit(react), ex.submit(words)
         try:
             w, r, (m, c) = fw.result(), fr.result(), fv.result()
         except BaseException:
@@ -339,8 +353,6 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
     meta = read_json(d / "meta.json", {})
     meta = meta if isinstance(meta, dict) else {}
     notes: list[str] = []
-    if transcribe.lowered:
-        notes.append("Memoria liberă nu a ajuns pentru modelul de transcriere ales, așa că am folosit unul mai mic. Subtitrările pot avea mai multe greșeli.")
     talk = sum(w[1] - w[0] for w in words) > .18 * dur
     en = signals.energy(db, react, motion, talk)
     f = Finder(words, dur, en, react, signals.heat(meta.get("heatmap") or [], dur), cuts, r.find, meta.get("chapters"))
@@ -357,7 +369,10 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
                 for c in cands:
                     c.score *= .88  # restul rămân ca rezervă dacă AI-ul propune prea puține
                 cands += ai
-        except llm.LLMError as e:
+        except Exception as e:
+            if not isinstance(e, llm.LLMError):
+                log.exception("propunerile AI")
+                e = "Propunerile AI nu au putut fi folosite."
             notes.append(f"{e} Am folosit doar algoritmul local.")
     if ev.is_set():
         raise media.Cancelled()
@@ -373,7 +388,10 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
         try:
             copy = llm.write_copy([(i, " ".join(w[2] for w in words if c.start - .05 <= (w[0] + w[1]) / 2 <= c.end + .05))
                                    for i, c in enumerate(chosen)], p.source.title)
-        except llm.LLMError as e:
+        except Exception as e:
+            if not isinstance(e, llm.LLMError):
+                log.exception("titlurile AI")
+                e = "Titlurile AI nu au putut fi folosite."
             notes.append(f"{e} Titlurile sunt generate local.")
     if not chosen:
         notes.append("Niciun moment nu trece de filtrele alese. Scade scorul minim sau lungimea minimă, ori lărgește intervalul."
@@ -405,6 +423,8 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
             q.clips.append(c)
         if r.auto_render:
             queue_render(pid, [c.id])
+    if transcribe.lowered:
+        notes.append("Memoria liberă nu a ajuns pentru modelul de transcriere ales, așa că am folosit unul mai mic. Subtitrările pot avea mai multe greșeli.")
     with store.edit(pid) as q:
         q.notes, q.status, q.stage, q.progress = notes, "ready", "ready", 1
         q.tries = 0
@@ -417,6 +437,7 @@ def _down(x: np.ndarray, n: int) -> list[float]:
 
 
 def _refine(d: Path, start: float, end: float, lang: str, notes: list[str]) -> list[list] | None:
+    _cool()
     try:
         return transcribe.refine(d / "audio.wav", start, end, lang)
     except Exception as e:
@@ -443,13 +464,38 @@ def _clip(f: Finder, c: Cand, d: Path, lang: str, words, exact: bool, notes) -> 
                 words=[Word(s=a, e=b, t=t) for a, b, t in w], refined=refined, ai=ai)
 
 
+QUICK = 60.0
+
+
+def refine_later(pid: str, cid: str) -> None:
+    """Transcrierea precisă a unui clip lung, în fundal. Dacă omul a corectat textul între timp, rămâne al lui."""
+    def go():
+        try:
+            c = next(x for x in store.get(pid).clips if x.id == cid)
+            lang = store.get(pid).source.language
+            better = _refine(store.folder(pid), c.start, c.end, lang, [])
+            if not better or len(better) < .5 * len(c.words):
+                return
+            with store.edit(pid) as p:
+                q = next(x for x in p.clips if x.id == cid)
+                if (q.start, q.end, q.words) == (c.start, c.end, c.words):
+                    q.words, q.refined = [Word(s=a, e=b, t=t) for a, b, t in better], True
+                    q.dirty = q.dirty or q.render.status != "none"
+        except (KeyError, StopIteration):
+            pass  # șters între timp
+        except Exception:
+            log.exception("transcrierea precisă a clipului %s", cid)
+    _analysis.submit(go).add_done_callback(lambda _: _cool())
+
+
 def clip_words(pid: str, start: float, end: float) -> tuple[list[Word], bool]:
     """Cuvintele pentru un interval nou (clip manual sau capete mutate)."""
     d = store.folder(pid)
     data = read_json(d / "words.json")
-    if not isinstance(data, dict) or not data.get("words"):
+    if not _good(data) or not data["words"]:
         return [], False
-    better = _refine(d, start, end, data["lang"], [])
+    # o bucată lungă ar ține pagina în loc minute întregi: dăm textul rapid, iar refine_later aduce varianta precisă
+    better = _refine(d, start, end, data["lang"], []) if end - start <= QUICK else None
     if better is not None:
         return [Word(s=a, e=b, t=t) for a, b, t in better], True
     return [Word(s=a, e=b, t=t) for a, b, t in data["words"] if start <= (a + b) / 2 <= end], False
@@ -496,6 +542,34 @@ def _set(pid: str, cid: str, save=True, **kw) -> None:
 
 
 _going = 0
+_rest: threading.Timer | None = None
+
+
+def _cool() -> None:
+    """La zece minute după ultima treabă, modelele (până la câțiva GB) se întorc la sistem."""
+    global _rest
+
+    def go():
+        if any(p.status in ("queued", "running") or any(c.render.status in ("queued", "running") for c in p.clips) for p in store.all_projects()):
+            return  # se cheamă din nou la sfârșitul lucrului de acum
+        transcribe.release()
+        signals._yamnet.cache_clear()
+        give_back()
+    with _guard:
+        if _rest:
+            _rest.cancel()
+        _rest = threading.Timer(600, go)
+        _rest.daemon = True
+        _rest.start()
+
+
+def _make_room(need: float) -> None:
+    """Randarea nu folosește modelele de transcriere: cu memorie puțină le scoatem și se încarcă din nou la nevoie."""
+    if tight(need):
+        transcribe.release()
+        signals._yamnet.cache_clear()
+        give_back()
+
 
 
 @contextmanager
@@ -519,6 +593,7 @@ def _room(ev: threading.Event):
 
 def _render(pid: str, cid: str, ev: threading.Event) -> None:
     try:
+        _make_room(1)
         with _room(ev):
             _render_one(pid, cid, ev)
     except media.Cancelled:
@@ -555,6 +630,7 @@ def _render_one(pid: str, cid: str, ev: threading.Event) -> None:
             with _alone:
                 if ev.is_set():
                     raise media.Cancelled()
+                _make_room(2)
                 res = render(store.folder(pid), p.source, c, c.recipe(p.recipe), genre_of(p), progress, ev, plain=True)
         try:
             media.thumbnail(store.folder(pid) / "clips" / res["file"], min(1.2, res["duration"] / 3),

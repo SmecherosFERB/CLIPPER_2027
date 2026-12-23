@@ -6,13 +6,16 @@ Rezultatul se combină cu algoritmul local; dacă AI-ul nu răspunde, selecția 
 from __future__ import annotations
 
 import json
+import logging
 import re
+import time
 
 from pydantic import BaseModel, ValidationError
 
 from .config import Settings, load_settings
 from .finder import Cand, Finder
 
+log = logging.getLogger("clipper")
 DEFAULT_CLAUDE = "claude-opus-5-6"
 _FALLBACK_OK = ("claude-opus-5", "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-fable-5-1", "claude-fable-5-2")
 
@@ -54,7 +57,13 @@ def enabled(s: Settings | None = None) -> bool:
 
 def ask(system: str, user: str, schema: type[BaseModel], s: Settings | None = None) -> BaseModel:
     s = s or load_settings()
-    return _claude(system, user, schema, s) if s.llm_provider == "anthropic" else _openai(system, user, schema, s)
+    try:
+        return _claude(system, user, schema, s) if s.llm_provider == "anthropic" else _openai(system, user, schema, s)
+    except LLMError:
+        raise
+    except Exception as e:  # AI-ul e opțional: orice ar face, videoul merge mai departe
+        log.warning("AI: %s: %s", type(e).__name__, str(e)[:300])
+        raise LLMError("AI-ul a trimis un răspuns neașteptat.") from None
 
 
 def _claude(system: str, user: str, schema: type[BaseModel], s: Settings) -> BaseModel:
@@ -94,12 +103,18 @@ def _openai(system: str, user: str, schema: type[BaseModel], s: Settings) -> Bas
         raise LLMError("Alege un model în Setări.")
     system += "\n\nRăspunde doar cu un obiect JSON valid, conform schemei:\n" + json.dumps(schema.model_json_schema())
     try:
-        r = httpx.post(f"{base}/chat/completions", timeout=300,
-                       headers={"Authorization": f"Bearer {s.llm_api_key}"} if s.llm_api_key else {},
-                       json={"model": s.llm_model, "response_format": {"type": "json_object"},
-                             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+        for wait in (3, 10, None):
+            r = httpx.post(f"{base}/chat/completions", timeout=httpx.Timeout(300, connect=15),
+                           headers={"Authorization": f"Bearer {s.llm_api_key}"} if s.llm_api_key else {},
+                           json={"model": s.llm_model, "response_format": {"type": "json_object"},
+                                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+            if wait is None or r.status_code not in (429, 500, 502, 503, 504):
+                break
+            time.sleep(wait)  # server ocupat sau care tocmai încarcă modelul
         r.raise_for_status()
         text = r.json()["choices"][0]["message"]["content"] or ""
+        if isinstance(text, list):  # unele servere trimit textul pe bucăți
+            text = "".join(x.get("text", "") for x in text)
     except httpx.HTTPStatusError as e:
         raise LLMError(f"Serverul AI a răspuns {e.response.status_code}: {e.response.text[:160]}") from None
     except (httpx.HTTPError, httpx.InvalidURL):

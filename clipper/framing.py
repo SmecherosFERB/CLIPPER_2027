@@ -40,10 +40,10 @@ def analyze(src: Path, start: float, end: float, w: int, h: int, fps: float, can
     dh = int(round(dw * h / w / 2) * 2)
     dw = dw // 2 * 2
     rate = min(30.0, fps)
+    det = cv2.FaceDetectorYN.create(str(MODEL), "", (dw, dh), 0.72, 0.3, 50)
     p = subprocess.Popen(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", *seek_opts(src), "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}",
                           "-i", str(src), "-map", "0:v:0", "-an", "-vf", f"fps={rate},scale={dw}:{dh}:flags=bilinear,format=bgr24",
                           "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    det = cv2.FaceDetectorYN.create(str(MODEL), "", (dw, dh), 0.72, 0.3, 50)
     step = max(1, round(rate / 6))
     faces, cuts = [], []
     prev_small = prev_hist = None

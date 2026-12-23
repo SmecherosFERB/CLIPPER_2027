@@ -104,10 +104,11 @@ function Working({ p, stop }: { p: Project; stop: () => void }) {
 }
 
 /** Banda: potențialul întregului video, din care ies clipurile alese. */
-function Strip({ p, onAdd }: { p: Project; onAdd: (a: number, b: number) => void }) {
+function Strip({ p, onAdd }: { p: Project; onAdd: (a: number, b: number) => Promise<unknown> }) {
   const box = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [sel, setSel] = useState<[number, number] | null>(null);
+  const [making, setMaking] = useState(false);
   const drag = useRef<number | null>(null);
   const dur = p.source.duration, { curve, heat } = p.curve!;
   const line = (v: number[], h: number) => v.map((y, i) => `${((i + 0.5) / v.length) * 1000},${100 - y * h}`).join(" L");
@@ -132,7 +133,7 @@ function Strip({ p, onAdd }: { p: Project; onAdd: (a: number, b: number) => void
       </div>
       <div className="strip-foot">
         <time>0:00</time>
-        {sel ? <span className="s-new"><b>{clock(sel[0])} – {clock(sel[1])}</b><button type="button" className="btn primary" disabled={sel[1] - sel[0] < 2 || sel[1] - sel[0] > 900} onClick={() => { onAdd(...sel); setSel(null); }}><Icon n="cut" />Fă clip</button><button type="button" className="btn quiet" onClick={() => setSel(null)}>Renunță</button></span>
+        {sel ? <span className="s-new"><b>{clock(sel[0])} – {clock(sel[1])}</b><button type="button" className="btn primary" disabled={making || sel[1] - sel[0] < 2 || sel[1] - sel[0] > 900} onClick={async () => { setMaking(true); await onAdd(...sel); setMaking(false); setSel(null); }}><Icon n="cut" />{making ? "Transcriu bucata" : "Fă clip"}</button><button type="button" className="btn quiet" disabled={making} onClick={() => setSel(null)}>Renunță</button></span>
           : <span className="dim">{heat ? "Linia albastră arată ce au revăzut cel mai mult oamenii pe YouTube. " : ""}Trage pe bandă ca să alegi tu o bucată.</span>}
         <time>{clock(dur)}</time>
       </div>

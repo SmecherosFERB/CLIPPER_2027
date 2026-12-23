@@ -1,0 +1,35 @@
+# La fiecare modificare, testele trec și pe Windows și macOS, cu exact versiunile din requirements.lock.
+name: Verificare
+on:
+  push:
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  teste:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        python: ["3.12", "3.14"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - run: ${{ runner.os == 'Windows' && 'choco install ffmpeg -y --no-progress' || runner.os == 'macOS' && 'brew install ffmpeg' || 'sudo apt-get update && sudo apt-get install -y ffmpeg' }}
+      - run: python -m pip install -r requirements.lock
+      - run: python -m pip install pytest
+      - run: python -m clipper --check
+      - run: python -m pytest -q -p no:cacheprovider

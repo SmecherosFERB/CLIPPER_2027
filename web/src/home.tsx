@@ -109,6 +109,7 @@ export function Home() {
   return (
     <div className="home">
       <h1>Pune un video lung. Primești clipurile bune.</h1>
+      {boot.free < 5e9 && <div className="notice"><p>Mai sunt doar {(boot.free / 1e9).toFixed(1).replace(".", ",")} GB liberi pe disc. Un video de o oră are nevoie de cam 3 GB.</p><a className="btn" href="#/setari/spatiu">Fă loc</a></div>}
       <form className={`drop ${over ? "over" : ""}`} onSubmit={(e) => { e.preventDefault(); go(); }}
         onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
         onDrop={(e) => { e.preventDefault(); setOver(false); if (e.dataTransfer.files.length) add(e.dataTransfer.files); else setLinks((l) => `${l} ${e.dataTransfer.getData("text")}`.trim()); }}>

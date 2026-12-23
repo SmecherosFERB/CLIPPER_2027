@@ -35,6 +35,7 @@ def check_url(url: str) -> str:
 
 _busy = threading.Lock()  # ținut cât timp se descarcă sau se actualizează: fișierele yt-dlp nu se schimbă sub noi
 _stale = False  # pe disc e o versiune mai nouă decât cea încărcată
+_tried = 0.0  # ultima încercare: fără acces la PyPI nu așteptăm la fiecare video
 _MARK = Path(sys.prefix) / ".yt-dlp"  # lângă pachete, nu în date: o imagine Docker nouă pornește cu propria versiune
 
 
@@ -48,6 +49,14 @@ def _age() -> float:
         return time.time() - _MARK.stat().st_mtime
     except OSError:
         return 1e9
+
+
+def version() -> str:
+    """Versiunea care chiar descarcă acum."""
+    try:
+        return _ytdlp().version.__version__
+    except Exception:
+        return "lipsește"
 
 
 def _installed() -> str:
@@ -73,7 +82,8 @@ def _pip(*args: str) -> bool:
 
 def _update() -> bool:
     """Ultima versiune yt-dlp. True dacă s-a schimbat ceva. Se cheamă cu _busy ținut."""
-    global _stale
+    global _stale, _tried
+    _tried = time.time()
     before = _installed()
     ok = _pip("-U", "yt-dlp[default]")
     now = _installed()
@@ -194,7 +204,7 @@ def fetch(url: str, dest: Path, progress, cancel: threading.Event) -> dict:
         if cancel.is_set():
             raise Cancelled()
     try:
-        if can_update() and _age() > 3 * 86400:
+        if can_update() and _age() > 3 * 86400 and time.time() - _tried > 6 * 3600:
             _update()
         waits, refreshed = [3, 10, 30], False
         while True:

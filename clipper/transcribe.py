@@ -64,12 +64,14 @@ def model_names(lang: str = "en") -> tuple[str, str]:
 def _model(name: str, dev: str):
     from faster_whisper import WhisperModel
     return WhisperModel(name, device=dev, compute_type="float16" if dev == "cuda" else "int8",
-                        cpu_threads=os.cpu_count() or 4, download_root=str(MODELS / "whisper"))
+                        cpu_threads=os.cpu_count() or 4, download_root=str(MODELS / "whisper"),
+                        local_files_only=_on_disk(name))  # odată descărcat, nu mai depinde de internet
 
 
 # vârful de memorie pe procesor, măsurat, în GB
 SIZES = {"base": .7, "small": 1.2, TURBO: 2.6, "large-v3": 4.6}
 _loaded: set[tuple[str, str]] = set()
+_instead: dict[str, str] = {}
 lowered = False  # un model mai mic decât cel ales, din lipsă de memorie
 BLOCK = 1800.0  # videourile lungi se transcriu pe bucăți de o jumătate de oră: memorie constantă și reluare de unde a rămas
 
@@ -79,19 +81,43 @@ def _fits(name: str) -> str:
     global lowered
     if (name, "cpu") in _loaded:
         return name
+    if (_instead.get(name), "cpu") in _loaded:  # hotărât deja la acest video
+        return _instead[name]
     m = memory()
     if not m:
         return name
+    smaller = [x for x, _ in _loaded if SIZES[x] < SIZES[name]]
+    if smaller and m[0] / GB + sum(SIZES[x] / 2 for x, _ in _loaded) < SIZES[name]:
+        best = max(smaller, key=SIZES.get)  # nici golind memoria nu ar încăpea: rămânem la cel deja pornit
+        lowered, _instead[name] = True, best
+        return best
     if m[0] < SIZES[name] * GB and _loaded:
         _model.cache_clear()  # întâi eliberăm modelele folosite mai devreme
         _loaded.clear()
         gc.collect()
         m = memory() or m
     best = next((x for x in sorted(SIZES, key=SIZES.get, reverse=True) if SIZES[x] <= SIZES[name] and SIZES[x] * GB <= m[0]), "base")
+    if m[0] < .55 * GB:
+        raise MediaError(f"Transcrierea are nevoie de cel puțin 0,6 GB de memorie liberă, iar acum sunt {m[0] // 2**20} MB. Închide alte programe sau dă-i mai multă memorie containerului, apoi apasă Reia.")
     if best != name:
         lowered = True
+        _instead[name] = best
         log.warning("memorie liberă %.1f GB: folosesc modelul %s în loc de %s", m[0] / GB, best, name)
     return best
+
+
+def fresh() -> None:
+    """La fiecare video nou se judecă din nou ce model încape."""
+    global lowered
+    lowered = False
+    _instead.clear()
+
+
+def release() -> None:
+    """Scoate modelele din memorie; se încarcă din nou când e nevoie."""
+    with _load_lock:
+        _model.cache_clear()
+        _loaded.clear()
 
 
 def _on_disk(name: str) -> bool:

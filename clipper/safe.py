@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import errno
+import gc
 import json
 import logging
 import os
@@ -110,6 +111,22 @@ def _windows_memory() -> tuple[int | None, int | None]:
         return None, None
 
 
+def tight(need: float) -> bool:
+    """Sunt mai puțin de `need` GB liberi?"""
+    m = memory()
+    return bool(m) and m[0] < need * GB
+
+
+def give_back() -> None:
+    """Memoria eliberată de Python se întoarce la sistem, ca să o poată folosi ffmpeg."""
+    gc.collect()
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass  # nu suntem pe Linux cu glibc
+
+
 # -- fișiere -----------------------------------------------------------------
 
 
@@ -178,6 +195,11 @@ class Watch:
                 return
 
     def __enter__(self) -> "Watch":
+        for p in self.procs:  # fără memorie, sistemul să oprească o randare, care se reia, nu toată aplicația
+            try:
+                Path(f"/proc/{p.pid}/oom_score_adj").write_text("900")
+            except OSError:
+                pass
         self._th = threading.Thread(target=self._run, daemon=True, name="paza")
         self._th.start()
         return self

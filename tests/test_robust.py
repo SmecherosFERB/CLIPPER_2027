@@ -183,11 +183,11 @@ def test_atomic_write_keeps_the_old_file(tmp_path, monkeypatch):
     assert safe.read_json(f) == [1] and list(tmp_path.iterdir()) == [f]
 
 
-@pytest.mark.parametrize("free, model", [(8, "large-v3-turbo"), (2, "small"), (.9, "base"), (.1, "base")])
+@pytest.mark.parametrize("free, model", [(8, "large-v3-turbo"), (2, "small"), (.9, "base"), (.6, "base")])
 def test_model_fits_in_memory(monkeypatch, free, model):
     monkeypatch.setattr(transcribe, "memory", lambda: (int(free * GB), 16 * GB))
     monkeypatch.setattr(transcribe, "_loaded", set())
-    monkeypatch.setattr(transcribe, "lowered", False)
+    transcribe.fresh()
     assert transcribe._fits("large-v3-turbo") == model and transcribe.lowered == (model != "large-v3-turbo")
 
 
@@ -471,3 +471,43 @@ def test_readonly_data_folder_is_explained(tmp_path):
     tmp_path.chmod(0o500)
     r = subprocess.run([sys.executable, "-m", "clipper", "--no-browser", "--port", "8999"], env=os.environ | {"CLIPPER_DATA": str(tmp_path / "x")}, capture_output=True, text=True, timeout=60)
     assert r.returncode and "Traceback" not in r.stderr and "folder" in r.stderr.lower()
+
+
+# -- AI și fișiere intermediare ----------------------------------------------
+
+
+@pytest.mark.parametrize("body", [b"", b"null", b"[]", b'{"choices": []}', b'{"choices": [{"message": null}]}', b'{"choices": [{"message": {"content": 5}}]}',
+                                  b'{"choices": [{"message": {"content": ["x"]}}]}', b'{"choices": [{"message": {"content": "{\\"clips\\": 7}"}}]}', b"<html>502</html>"])
+def test_ai_server_nonsense_is_an_llm_error(monkeypatch, body):
+    import httpx
+
+    from clipper import llm
+    monkeypatch.setattr(httpx, "post", lambda url, **k: httpx.Response(200, content=body, request=httpx.Request("POST", url)))
+    with pytest.raises(llm.LLMError):
+        llm.ask("s", "u", llm.Picks, config.Settings(llm_provider="openai", llm_model="m", llm_base_url="http://x/v1"))
+
+
+def test_busy_ai_server_is_asked_again(monkeypatch):
+    import httpx
+
+    from clipper import llm
+    codes = [503, 429, 200]
+    body = b'{"choices": [{"message": {"content": [{"type": "text", "text": "{\\"clips\\": []}"}]}}]}'
+    monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+    monkeypatch.setattr(httpx, "post", lambda url, **k: httpx.Response(codes.pop(0), content=body, request=httpx.Request("POST", url)))
+    assert llm.ask("s", "u", llm.Picks, config.Settings(llm_provider="openai", llm_model="m", llm_base_url="http://x/v1")).clips == [] and not codes
+
+
+@pytest.mark.parametrize("d", [None, [], {}, {"lang": "ro"}, {"lang": None, "words": []}, {"lang": "ro", "words": [[1, 2]]}, {"lang": "ro", "words": [["a", 2, "x"]]}, {"lang": "ro", "words": [{"s": 1}]}])
+def test_strange_transcripts_are_ignored(d):
+    assert not jobs._good(d) and jobs._good({"lang": "ro", "words": [[0, 1.5, "da"]]})
+    pid = put()
+    safe.write_json(store.folder(pid) / "words.json", d)
+    assert jobs.clip_words(pid, 0, 5) == ([], False)
+
+
+def test_damaged_stage_is_computed_again(tmp_path):
+    f = tmp_path / "x.json"
+    for raw in ("", "[]", '{"m": [1]}', "7"):
+        f.write_text(raw)
+        assert jobs._cached(f, lambda: {"m": [1], "c": []}, keys={"m", "c"}) == {"m": [1], "c": []} == safe.read_json(f)
