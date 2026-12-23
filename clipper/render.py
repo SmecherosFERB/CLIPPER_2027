@@ -144,6 +144,10 @@ class Timeline:
         return out
 
 
+def timeline(folder: Path, src: Source, clip: Clip, r: Recipe) -> Timeline:
+    return Timeline(keep_segments(clip, r, heard(folder, clip, r)), r.cuts.speed, min(60.0, src.fps))
+
+
 def seams(pl: dict, tl: Timeline) -> list[tuple[float, float, float]]:
     """The intervals (in final clip time) with two panels and the line between them: the subtitle goes there, not over faces."""
     out = []
@@ -188,7 +192,7 @@ def auto_look(folder: Path, src: Source, clip: Clip, r: Recipe) -> tuple:
 def preview(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str) -> dict:
     """Everything the browser needs to show the clip exactly as it will be rendered, without rendering it."""
     pl = plan(folder, src, clip, r, genre)
-    tl = Timeline(keep_segments(clip, r, heard(folder, clip, r)), r.cuts.speed, min(60.0, src.fps))
+    tl = timeline(folder, src, clip, r)
     accents(pl, tl, clip, r)
     W, H = output_size(r.frame)
     st, censor = r.captions, r.audio.censor != "off"

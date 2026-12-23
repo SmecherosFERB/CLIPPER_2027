@@ -22,6 +22,7 @@ import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
@@ -35,8 +36,10 @@ from starlette.datastructures import Headers
 from . import __version__, brain, bumper, config, download, effects, fonts, inserts, jobs, llm, look, media, presets, report, store, transcribe, translate
 from . import lexicon as lx
 from .annotate import EMOJI
+from .edl import edl
 from .models import Clip, Insert, Note, Project, Recipe, Scene, Source, Word
 from .render import preview as frame_preview
+from .render import timeline
 from .safe import FULL, explain, free_disk, need_disk, read_json, write_json
 
 log = logging.getLogger("clipper")
@@ -775,6 +778,21 @@ def add_clip(pid: str, body: NewClip):
     return c.model_dump() | dict(post=_post(p, c))
 
 
+@app.post("/api/projects/{pid}/clips/{cid}/copy")
+def copy_clip(pid: str, cid: str):
+    """A second version of a clip, to try something else without losing the first."""
+    with store.edit(pid) as p:
+        i = p.clips.index(c := _clip(p, cid))
+        new = Clip(**c.model_dump(exclude={"id", "render", "dirty", "rev"}))
+        p.clips.insert(i + 1, new)
+    d = store.folder(pid)
+    try:
+        shutil.copyfile(d / f"thumb_{cid}.jpg", d / f"thumb_{new.id}.jpg")
+    except OSError:
+        pass  # the card shows the poster instead
+    return new.model_dump() | dict(post=_post(p, new))
+
+
 @app.delete("/api/projects/{pid}/clips/{cid}")
 def del_clip(pid: str, cid: str):
     with store.edit(pid) as p:
@@ -803,9 +821,16 @@ def clip_plan(pid: str, cid: str, again: bool = False):
 # -- files --------------------------------------------------------------------
 
 
+def _source_name(p: Project) -> str:
+    name = re.sub(r"[^\w-]+", "_", p.source.title, flags=re.U).strip("_")[:80] or "video"
+    return name + Path(p.source.file).suffix
+
+
 @app.get("/api/projects/{pid}/source")
-def source(pid: str):
+def source(pid: str, download: bool = False):
     p = store.get(pid)
+    if download:
+        return _file(store.folder(pid) / (p.source.file or "-"), _source_name(p))
     return _file(store.folder(pid) / (p.source.preview or p.source.file or "-"), cache=True)
 
 
@@ -841,6 +866,14 @@ def clip_cover(pid: str, cid: str):
 def clip_srt(pid: str, cid: str):
     c = _clip(store.get(pid), cid)
     return _file(store.folder(pid) / "clips" / f"{cid}.srt", _name(c) + ".srt")
+
+
+@app.get("/api/projects/{pid}/clips/{cid}/edl")
+def clip_edl(pid: str, cid: str):
+    p = store.get(pid)
+    c = _clip(p, cid)
+    text = edl(c.title, _source_name(p), timeline(store.folder(pid), p.source, c, c.recipe(p.recipe)).keep, c.start, c.recipe(p.recipe).cuts.speed, p.source.fps, p.source.has_audio)
+    return Response(text, media_type="text/plain; charset=utf-8", headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(_name(c))}.edl"})
 
 
 def _file(f: Path, name: str | None = None, cache: bool = False) -> FileResponse:

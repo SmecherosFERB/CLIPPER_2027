@@ -16,7 +16,7 @@ from . import annotate, brain, download, llm, media, signals, store, transcribe,
 from .config import load_settings
 from .finder import Cand, Finder, calibrate, make_tags, make_title
 from .models import Clip, Project, Word
-from .render import Timeline, heard, keep_segments, render
+from .render import render, timeline
 from .safe import FULL, GB, explain, give_back, memory, need_disk, read_json, tight, write_json
 
 log = logging.getLogger("clipper")
@@ -687,7 +687,7 @@ def translate_later(pid: str, cid: str, again: bool = False) -> tuple[bool, str]
             c = next(x for x in p.clips if x.id == cid).model_copy(deep=True)
             r, d = c.recipe(p.recipe), store.folder(pid)
             if to := translate.target(r, p.source.language):
-                tl = Timeline(keep_segments(c, r, heard(d, c, r)), r.cuts.speed, min(60.0, p.source.fps))
+                tl = timeline(d, p.source, c, r)
                 translate.ensure(d, c, tl.words(c, r.cuts.remove_fillers), to, p.source.language, lambda: _closing)
         except (KeyError, StopIteration, media.Cancelled):
             pass  # deleted in the meantime or closing

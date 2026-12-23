@@ -150,6 +150,15 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
     await flush();
     try { await post(`/api/projects/${p.id}/render`, { ids: [c.id] }); } catch (e) { toast((e as Error).message, true); }
   };
+  const copy = async () => {
+    await flush();
+    try {
+      const x = await post<Clip>(`${url}/copy`, {});
+      onProject(await get<Project>(`/api/projects/${p.id}`));
+      location.hash = `#/p/${p.id}/${x.id}`;
+      toast("This is the copy. The first version stays as it was.");
+    } catch (e) { toast((e as Error).message, true); }
+  };
   // same order as in the list: by score
   const order = [...p.clips].sort((a, b) => b.score - a.score), at = order.findIndex((x) => x.id === c.id);
   const hop = (d: number) => `#/p/${p.id}/${order[(at + d + order.length) % order.length].id}`;
@@ -167,6 +176,7 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
         <span className="grow" />
         <span className="dim" role="status">{saving ? "Saving" : waiting ? (state.status === "queued" ? "Queued for rendering" : `Rendering ${Math.round(state.progress * 100)}%`) : ""}</span>
         {undos > 0 && <button type="button" className="btn quiet" onClick={undo} title="Undo the last change (Ctrl+Z)"><Icon n="undo" />Undo</button>}
+        <button type="button" className="btn icon-only quiet" onClick={copy} aria-label="Make a copy of the clip" title="Make a copy, to try another version"><Icon n="copy" /></button>
         {fresh && (state.cover || state.also?.length > 0) && <More base={url} r={state} />}
         {fresh ? <a className="btn primary" href={`${url}/video?download=true`}><Icon n="down" />Download clip</a>
           : <button type="button" className="btn primary" disabled={waiting} onClick={render}>{state.file ? "Render again" : "Render clip"}</button>}
@@ -195,14 +205,14 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
             {custom && <div className="notice own"><p>This clip has its own settings.</p>{p.clips.length > 1 && <button type="button" className="btn" onClick={share}>Use this look for all clips</button>}<button type="button" className="btn" onClick={() => edit({ overrides: {} }, 0)}>Go back to the shared look</button></div>}
             <RecipeEditor key={custom ? "c" : "d"} r={r} set={setRecipe} skipFind initial="captions" />
           </>}
-          {tab === "post" && <Post key={tick} c={c} edit={edit} disclosure={r.brand.disclosure} to={plan?.translation ?? undefined} srt={fresh && c.words.length ? `${url}/srt` : undefined} />}
+          {tab === "post" && <Post key={tick} c={c} edit={edit} disclosure={r.brand.disclosure} to={plan?.translation ?? undefined} base={url} srt={fresh && c.words.length ? `${url}/srt` : undefined} />}
         </div>
       </div>
     </div>
   );
 }
 
-function Post({ c, edit, disclosure, srt, to }: { to?: Translation; c: Clip; edit: (v: Partial<Clip>) => void; disclosure: string; srt?: string }) {
+function Post({ c, edit, disclosure, srt, to, base }: { base: string; to?: Translation; c: Clip; edit: (v: Partial<Clip>) => void; disclosure: string; srt?: string }) {
   const { toast, boot } = useStore();
   const out = (x: string) => to?.lines.find((l) => l.text === x.trim())?.out || x; // copied in the language of the subtitles
   const [tags, setTags] = useState(c.hashtags.map((h) => `#${h}`).join(" "));
@@ -215,6 +225,9 @@ function Post({ c, edit, disclosure, srt, to }: { to?: Translation; c: Clip; edi
       <Text label="Hashtags" multi={2} value={tags} onChange={(v) => { setTags(v); edit({ hashtags: v.split(/[\s,]+/).map((x) => x.replace(/^#+/, "")).filter(Boolean) }); }} />
       <div><button type="button" className="btn" onClick={() => navigator.clipboard.writeText(text).then(() => toast("Text copied"), () => toast("The browser does not allow copying here.", true))}><Icon n="copy" />{to ? `Copy post text in ${boot.languages[to.to]}` : "Copy post text"}</button>
         {srt && <a className="btn quiet" href={srt}><Icon n="down" />Subtitles as SRT</a>}</div>
+      <div className="explain"><span className="label">Continue in another editor</span>
+        <p>The cut list opens in DaVinci Resolve, Premiere Pro and Avid, together with the original video.</p>
+        <div><a className="btn" href={`${base}/edl`}><Icon n="down" />Cut list (EDL)</a><a className="btn quiet" href={`${base.split("/clips/")[0]}/source?download=true`}><Icon n="down" />Original video</a></div></div>
       {c.score > 0 && <div className="explain"><span className="label">Why it was picked</span><Score big score={c.score} parts={c.parts} />{why.length > 0 && <p>{why.join(". ")}.</p>}
         <small className="hint">The score compares moments within this video. It does not guarantee views.</small></div>}
     </div>

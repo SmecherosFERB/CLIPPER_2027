@@ -109,6 +109,33 @@ def test_inserts_are_saved_in_order(client, project):
     client.patch(u, json={"scenes": []})
 
 
+def test_a_clip_can_be_copied(client, project):
+    pid, c = project["id"], project["clips"][0]
+    base = f"/api/projects/{pid}/clips/"
+    client.patch(base + c["id"], json={"title": "First", "overrides": {"captions": {"color": "#112233"}}})
+    new = client.post(base + c["id"] + "/copy").json()
+    assert new["id"] != c["id"] and new["title"] == "First" and new["overrides"]["captions"]["color"] == "#112233" and new["render"]["status"] == "none"
+    client.patch(base + new["id"], json={"title": "Second"})
+    clips = client.get(f"/api/projects/{pid}").json()["clips"]
+    assert [x["title"] for x in clips[:2]] == ["First", "Second"]
+    assert client.delete(base + new["id"]).status_code == 200
+    assert client.post(base + "missing0/copy").status_code == 404
+
+
+def test_cut_list(client, project):
+    from clipper.edl import edl
+    pid, c = project["id"], project["clips"][0]
+    got = client.get(f"/api/projects/{pid}/clips/{c['id']}/edl")
+    assert got.status_code == 200 and got.text.startswith("TITLE: ") and "  V     C        " in got.text and ".edl" in got.headers["content-disposition"]
+    assert "attachment" in client.get(f"/api/projects/{pid}/source?download=true").headers["content-disposition"]
+    x = edl("One\nTwo", "a.mp4", [(0, 2), (3, 4.5)], 60, 1, 30000 / 1001).split("\r\n")
+    assert x[0] == "TITLE: One Two"
+    assert x[3] == "001  AX       V     C        00:00:59:28 00:01:01:28 00:00:00:00 00:00:02:00"
+    assert x[8].startswith("002  AX       V     C        00:01:02:") and x[8].endswith("00:00:02:00 00:00:03:15")
+    fast = edl("t", "a.mp4", [(0, 3)], 0, 1.5, 24, sound=False).split("\r\n")
+    assert fast[3:5] == ["001  AX       V     C        00:00:00:00 00:00:03:00 00:00:00:00 00:00:02:00", "M2   AX       036.0                00:00:00:00"]
+
+
 def test_look_of_one_clip_for_all(client, project):
     pid, (a, b) = project["id"], project["clips"][:2]
     u = f"/api/projects/{pid}/clips/"
