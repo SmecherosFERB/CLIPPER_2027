@@ -775,3 +775,68 @@ def test_our_own_mistake_is_not_reported_as_deleted(client, monkeypatch, caplog)
     monkeypatch.setattr(store, "get", broken)
     r = client.get("/api/projects/0000000000")
     assert r.status_code == 500 and any(x.levelname == "ERROR" for x in caplog.records)
+
+
+def _slow_text(monkeypatch, seconds):
+    """Transcriere precisă falsă: aceleași cuvinte, cu majuscule."""
+    calls = []
+
+    def refine(d, start, end, lang, notes):
+        calls.append((start, end))
+        time.sleep(seconds)
+        return [[a, b, t.upper()] for a, b, t in safe.read_json(d / "words.json")["words"] if start <= (a + b) / 2 <= end]
+    monkeypatch.setattr(jobs, "_refine", refine)
+    monkeypatch.setattr(jobs, "WAIT", .3)
+    return calls
+
+
+def _until(what, seconds=8):
+    t = time.time()
+    while not what() and time.time() - t < seconds:
+        time.sleep(.05)
+    assert what()
+
+
+def _spoken(clips=()):
+    pid = put("ready", clips)
+    safe.write_json(store.folder(pid) / "words.json", {"lang": "ro", "words": [[float(i), i + .5, f"w{i}"] for i in range(60)]})
+    return pid
+
+
+def test_trimming_answers_fast_and_text_improves_later(client, monkeypatch):
+    words = [{"s": i, "e": i + .5, "t": f"corectat{i}"} for i in range(20, 30)]
+    pid = _spoken([Clip(start=20, end=30, words=words)])
+    cid = store.get(pid).clips[0].id
+    _slow_text(monkeypatch, 1)
+    t = time.time()
+    r = client.patch(f"/api/projects/{pid}/clips/{cid}", json={"start": 15, "end": 35})
+    assert r.status_code == 200 and time.time() - t < 1
+    assert [w["t"] for w in r.json()["words"]] == [f"w{i}" for i in range(15, 20)] + [f"corectat{i}" for i in range(20, 30)] + [f"w{i}" for i in range(30, 35)]
+    want = [f"W{i}" for i in range(15, 20)] + [f"corectat{i}" for i in range(20, 30)] + [f"W{i}" for i in range(30, 35)]
+    _until(lambda: [w.t for w in store.get(pid).clips[0].words] == want)
+    _until(lambda: not jobs._later)
+
+
+def test_late_text_never_overwrites_corrections(client, monkeypatch):
+    pid = _spoken()
+    calls = _slow_text(monkeypatch, 1)
+    r = client.post(f"/api/projects/{pid}/clips", json={"start": 2, "end": 9})
+    cid = r.json()["id"]
+    assert r.json()["words"][0]["t"] == "w2" and not r.json()["refined"]
+    mine = [dict(w, t="al meu") for w in r.json()["words"]]
+    assert client.patch(f"/api/projects/{pid}/clips/{cid}", json={"words": mine}).status_code == 200
+    _until(lambda: not jobs._later)
+    assert {w.t for w in store.get(pid).clips[0].words} == {"al meu"} and calls
+
+
+def test_many_trims_do_not_pile_up(client, monkeypatch):
+    pid = _spoken([Clip(start=20, end=30, words=[{"s": 21, "e": 21.5, "t": "w21"}])])
+    cid = store.get(pid).clips[0].id
+    _slow_text(monkeypatch, .8)
+    t = time.time()
+    ts = [threading.Thread(target=client.patch, args=(f"/api/projects/{pid}/clips/{cid}",), kwargs={"json": {"start": 19 - k, "end": 31 + k}}) for k in range(8)]
+    [x.start() for x in ts]
+    [x.join() for x in ts]
+    assert time.time() - t < 3
+    client.delete(f"/api/projects/{pid}/clips/{cid}")
+    _until(lambda: not jobs._later, 20)

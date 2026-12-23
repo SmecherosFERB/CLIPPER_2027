@@ -280,7 +280,7 @@ def _full(wav: Path, duration: float, language: str, progress, cancel, part: Pat
     return lang, tidy(words)
 
 
-def refine(wav: Path, start: float, end: float, language: str) -> list[list]:
+def refine(wav: Path, start: float, end: float, language: str, stop=lambda: False) -> list[list]:
     """Transcrie din nou un singur interval, cu modelul bun. Timpii întorși sunt în timpul sursei."""
     a = max(0.0, start - 0.6)
     audio = read_wav(wav, a, end + 0.6)
@@ -289,13 +289,21 @@ def refine(wav: Path, start: float, end: float, language: str) -> list[list]:
     language = language or detect(wav, end)
     name = model_names(language)[1]
     _get(name)
+
+    def go(model):
+        out = []
+        for s in _run(model, audio, language):
+            if stop():
+                raise Cancelled()
+            out += _words(s, a, language)
+        return out
     with _clip_lock:
         try:
-            out = [w for s in _run(name, audio, language) for w in _words(s, a, language)]
+            out = go(name)
         except Exception as e:
-            if not _gpu_failed(e):
+            if isinstance(e, Cancelled) or not _gpu_failed(e):
                 raise
-            out = [w for s in _run(model_names(language)[1], audio, language) for w in _words(s, a, language)]
+            out = go(model_names(language)[1])
     # păstrăm doar cuvintele care încap în clip (centrul lor e înăuntru)
     return [w for w in tidy(out) if start - 0.15 <= (w[0] + w[1]) / 2 <= end + 0.15]
 

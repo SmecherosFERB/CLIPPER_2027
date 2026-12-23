@@ -487,7 +487,9 @@ def _down(x: np.ndarray, n: int) -> list[float]:
 def _refine(d: Path, start: float, end: float, lang: str, notes: list[str]) -> list[list] | None:
     _cool()
     try:
-        return transcribe.refine(d / "audio.wav", start, end, lang)
+        return transcribe.refine(d / "audio.wav", start, end, lang, stop=lambda: _closing)
+    except media.Cancelled:
+        return None
     except Exception as e:
         log.warning("transcriere fină: %s", e)
         msg = "Modelul de transcriere precisă nu a putut fi încărcat, așa că subtitrările folosesc varianta rapidă."
@@ -512,41 +514,89 @@ def _clip(f: Finder, c: Cand, d: Path, lang: str, words, exact: bool, notes) -> 
                 words=[Word(s=a, e=b, t=t) for a, b, t in w], refined=refined, ai=ai)
 
 
-QUICK = 60.0
+WAIT = 4.0  # cât stă pagina după transcrierea precisă a unei bucăți noi; apoi primește textul rapid
+_texts = ThreadPoolExecutor(1, "text")
+_later: dict[tuple[str, str], list[tuple[float, float]]] = {}
 
 
-def refine_later(pid: str, cid: str) -> None:
-    """Transcrierea precisă a unui clip lung, în fundal. Dacă omul a corectat textul între timp, rămâne al lui."""
-    def go():
-        try:
-            c = next(x for x in store.get(pid).clips if x.id == cid)
-            lang = store.get(pid).source.language
-            better = _refine(store.folder(pid), c.start, c.end, lang, [])
-            if not better or len(better) < .5 * len(c.words):
+def _mid(w: Word) -> float:
+    return (w.s + w.e) / 2
+
+
+def _rough(d: Path, start: float, end: float) -> tuple[list[Word], str] | None:
+    data = read_json(d / "words.json")
+    if not _good(data) or not data["words"]:
+        return None
+    return [Word(s=a, e=b, t=t) for a, b, t in data["words"] if start <= (a + b) / 2 <= end], data["lang"]
+
+
+def clip_words(pid: str, start: float, end: float, wait: bool = True) -> tuple[list[Word], bool]:
+    """Cuvintele pentru un interval nou (clip manual sau capete mutate). Dacă nu sunt cele precise, le aduce refine_later."""
+    d = store.folder(pid)
+    got = _rough(d, start, end)
+    if not got:
+        return [], False
+    task = _texts.submit(_refine, d, start, end, got[1], [])
+    try:
+        better = task.result(timeout=WAIT if wait and end - start <= 60 else 0)
+    except TimeoutError:
+        task.cancel()
+        better = None
+    if better is not None:
+        return [Word(s=a, e=b, t=t) for a, b, t in better], True
+    return got[0], False
+
+
+def refine_later(pid: str, cid: str, start: float, end: float) -> None:
+    """Transcrierea precisă a unei bucăți dintr-un clip, în fundal. Ce a corectat omul între timp rămâne al lui."""
+    with _guard:
+        waiting = _later.setdefault((pid, cid), [])
+        waiting.append((start, end))
+        if len(waiting) > 1:
+            return  # e deja la rând
+    _texts.submit(_do_later, pid, cid).add_done_callback(lambda _: _cool())
+
+
+def _do_later(pid: str, cid: str) -> None:
+    while True:
+        with _guard:
+            parts = _later.get((pid, cid)) or []
+            if not parts or _closing:
+                _later.pop((pid, cid), None)
                 return
-            with store.edit(pid) as p:
-                q = next(x for x in p.clips if x.id == cid)
-                if (q.start, q.end, q.words) == (c.start, c.end, c.words):
-                    q.words, q.refined = [Word(s=a, e=b, t=t) for a, b, t in better], True
-                    q.dirty = q.dirty or q.render.status != "none"
+            start, end = parts[-1]  # cea mai nouă întâi
+        try:
+            _precise(pid, cid, start, end)
         except (KeyError, StopIteration):
             pass  # șters între timp
         except Exception:
             log.exception("transcrierea precisă a clipului %s", cid)
-    _analysis.submit(go).add_done_callback(lambda _: _cool())
+        with _guard:
+            parts.remove((start, end))
 
 
-def clip_words(pid: str, start: float, end: float) -> tuple[list[Word], bool]:
-    """Cuvintele pentru un interval nou (clip manual sau capete mutate)."""
-    d = store.folder(pid)
-    data = read_json(d / "words.json")
-    if not _good(data) or not data["words"]:
-        return [], False
-    # o bucată lungă ar ține pagina în loc minute întregi: dăm textul rapid, iar refine_later aduce varianta precisă
-    better = _refine(d, start, end, data["lang"], []) if end - start <= QUICK else None
-    if better is not None:
-        return [Word(s=a, e=b, t=t) for a, b, t in better], True
-    return [Word(s=a, e=b, t=t) for a, b, t in data["words"] if start <= (a + b) / 2 <= end], False
+def _precise(pid: str, cid: str, start: float, end: float) -> None:
+    c = next(x for x in store.get(pid).clips if x.id == cid)
+    a, b = max(start, c.start), min(end, c.end)  # capetele s-au putut muta din nou
+    got = _rough(store.folder(pid), start, end)
+    if b - a < .15 or not got:
+        return
+    inside = lambda q: [w for w in q.words if a <= _mid(w) <= b]
+    old = inside(c)
+    if not old or any(w not in got[0] for w in old):
+        return
+    better = _refine(store.folder(pid), a, b, got[1], [])
+    if not better or len(better) < .5 * len(old):
+        return
+    with store.edit(pid) as p:
+        q = next(x for x in p.clips if x.id == cid)
+        if inside(q) != old or q.start > a + .01 or q.end < b - .01:
+            return
+        rest = [w for w in q.words if w not in old]
+        new = [w for w in (Word(s=x, e=y, t=t) for x, y, t in better) if a <= _mid(w) <= b and not any(k.s < _mid(w) < k.e for k in rest)]
+        q.words = sorted(rest + new, key=lambda w: w.s)
+        q.refined = q.refined or not rest
+        q.dirty = q.dirty or q.render.status != "none"
 
 
 # -- randare -----------------------------------------------------------------
@@ -594,8 +644,9 @@ _rest: threading.Timer | None = None
 
 
 def _cool() -> None:
-    """La zece minute după ultima treabă, modelele (până la câțiva GB) se întorc la sistem."""
+    """După fiecare treabă dăm înapoi memoria rămasă liberă; la zece minute după ultima, și modelele (până la câțiva GB)."""
     global _rest
+    give_back()
 
     def go():
         if any(p.status in ("queued", "running") or any(c.render.status in ("queued", "running") for c in p.clips) for p in store.all_projects()):

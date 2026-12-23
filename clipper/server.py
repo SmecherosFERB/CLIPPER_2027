@@ -582,12 +582,15 @@ def patch_clip(pid: str, cid: str, body: ClipPatch):
     p = store.get(pid)
     c = _clip(p, cid)
     words = body.words
+    rough: list[tuple[float, float]] = []
     a, b = _bounds(p, c.start if body.start is None else body.start, c.end if body.end is None else body.end)
     if (a, b) != (c.start, c.end) and words is None:
         # textul nou doar pentru bucata adăugată: corecturile făcute de utilizator rămân
         mine = [w for w in c.words if a - .05 <= (w.s + w.e) / 2 <= b + .05]
-        head = jobs.clip_words(pid, a, c.start)[0] if a < c.start - .15 else []
-        tail = jobs.clip_words(pid, c.end, b)[0] if b > c.end + .15 else []
+        head, ok = jobs.clip_words(pid, a, c.start) if a < c.start - .15 else ([], True)
+        rough += [] if ok else [(a, c.start)]
+        tail, ok = jobs.clip_words(pid, c.end, b, wait=not rough) if b > c.end + .15 else ([], True)
+        rough += [] if ok else [(c.end, b)]
         lo, hi = (mine[0].s, mine[-1].e) if mine else (b, a)
         words = [w for w in head if (w.s + w.e) / 2 < lo] + mine + [w for w in tail if (w.s + w.e) / 2 > hi]
     with store.edit(pid) as q:
@@ -609,7 +612,10 @@ def patch_clip(pid: str, cid: str, body: ClipPatch):
         after = (c.start, c.end, c.title, [w.model_dump() for w in c.words], c.overrides)
         if before != after and c.render.status != "none":
             c.dirty = True
-        return c.model_dump()
+        out = c.model_dump()
+    for part in rough:
+        jobs.refine_later(pid, cid, *part)
+    return out
 
 
 class NewClip(BaseModel):
@@ -635,7 +641,7 @@ def add_clip(pid: str, body: NewClip):
     with store.edit(pid) as q:
         q.clips.append(c)
     if words and not refined:
-        jobs.refine_later(pid, c.id)
+        jobs.refine_later(pid, c.id, a, b)
     return c.model_dump()
 
 
