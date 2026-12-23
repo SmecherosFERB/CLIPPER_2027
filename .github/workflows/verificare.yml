@@ -6,9 +6,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: ${{ github.ref }}
-  cancel-in-progress: false  # Mac-urile stau mult la coadă: o urcare nouă nu le întrerupe
 
 jobs:
   teste:
@@ -17,6 +14,9 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
         python: ["3.12", "3.14"]
+    concurrency:
+      group: ${{ github.ref }}-${{ matrix.os }}-${{ matrix.python }}
+      cancel-in-progress: false  # Mac-urile stau mult la coadă: o urcare nouă nu le întrerupe
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -37,6 +37,9 @@ jobs:
   # Același docker-compose.yml ca în Dockge: imaginea se construiește, pornește, randează o probă și repornește.
   # Nu publică nimic; totul rămâne pe calculatorul GitHub și dispare la sfârșit.
   docker:
+    concurrency:  # separat de teste, ca să nu aștepte după un Mac liber
+      group: ${{ github.ref }}-docker
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
