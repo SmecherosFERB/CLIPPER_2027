@@ -4,10 +4,10 @@ set -e
 cd "$(dirname "$0")"
 command -v ffmpeg >/dev/null || { echo "Lipsește ffmpeg. macOS: brew install ffmpeg   Ubuntu/Debian: sudo apt install ffmpeg"; exit 1; }
 PY=""
-for p in python3.13 python3.12 python3.11 python3.10 python3; do
-  if command -v "$p" >/dev/null && "$p" -c 'import sys; sys.exit(not (3, 10) <= sys.version_info[:2] <= (3, 13))'; then PY=$p; break; fi
+for p in python3.14 python3.13 python3.12 python3; do
+  if command -v "$p" >/dev/null && "$p" -c 'import sys; sys.exit(not (3, 12) <= sys.version_info[:2] <= (3, 14))'; then PY=$p; break; fi
 done
-[ -n "$PY" ] || { echo "Ai nevoie de Python 3.10 - 3.13: https://www.python.org/downloads/"; exit 1; }
+[ -n "$PY" ] || { echo "Ai nevoie de Python 3.12 - 3.14: https://www.python.org/downloads/"; exit 1; }
 [ -x .venv/bin/python ] || "$PY" -m venv .venv
 if [ ! -f .venv/gata ] || [ pyproject.toml -nt .venv/gata ]; then
   echo "Instalez dependențele (o singură dată, câteva minute)..."
