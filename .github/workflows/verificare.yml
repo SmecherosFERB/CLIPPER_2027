@@ -33,3 +33,36 @@ jobs:
       - run: python -m pip install pytest
       - run: python -m clipper --check
       - run: python -m pytest -q -p no:cacheprovider
+
+  # Același docker-compose.yml ca în Dockge: imaginea se construiește, pornește, randează o probă și repornește.
+  # Nu publică nimic; totul rămâne pe calculatorul GitHub și dispare la sfârșit.
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CLIPPER_PASSWORD: proba-automata
+    steps:
+      - uses: actions/checkout@v6
+      - name: Construire
+        run: docker compose build --pull
+      - name: Pornire
+        run: docker compose up -d --wait --wait-timeout 120
+      - name: Verificare în container
+        run: docker compose exec -T clipper python -m clipper --check
+      - name: Versiunea ffmpeg
+        run: |
+          v=$(docker compose exec -T clipper ffmpeg -version | head -1); echo "$v"
+          case "$v" in "ffmpeg version 9"*) ;; *) echo "::warning::Imaginea a rămas la ffmpeg din Debian stabil: $v" ;; esac
+      - name: Pagina răspunde, iar parola e cerută
+        run: |
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8027/api/projects)" = 401
+          curl -fsS -u "clipper:$CLIPPER_PASSWORD" http://127.0.0.1:8027/api/projects
+      - name: Repornire cu datele păstrate
+        run: |
+          docker compose exec -T clipper sh -c 'echo da > /data/proba'
+          docker compose down
+          docker compose up -d --wait --wait-timeout 120
+          docker compose exec -T clipper grep da /data/proba
+      - name: Jurnal
+        if: always()
+        run: docker compose logs --no-color --tail 200
