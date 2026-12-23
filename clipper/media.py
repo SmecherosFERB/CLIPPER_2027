@@ -29,6 +29,12 @@ def require_ffmpeg() -> None:
         raise MediaError(f"Lipsește {' și '.join(missing)}. Instalează ffmpeg și pornește din nou aplicația.")
 
 
+@functools.lru_cache(maxsize=1)
+def ffmpeg_version() -> str:
+    out = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, errors="replace").stdout
+    return (out.split() + ["", "", "?"])[2]
+
+
 def run(args: list[str], cancel: threading.Event | None = None) -> None:
     p = subprocess.Popen(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", *map(str, args)],
                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -179,27 +185,44 @@ def picture_box(src: Path, duration: float) -> list[float]:
 
 log = logging.getLogger("clipper")
 
-_ENC = {
-    "nvenc": ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "21", "-b:v", "0"],
-    "videotoolbox": ["-c:v", "h264_videotoolbox", "-q:v", "62"],
-    "qsv": ["-c:v", "h264_qsv", "-global_quality", "21"],
-    "x264": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"],
+# calitatea (mică, echilibrată, mare) pe scara fiecărui encoder
+_SOFT = {
+    "h264": (["-c:v", "libx264", "-preset", "veryfast"], "-crf", (25, 20, 16)),
+    "hevc": (["-c:v", "libx265", "-preset", "veryfast", "-x265-params", "log-level=error", "-tag:v", "hvc1"], "-crf", (28, 23, 19)),
+    "av1": (["-c:v", "libsvtav1", "-preset", "9"], "-crf", (40, 32, 25)),
 }
 
 
+def _enc(name: str, codec: str = "h264", quality: str = "balanced") -> list[str]:
+    q = ("small", "balanced", "high").index(quality)
+    tag = ["-tag:v", "hvc1"] if codec == "hevc" else []  # fără el, iPhone nu recunoaște fișierul
+    if name == "nvenc":
+        return ["-c:v", f"{codec}_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", str((27, 21, 17)[q] + (8 if codec == "av1" else 0)), "-b:v", "0", *tag]
+    if name == "videotoolbox":
+        return ["-c:v", f"{codec}_videotoolbox", "-q:v", str((50, 62, 75)[q]), *tag]
+    if name == "qsv":
+        return ["-c:v", f"{codec}_qsv", "-global_quality", str((27, 21, 17)[q]), *tag]
+    base, flag, scale = _SOFT[codec]
+    return [*base, flag, str(scale[q])]
+
+
 @functools.lru_cache(maxsize=None)
-def encoder_works(name: str) -> bool:
+def encoder_works(name: str, codec: str = "h264") -> bool:
     try:
-        r = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=640x360:d=0.2", *_ENC[name],
+        r = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=640x360:d=0.2", *_enc(name, codec),
                             "-pix_fmt", "yuv420p", "-f", "null", "-"], capture_output=True, timeout=20)
         return r.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
 
 
-def encoder_args(choice: str = "auto") -> tuple[str, list[str]]:
+def encoder_args(choice: str = "auto", codec: str = "h264", quality: str = "balanced") -> tuple[str, list[str]]:
     order = ["nvenc", "videotoolbox", "qsv", "x264"] if choice == "auto" else [choice, "x264"]
     for name in order:
-        if name == "x264" or encoder_works(name):
-            return name, _ENC[name]
-    return "x264", _ENC["x264"]
+        if name == "x264":
+            break
+        if encoder_works(name, codec):
+            return name, _enc(name, codec, quality)
+    if codec != "h264" and not encoder_works("x264", codec):
+        raise MediaError(f"Versiunea ta de ffmpeg nu știe să scrie {codec.upper()}. Alege H.264 la Export.")
+    return "x264", _enc("x264", codec, quality)

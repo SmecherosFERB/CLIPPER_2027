@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import queue
+import re
 import subprocess
 import threading
 import time
@@ -15,7 +16,7 @@ from .captions import build_ass, build_srt
 from .config import FONTS, LIBRARY, load_settings, swap
 from .framing import at, build, cached, output_size
 from .media import Cancelled, MediaError, encoder_args, last_line, seek_opts
-from .models import Clip, Recipe, Source
+from .models import Clip, Look, Recipe, Source
 
 
 # -- cronologia clipului -----------------------------------------------------
@@ -32,7 +33,7 @@ def keep_segments(clip: Clip, r: Recipe, has_speech: bool = True) -> list[tuple[
             n = words[i + 1][0] if i + 1 < len(words) else dur
             drop.append((max(p, s - .03), min(n, e + .04)))
     if r.cuts.remove_silence and words and has_speech:
-        pad = min(.12, r.cuts.max_pause / 2)
+        pad = min(r.cuts.breath, r.cuts.max_pause / 2)
         marks = [0.0] + [x for s, e, _, _ in words for x in (s, e)] + [dur]
         for k in range(0, len(marks), 2):
             a, b = marks[k], marks[k + 1]
@@ -284,57 +285,89 @@ def _decode_filter(grid: float, dw: int, dh: int, hdr: bool) -> str:
 # -- sunet -------------------------------------------------------------------
 
 
-# scris explicit după fiecare schimbare de ritm: ffmpeg 5 (Debian 12, imaginea Docker) nu îl deduce singur după loudnorm
 STEREO = "aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
+PEAK = "alimiter=limit=0.84:attack=5:release=60:level=disabled"  # -1,5 dB: rezistă la recodarea făcută de platforme
 
 
-def audio_graph(tl: Timeline, clip: Clip, r: Recipe, has_audio: bool, music: bool) -> tuple[str, str]:
-    """Întoarce (filter_complex, eticheta finală). Intrarea 1 = sursa, 2 = muzica."""
+def voice_graph(tl: Timeline, clip: Clip, r: Recipe) -> tuple[list[str], str]:
+    """Vocea după tăieturi, viteză, curățare și cenzură, înainte de volum. Intrarea 1 = sursa."""
+    n = len(tl.keep)
+    g = [f"[1:a:0]{STEREO}" + (f",asplit={n}" if n > 1 else "") + "".join(f"[s{i}]" for i in range(n))]
+    for i, (a, b) in enumerate(tl.keep):
+        d = b - a
+        fade = min(.012, d / 4)  # fără pocnituri la îmbinări
+        fin = f"afade=t=in:d={fade:.4f}," if i or a > 0 else ""
+        g.append(f"[s{i}]atrim={a:.5f}:{b:.5f},asetpts=PTS-STARTPTS,apad=whole_dur={d:.5f},{fin}afade=t=out:st={d - fade:.4f}:d={fade:.4f}[k{i}]")
+    fx = [f"atempo={r.cuts.speed:.4f}"] if r.cuts.speed != 1 else []
+    if r.audio.clean:
+        fx += ["highpass=f=80", f"afftdn=nr={6 + 18 * r.audio.clean:.1f}:nf=-{50 - 15 * r.audio.clean:.0f}:tn=1"]
+    if r.audio.clarity:
+        k = r.audio.clarity
+        fx += [f"acompressor=threshold=0.09:ratio={1.5 + 2.5 * k:.2f}:attack=8:release=140:knee=4", f"equalizer=f=250:t=q:w=1:g={-2.5 * k:.2f}",
+               f"equalizer=f=3600:t=q:w=0.9:g={4 * k:.2f}"]
+    g.append("".join(f"[k{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1" + "".join("," + f for f in fx) + "[voice0]")
+    cur = "voice0"
+    if r.audio.censor != "off":
+        bad = [(max(0, tl.to_out(w.s - clip.start)), tl.to_out(w.e - clip.start)) for w in clip.words if not w.cut and lx.is_profane(w.t)]
+        if bad:
+            cond = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in bad[:80])
+            g.append(f"[{cur}]volume=0:enable='{cond}'[cen]")
+            cur = "cen"
+            if r.audio.censor == "beep":
+                g.append(f"sine=frequency=1000:sample_rate=48000:duration={tl.duration:.3f},{STEREO},volume='if({cond},0.18,0)':eval=frame[bp]")
+                g.append(f"[{cur}][bp]amix=inputs=2:duration=first:normalize=0[cen2]")
+                cur = "cen2"
+    return g, cur
+
+
+def audio_graph(tl: Timeline, clip: Clip, r: Recipe, has_audio: bool, music: bool, gain: float = 0) -> tuple[str, str]:
+    """Întoarce (filter_complex, eticheta finală). Intrarea 1 = sursa, 2 = muzica. `gain` = corecția măsurată, în dB."""
     D = tl.duration
-    g: list[str] = []
     if has_audio:
-        parts = []
-        n = len(tl.keep)
-        g.append(f"[1:a:0]{STEREO}" + (f",asplit={n}" if n > 1 else "")
-                 + "".join(f"[s{i}]" for i in range(n)))
-        for i, (a, b) in enumerate(tl.keep):
-            d = b - a
-            fade = min(.012, d / 4)  # fără pocnituri la îmbinări
-            fin = f"afade=t=in:d={fade:.4f}," if i or a > 0 else ""
-            fout = f"afade=t=out:st={d - fade:.4f}:d={fade:.4f}"
-            g.append(f"[s{i}]atrim={a:.5f}:{b:.5f},asetpts=PTS-STARTPTS,apad=whole_dur={d:.5f},{fin}{fout}[k{i}]")
-            parts.append(f"[k{i}]")
-        g.append("".join(parts) + f"concat=n={n}:v=0:a=1" + (f",atempo={r.cuts.speed:.4f}" if r.cuts.speed != 1 else "") + "[voice0]")
-        cur = "voice0"
-        if r.audio.censor != "off":
-            bad = [(max(0, tl.to_out(w.s - clip.start)), tl.to_out(w.e - clip.start)) for w in clip.words
-                   if not w.cut and lx.is_profane(w.t)]
-            if bad:
-                cond = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in bad[:80])
-                g.append(f"[{cur}]volume=0:enable='{cond}'[cen]")
-                cur = "cen"
-                if r.audio.censor == "beep":
-                    g.append(f"sine=frequency=1000:sample_rate=48000:duration={D:.3f},aformat=sample_fmts=fltp:channel_layouts=stereo,"
-                             f"volume='if({cond},0.18,0)':eval=frame[bp]")
-                    g.append(f"[{cur}][bp]amix=inputs=2:duration=first:normalize=0[cen2]")
-                    cur = "cen2"
+        g, cur = voice_graph(tl, clip, r)
         if r.audio.normalize:
-            g.append(f"[{cur}]loudnorm=I=-14:TP=-1.5:LRA=11,{STEREO}[nrm]")
+            g.append(f"[{cur}]volume={gain:.2f}dB,{PEAK}[nrm]")
             cur = "nrm"
     else:
-        g.append(f"anullsrc=r=48000:cl=stereo:d={D:.3f}[voice0]")
-        cur = "voice0"
+        g, cur = [f"anullsrc=r=48000:cl=stereo:d={D:.3f}[voice0]"], "voice0"
     if music:
         g.append(f"[2:a:0]{STEREO},atrim=0:{D:.3f},"
                  f"volume={r.audio.music_volume:.3f},afade=t=out:st={max(0, D - 1.2):.3f}:d=1.2[mus]")
         if has_audio and r.audio.duck:
             g.append(f"[{cur}]asplit=2[v1][v2]")
             g.append("[mus][v2]sidechaincompress=threshold=0.03:ratio=6:attack=40:release=450[md]")
-            g.append("[v1][md]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[aout]")
+            g.append(f"[v1][md]amix=inputs=2:duration=first:normalize=0,{PEAK}[aout]")
         else:
-            g.append(f"[{cur}][mus]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[aout]")
+            g.append(f"[{cur}][mus]amix=inputs=2:duration=first:normalize=0,{PEAK}[aout]")
         cur = "aout"
+    if r.cuts.fade_out:
+        f = min(r.cuts.fade_out, D / 2)
+        g.append(f"[{cur}]afade=t=out:st={D - f:.3f}:d={f:.3f}[afin]")
+        cur = "afin"
     return ";".join(g), cur
+
+
+def measure_gain(source: Path, tl: Timeline, clip: Clip, r: Recipe) -> float:
+    """Cât trebuie ridicată sau coborâtă vocea ca să ajungă la nivelul cerut. O singură corecție pe tot clipul: fără volum care „respiră”."""
+    g, cur = voice_graph(tl, clip, r)
+    p = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-f", "lavfi", "-i", "anullsrc=d=0.1", "-ss", f"{clip.start:.3f}",
+                        "-t", f"{clip.end - clip.start + .2:.3f}", "-vn", "-i", str(source), "-filter_complex",
+                        ";".join(g) + f";[{cur}]ebur128=framelog=quiet[o]", "-map", "[o]", "-f", "null", "-"], capture_output=True)
+    m = re.findall(rb"I:\s+(-?[\d.]+) LUFS", p.stderr)
+    level = float(m[-1]) if m else -70
+    return 0.0 if level < -60 else max(-24.0, min(30.0, r.audio.loudness - level))  # sub -60 e liniște: nu amplificăm zgomotul
+
+
+def look_filter(k: Look) -> str:
+    """Culoarea, ca tabel pe canale (aceeași formulă ca matricea din previzualizare)."""
+    out = []
+    if (k.brightness, k.contrast, k.saturation, k.warmth) != (0, 1, 1, 0):
+        w = 14 * k.warmth
+        out.append(f"lutyuv=y=clip((val-125.5)*{k.contrast:.3f}+125.5+{219 * k.brightness:.2f}\\,16\\,235)"
+                   f":u=clip((val-128)*{k.saturation:.3f}+128-{w:.2f}\\,16\\,240):v=clip((val-128)*{k.saturation:.3f}+128+{w:.2f}\\,16\\,240)")
+    if k.sharpen:
+        out.append(f"unsharp=5:5:{1.2 * k.sharpen:.2f}:5:5:0")
+    return "".join("," + x for x in out)
 
 
 def _ffpath(p: Path) -> str:
@@ -407,19 +440,25 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     n_out = max(1, int(round(tl.duration * fps)))
     idx = np.minimum((tl.to_src(np.arange(n_out) + .0, fps) * grid + 1e-3).astype(int), int((clip.end - clip.start) * grid))
     music = next(LIBRARY.glob(f"{r.audio.music}.*"), None) if r.audio.music else None
-    graph, label = audio_graph(tl, clip, r, src.has_audio, bool(music))
-    _, enc = encoder_args(load_settings().encoder)
+    st = load_settings()
+    gain = measure_gain(source, tl, clip, r) if src.has_audio and r.audio.normalize else 0
+    if cancel.is_set():
+        raise Cancelled()
+    graph, label = audio_graph(tl, clip, r, src.has_audio, bool(music), gain)
+    _, enc = encoder_args(st.encoder, r.export.codec, r.export.quality)
     tmp = out_dir / f"{clip.id}.part.mp4"
     dec = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", *seek_opts(source), "-ss", f"{clip.start:.3f}", "-t", f"{clip.end - clip.start + .2:.3f}",
-           "-i", str(source), "-map", "0:v:0", "-an", "-vf", _decode_filter(grid, dw, dh, src.hdr), "-f", "rawvideo", "-"]
+           "-i", str(source), "-map", "0:v:0", "-an", "-vf", _decode_filter(grid, dw, dh, src.hdr) + look_filter(r.look), "-f", "rawvideo", "-"]
     cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{W}x{H}",
            "-r", f"{fps:.6f}", "-i", "-", "-ss", f"{clip.start:.3f}", "-t", f"{clip.end - clip.start + .2:.3f}", "-vn", "-i", str(source)]
     if music:
         cmd += ["-stream_loop", "-1", "-i", str(music)]
-    vf = f"[0:v]setparams=colorspace=bt709:range=tv,ass={_ffpath(ass)}:fontsdir={_ffpath(FONTS)},setsar=1[v]"
+    f_out = min(r.cuts.fade_out, tl.duration / 2)
+    dim = f",fade=t=out:st={tl.duration - f_out:.3f}:d={f_out:.3f}" if f_out else ""
+    vf = f"[0:v]setparams=colorspace=bt709:range=tv,ass={_ffpath(ass)}:fontsdir={_ffpath(FONTS)}{dim},setsar=1[v]"
     cmd += ["-filter_complex", f"{vf};{graph}", "-map", "[v]", "-map", f"[{label}]", *enc, "-pix_fmt", "yuv420p",
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-g", str(int(fps * 2)),
-            "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-t", f"{n_out / fps:.4f}", "-movflags", "+faststart", str(tmp)]
+            "-c:a", "aac", "-b:a", f"{r.export.audio_kbps}k", "-ar", "48000", "-t", f"{n_out / fps:.4f}", "-movflags", "+faststart", str(tmp)]
     d = subprocess.Popen(dec, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
     e = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
     err: list[bytes] = []

@@ -1,14 +1,17 @@
 """Tăieturi, cronologie, subtitrări, încadrare."""
 import re
+import subprocess
+import threading
 
 import numpy as np
 import pytest
 
-from clipper.captions import build_ass, build_srt, esc, groups, shown
+from clipper import lexicon as lx, render
+from clipper.captions import build_ass, build_srt, esc, groups, max_chars, shown
 from clipper.download import check_url, parse_json3
 from clipper.framing import at, build, output_size
 from clipper.media import MediaError
-from clipper.models import Brand, Captions, Clip, Frame, HookTitle, Recipe, Word
+from clipper.models import Brand, Captions, Clip, Frame, HookTitle, Recipe, Source, Word
 from clipper.render import Timeline, audio_graph, keep_segments
 
 
@@ -173,11 +176,49 @@ def test_swap_waits_for_a_busy_file(tmp_path, monkeypatch):
     assert b.read_text() == "nou" and len(tries) == 3
 
 
-def test_loudnorm_output_layout_is_explicit():
-    """ffmpeg 5 (imaginea Docker) nu deduce canalele după loudnorm: fără ele, randarea fără muzică pică."""
-    c = clip()
-    r = Recipe()
-    for music in (False, True):
-        g, _ = audio_graph(Timeline(keep_segments(c, r), 1, 30), c, r, True, music)
-        after = g.split("loudnorm", 1)[1].split("[nrm]")[0]
-        assert "channel_layouts=stereo" in after and "sample_rates=48000" in after
+
+def _tone(tmp_path, level):
+    f = tmp_path / "s.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x806040:s=320x180:r=30:d=4", "-f", "lavfi", "-i",
+                    f"aevalsrc='{level}*sin(2*PI*300*t)*(0.6+0.4*sin(2*PI*3*t))':d=4:s=48000", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt",
+                    "yuv420p", "-c:a", "aac", str(f)], check=True)
+    return f
+
+
+def _lufs(f):
+    e = subprocess.run(["ffmpeg", "-nostats", "-i", str(f), "-af", "ebur128=framelog=quiet", "-f", "null", "-"], capture_output=True, text=True).stderr
+    return float(re.findall(r"I:\s+(-?[\d.]+) LUFS", e)[-1])
+
+
+@pytest.mark.parametrize("target,over", [(-14, {}), (-20, dict(clean=.5, clarity=1))])
+def test_loudness_hits_the_target(tmp_path, target, over):
+    f = _tone(tmp_path, .03)
+    c = clip(start=0, end=4)
+    r = Recipe(audio=dict(loudness=target, **over), cuts=dict(fade_out=.5), export=dict(quality="small"), captions=dict(enabled=False), hook=dict(enabled=False),
+               look=dict(saturation=0, brightness=.1, sharpen=.5), frame=dict(layout="center", height=720))
+    src = Source(kind="file", file=f.name, width=320, height=180, fps=30, duration=4)
+    out = render.render(tmp_path, src, c, r, "talk", lambda v: None, threading.Event())
+    assert abs(_lufs(tmp_path / "clips" / out["file"]) - target) < 1.6
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1", "-i", str(tmp_path / "clips" / out["file"]), "-frames:v", "1", "-vf", "scale=8:8", "-pix_fmt", "rgb24",
+                          "-f", "rawvideo", "-"], capture_output=True).stdout
+    px = np.frombuffer(raw, np.uint8)[:3].astype(int)
+    assert px.max() - px.min() <= 4  # alb-negru
+    assert abs(px.mean() - (.2126 * 128 + .7152 * 96 + .0722 * 64 + 25.5)) < 6  # aceeași formulă ca în previzualizare
+
+
+def test_silence_is_not_amplified(tmp_path):
+    f = _tone(tmp_path, 0)
+    c = clip(start=0, end=4)
+    assert render.measure_gain(f, Timeline([(0, 4)], 1, 30), c, Recipe()) == 0
+
+
+def test_censor_words_from_settings():
+    lx.use_extra("Banană, cartof")
+    assert lx.is_profane("banană,") and lx.is_profane("Cartof!") and not lx.is_profane("măr")
+    lx.use_extra("")
+    assert not lx.is_profane("banană")
+
+
+def test_one_line_captions_are_shorter():
+    from clipper.models import Captions
+    assert max_chars(Captions(lines=1), 1080, 1920) < max_chars(Captions(lines=2), 1080, 1920)

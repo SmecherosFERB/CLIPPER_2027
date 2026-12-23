@@ -94,7 +94,7 @@ def build_ass(words: list[dict], dur: float, W: int, H: int, st: Captions, hook:
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, "
         "StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
         f"Style: Cap,{st.font},{ass_size(st.font, fs):.1f},{col(st.color)},{col(st.color)},{col(st.outline)},{col('#000000', 96)},"
-        f"{-1 if st.font in _BOLD else 0},0,0,0,100,100,0,0,1,{st.outline_width * k:.1f},{st.shadow * k:.1f},5,{mx},{mx},0,1",
+        f"{-1 if st.font in _BOLD else 0},0,0,0,100,100,{st.spacing * k:.1f},0,1,{st.outline_width * k:.1f},{st.shadow * k:.1f},5,{mx},{mx},0,1",
         f"Style: Hook,{hook.font},{ass_size(hook.font, hook.size * unit):.1f},{col(hook.color)},{col(hook.color)},{col(hook.box)},{col(hook.box)},"
         f"{-1 if hook.font in _BOLD else 0},0,0,0,100,100,0,0,3,{16 * k:.1f},0,5,{mx},{mx},0,1",
         f"Style: Small,Inter,{ass_size('Inter', 1.7 * unit):.1f},{col('#FFFFFF', 20)},{col('#FFFFFF')},{col('#000000', 90)},{col('#000000', 120)},"
@@ -110,7 +110,8 @@ def build_ass(words: list[dict], dur: float, W: int, H: int, st: Captions, hook:
         _caption_events(add, words, dur, W, H, st, fs, k, mx, censor, seams)
     if hook.enabled and title.strip():
         end = dur if hook.seconds == 0 else min(dur, hook.seconds)
-        lines = balance(esc(title.strip()), max(10, int((W - 2 * mx - 40 * k) / (hook.size * unit * .64))))
+        text = title.strip().upper() if hook.uppercase else title.strip()
+        lines = balance(esc(text), max(10, int((W - 2 * mx - 40 * k) / (hook.size * unit * .64))))
         pos = f"\\pos({W // 2},{int(hook.y * H)})"
         add(5, 0, end, "Hook", "{" + pos + "\\fad(0,160)\\fscx88\\fscy88\\t(0,140,\\fscx100\\fscy100)}" + "\\N".join(lines))
     if brand.handle.strip():
@@ -123,8 +124,8 @@ def build_ass(words: list[dict], dur: float, W: int, H: int, st: Captions, hook:
 def max_chars(st: Captions, W: int, H: int) -> int:
     unit = min(H, W * 16 / 9) / 100
     narrow = st.font in ("Anton", "Bebas Neue", "Oswald", "Barlow Condensed ExtraBold", "Bangers")
-    per = st.size * unit * (.50 if narrow else .74) * (1 if st.uppercase else .86)
-    return max(6, int(W * .86 / per * 2))  # cel mult două rânduri
+    per = st.size * unit * (.50 if narrow else .74) * (1 if st.uppercase else .86) + st.spacing * unit / 19.2
+    return max(6, int(W * .86 / per * st.lines))
 
 
 def _caption_events(add, words, dur, W, H, st, fs, k, mx, censor, seams):

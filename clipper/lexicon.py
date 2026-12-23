@@ -56,11 +56,27 @@ there here than then because out up down over into more most some any other only
 aici acolo bine deci adică adica trebuie poate fac face făcut facut spune zis avea avem aveți
 el la los las un una unos y o pero si de del en con por para que es son era ser fue no sí me te se nos lo le su sus mi tu como más muy ya todo esta este eso esa porque cuando
 donde quien hay está están tiene tengo así bien ahora""".split())
+# reclame și rugăminți pentru public: utile în videoul lung, plictisitoare într-un clip
+PROMO = re.compile(r"\b(?:(?:please |hit |smash |don'?t forget to )?(?:like and )?subscrib\w*|hit the bell|link (?:is )?in (?:the |my )?(?:description|bio)|"
+                   r"(?:this (?:video|episode)(?: is|'s)|today'?s) (?:brought|sponsor\w*)|sponsored by|promo code|use (?:my )?code|check out (?:our|my) (?:website|channel|patreon)|"
+                   r"(?:find|follow) (?:us|me|you|this) on|thanks? (?:you )?(?:so much )?for (?:watching|listening|tuning)|on itunes|"
+                   r"abon(?:ați|ati|ează|eaza|are)[\w-]*|(?:da|dă|dați|dati|lăsați|lasa|lasă)(?:-ne)? (?:un )?like|clopoțel\w*|(?:link\w*|linc) (?:este |e )?(?:în|in) (?:descriere|bio)|"
+                   r"sponsor\w* (?:de|acestui|episod)|cod(?:ul)? (?:de )?(?:reducere|promo\w*)|(?:mulțumesc|multumesc|mulțumim|multumim) (?:că|ca|pentru) (?:ați|ati|vizion|urmăr|urmar)\w*|"
+                   r"suscr[ií]b\w*|enlace en la descripción)", re.I)
 TOKEN = re.compile(r"[^\W\d_]{3,}", re.U)
 
 
+_extra: set[str] = set()  # cuvintele adăugate de utilizator în Setări
+
+
+def use_extra(text: str) -> None:
+    global _extra
+    _extra = {w.lower() for w in re.findall(r"\w+", text)}
+
+
 def is_profane(word: str) -> bool:
-    return bool(PROFANITY.match(re.sub(r"[^\w]", "", word)))
+    w = re.sub(r"[^\w]", "", word)
+    return bool(PROFANITY.match(w)) or w.lower() in _extra
 
 
 def is_filler(word: str) -> bool:

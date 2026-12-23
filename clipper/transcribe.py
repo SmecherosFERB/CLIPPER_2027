@@ -77,6 +77,7 @@ def _run(name: str, audio: np.ndarray, language: str):
     from faster_whisper import BatchedInferencePipeline
     segs, _ = BatchedInferencePipeline(_get(name)).transcribe(
         audio, language=language, word_timestamps=True, vad_filter=True, beam_size=1, initial_prompt=PROMPT.get(language),
+        hotwords=load_settings().vocabulary.strip() or None,
         batch_size=16 if device() == "cuda" else 8, condition_on_previous_text=False)
     return segs
 

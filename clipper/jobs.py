@@ -5,6 +5,7 @@ import json
 import logging
 import threading
 import time
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -216,6 +217,9 @@ def _listen(pid, p: Project, d: Path, src: Path, wav: Path, info: dict, prog, ev
             prog("listen", .7 * share["words"] + .15 * share["react"] + .15 * share["visual"])
         return f
 
+    st = load_settings()
+    vocab = f"_{zlib.crc32(st.vocabulary.strip().encode()):08x}" if st.vocabulary.strip() else ""
+
     def words():
         if not info["has_audio"]:
             part("words")(1)
@@ -231,7 +235,7 @@ def _listen(pid, p: Project, d: Path, src: Path, wav: Path, info: dict, prog, ev
         def make():
             lang, w = transcribe.full(wav, dur, want, part("words"), ev)
             return dict(lang=lang, words=w, kind="whisper")
-        r = _cached(d / f"words_{want}_{load_settings().speech_quality}.json", make)
+        r = _cached(d / f"words_{want}_{st.speech_quality}{vocab}.json", make)
         part("words")(1)
         return r
 

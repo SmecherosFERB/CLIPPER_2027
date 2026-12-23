@@ -1,7 +1,8 @@
 import numpy as np
 import pytest
 
-from clipper.finder import Finder, hook_score, make_title, overlap, sentences
+from clipper import lexicon as lx
+from clipper.finder import Cand, Finder, hook_score, make_title, overlap, sentences
 from clipper.models import Find
 from clipper.signals import HOP
 
@@ -120,3 +121,53 @@ def test_repeated_passage_is_picked_once():
 def test_title_continues_a_broken_sentence():
     words, _ = speak(["Informațiile mele", "despre bani sunt sigure."], pause=1.5)
     assert make_title(words) == "Informațiile mele despre bani sunt sigure"
+
+
+def _finder(blocks, **find):
+    words, dur = speak(blocks)
+    n = int(np.ceil(dur / HOP)) + 1
+    return Finder(words, dur, np.full(n, .5, np.float32), None, None, [], Find(genre="talk", **find)), words, dur
+
+
+def test_avoid_pushes_a_topic_away():
+    blocks = [DULL, GOOD, DULL, GOOD.replace("bani", "politică").replace("lei", "voturi")]
+    f, words, _ = _finder(blocks, min_len=8, max_len=20, count_mode="fixed", count=1, avoid="politica, politică")
+    top = f.select(f.score(f.candidates()))[0]
+    assert "politică" not in " ".join(w[2] for w in words if top.start <= w[0] < top.end)
+
+
+def test_intro_and_outro_are_skipped():
+    f, _, dur = _finder([GOOD] + different(12) + [GOOD], min_len=8, max_len=20, count_mode="fixed", count=6, skip_start=25, skip_end=25)
+    got = f.select(f.score(f.candidates()))
+    assert got and all(c.start >= 25 and c.end <= dur - 25 for c in got)
+    f, _, _ = _finder([GOOD, DULL], min_len=8, max_len=20, skip_start=600)
+    assert f.candidates()  # la un video mai scurt decât intro-ul nu rămânem fără nimic
+
+
+def test_preferred_length():
+    size = {}
+    for p in ("short", "long"):
+        f, _, _ = _finder(different(16), min_len=10, max_len=60, count_mode="fixed", count=4, prefer=p)
+        size[p] = np.mean([c.end - c.start for c in f.select(f.score(f.candidates()))])
+    assert size["short"] < size["long"]
+
+
+def test_dead_middle_holds_worse():
+    d = different(8)
+    f, _, _ = _finder([d[0] + d[1] + "Și da. Mda. Păi da. Ei bine. Așa. Da da. Mda așa. Păi așa. " + d[2] + d[3], d[4] + d[5] + d[6] + d[7]], min_len=8, max_len=200)
+    idf = {t: 1.0 for s in f.sents for t in lx.tokens(s.text)}
+    inter, took = f._interest(idf), np.array([s.e - s.s for s in f.sents])
+    cum_i, cum_t = (np.concatenate([[0], np.cumsum(v)]) for v in (inter * took, took))
+    gap = next(k for k in range(1, len(f.sents)) if f.sents[k].s - f.sents[k - 1].e > 1.4)
+    flat, lively = Cand(f.sents[0].s, f.sents[gap - 1].e, i=0, j=gap - 1), Cand(f.sents[gap].s, f.sents[-1].e, i=gap, j=len(f.sents) - 1)
+    assert f._hold(flat, cum_i, cum_t) < f._hold(lively, cum_i, cum_t)
+
+
+@pytest.mark.parametrize("text", ["Don't forget to subscribe!", "Nu uitați să vă abonați.", "Dați un like dacă vă place", "How can we find this on iTunes?", "Link în descriere"])
+def test_promo_is_recognised(text):
+    assert lx.PROMO.search(text)
+
+
+@pytest.mark.parametrize("text", ["I like you", "Am un abonament la sală", "The code was broken", "He is on the bell tower"])
+def test_normal_talk_is_not_promo(text):
+    assert not lx.PROMO.search(text)

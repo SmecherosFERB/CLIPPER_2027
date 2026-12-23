@@ -86,7 +86,7 @@ def hook_score(text: str) -> tuple[float, list[str]]:
     """Cât de repede prinde deschiderea. `text` = primele ~4-5 secunde."""
     found = [(w, r) for rx, w, r in lx.HOOKS.values() if rx.search(text)]
     if lx.QUESTION.search(text):
-        found.append((.8, "question"))
+        found.append((.8 if len(set(lx.tokens(text))) >= 3 else .5, "question"))  # „Ce mai faci?” nu e un cârlig
     if lx.NUMBER.search(text):
         found.append((.45, "number"))
     found.sort(reverse=True)
@@ -144,6 +144,9 @@ class Finder:
         self.genre = find.genre if find.genre != "auto" else ("talk" if self.talk else "gaming")
         self.lo = max(0.0, find.range_start)
         self.hi = min(duration, find.range_end) if find.range_end > find.range_start else duration
+        lo, hi = max(self.lo, find.skip_start), min(self.hi, duration - find.skip_end)
+        if hi - lo >= max(find.min_len, .3 * (self.hi - self.lo)):  # la un video scurt nu sărim tot conținutul
+            self.lo, self.hi = lo, hi
 
     # -- generare ------------------------------------------------------------
 
@@ -220,6 +223,32 @@ class Finder:
 
     # -- notare --------------------------------------------------------------
 
+    def _interest(self, idf: dict) -> np.ndarray:
+        """Cât ține atenția fiecare propoziție: ce spune, cât de repede și cu câtă energie. Percentile în videoul ei."""
+        S = self.sents
+        cum = np.concatenate([[0], np.cumsum(self.energy)])
+        dur = np.array([max(.3, s.e - s.s) for s in S])
+        pace = np.array([s.b - s.a for s in S]) / dur
+        info = np.array([sum(idf[t] for t in set(lx.tokens(s.text))) for s in S]) / np.sqrt(dur + 2)
+        loud = np.array([_win(cum, s.s, s.e) for s in S])
+        hook = np.array([hook_score(s.text)[0] for s in S])
+        return .35 * rank01(info) + .25 * rank01(loud) + .2 * rank01(pace) + .2 * rank01(hook)
+
+    def _hold(self, c: Cand, cum_i: np.ndarray, cum_t: np.ndarray) -> float:
+        """Cel mai slab sfert de clip: acolo pleacă oamenii, oricât de bun ar fi restul. Pauzele lungi contează ca slăbiciune."""
+        S, cuts = self.sents, [c.start + (c.end - c.start) * k / 4 for k in range(5)]
+        worst = 1.0
+        a = c.i
+        for q in range(4):
+            b = a
+            while b < c.j and S[b].e < cuts[q + 1]:
+                b += 1
+            spoken = cum_t[b + 1] - cum_t[a]
+            span = max(.5, S[b].e - S[a].s)
+            worst = min(worst, float((cum_i[b + 1] - cum_i[a]) / max(.1, spoken)) * min(1, .4 + .75 * spoken / span))
+            a = b
+        return worst
+
     def score(self, cands: list[Cand]) -> list[Cand]:
         if not cands:
             return []
@@ -251,6 +280,16 @@ class Finder:
             rare = sum(sorted((idf[t] for t in c.vec), reverse=True)[:40])
             dens[n] = rare / math.sqrt(max(5, c.end - c.start))
         dr = rank01(dens)
+        hold = np.full(len(cands), .5, np.float32)
+        if any(c.i >= 0 for c in cands):
+            inter = self._interest(idf)
+            took = np.array([s.e - s.s for s in S])
+            cum_i, cum_t = (np.concatenate([[0], np.cumsum(x)]) for x in (inter * took, took))
+            for n, c in enumerate(cands):
+                if c.i >= 0:
+                    hold[n] = self._hold(c, cum_i, cum_t)
+            hold = rank01(hold)
+        avoid = {_stem(t) for t in lx.tokens(self.find.avoid)}
 
         for n, c in enumerate(cands):
             c.reasons = []
@@ -294,6 +333,14 @@ class Finder:
                     c.reasons.insert(0, "replayed")
             raw = sum(w[k] * p.get(k, 0) for k in PARTS) / total
             raw *= self._length_fit(dur)
+            raw *= .92 + .16 * float(hold[n])  # fără porțiuni moarte în mijloc
+            if hold[n] > .85:
+                c.reasons.append("steady")
+            promo = len(lx.PROMO.findall(text)) if c.i >= 0 else 0
+            if promo:
+                raw *= .84 if promo == 1 else .7
+            if avoid and c.i >= 0 and self._query(c, avoid, idf):
+                raw *= .35
             if q:
                 hit = self._query(c, q, idf)
                 raw = raw * (.55 + .2 * min(1, hit)) + .35 * min(1, hit)
@@ -357,6 +404,10 @@ class Finder:
 
     def _length_fit(self, d: float) -> float:
         """Preferință blândă pentru 25-50 s (mediana clipurilor virale), în limitele alese de utilizator."""
+        a, b = self.find.min_len, self.find.max_len
+        if self.find.prefer != "auto" and b > a:
+            x = min(1, max(0, (d - a) / (b - a)))
+            return 1 - .18 * (x if self.find.prefer == "short" else 1 - x)
         lo, hi = max(self.find.min_len, 22), min(self.find.max_len, 50)
         if lo > hi:
             return 1.0
@@ -393,10 +444,30 @@ class Finder:
             chosen.append(top)
             repeats = self._repeats(top)
             pool = [c for c in pool if overlap(c, top) <= .08 and not repeats(c)]
+        if f.count_mode == "fixed" and len(chosen) < limit:
+            chosen = self._fill(chosen, sorted(cands, key=lambda c: -c.score)[:1500], limit)
         for c in chosen:
             c.score = calibrate(c.score)
         chosen = [c for c in chosen if c.score >= f.min_score]
         return sorted(chosen, key=lambda c: -c.score)
+
+    def _fill(self, chosen: list[Cand], pool: list[Cand], limit: int) -> list[Cand]:
+        """Ai cerut un număr fix și nu a ieșit: un clip pus la mijloc poate bloca două. Îl schimbăm dacă astfel încap mai multe."""
+        def grow(kept: list[Cand]) -> list[Cand]:
+            out = list(kept)
+            for c in pool:
+                if len(out) >= limit:
+                    break
+                if all(overlap(c, o) <= .08 for o in out) and not any(self._repeats(o)(c) for o in out):
+                    out.append(c)
+            return out
+        for _ in range(4):
+            tries = [grow([o for o in chosen if o is not c]) for c in chosen]
+            best = max(tries, key=lambda t: (len(t), sum(c.score for c in t)), default=chosen)
+            if len(best) <= len(chosen) or len(chosen) >= limit:
+                break
+            chosen = best
+        return chosen
 
     def _repeats(self, top: Cand):
         """Spune dacă un candidat reia cuvânt cu cuvânt mult din `top` (teaser la început, reluări)."""

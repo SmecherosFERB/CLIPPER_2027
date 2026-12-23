@@ -46,6 +46,8 @@ class Settings(BaseModel):
     download_height: int = Field(1080, ge=360, le=2160)
     encoder: Literal["auto", "x264", "nvenc", "videotoolbox", "qsv"] = "auto"
     render_workers: int = Field(max(1, min(3, (os.cpu_count() or 4) // 2)), ge=1, le=8)
+    vocabulary: str = Field("", max_length=600)  # nume proprii și termeni, ca transcrierea să îi scrie corect
+    censor_words: str = Field("", max_length=600)  # pe lângă lista din aplicație
     cookies_browser: Literal["", "chrome", "firefox", "edge", "brave", "opera", "safari"] = ""
 
 

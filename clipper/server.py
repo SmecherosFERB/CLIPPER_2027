@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import functools
 import io
 import ipaddress
 import json
 import logging
 import os
+import platform
 import re
 import secrets
+import time
 import uuid
 import zipfile
 from contextlib import asynccontextmanager
@@ -24,7 +27,7 @@ from pydantic import BaseModel, Field, ValidationError
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from . import __version__, config, download, jobs, llm, media, presets, store, transcribe
+from . import __version__, config, download, jobs, lexicon as lx, llm, media, presets, store, transcribe
 from .captions import FONT_INFO
 from .models import Clip, Project, Recipe, Source, Word
 from .render import preview as frame_preview
@@ -74,6 +77,7 @@ async def lifespan(_: FastAPI):
     store.load_all()
     store.on_change(_broadcast)
     jobs.resume_previews()
+    lx.use_extra(config.load_settings().censor_words)
     yield
     jobs.shutdown()
 
@@ -146,7 +150,33 @@ def boot():
 @app.get("/api/system")
 def system():
     enc, _ = media.encoder_args(config.load_settings().encoder)
-    return dict(encoder=enc, device=transcribe.device(), models=transcribe.model_names("ro"), models_en=transcribe.model_names("en"), data=str(config.DATA))
+    return dict(encoder=enc, device=transcribe.device(), models=transcribe.model_names("ro"), models_en=transcribe.model_names("en"), data=str(config.DATA),
+                versions=versions(), threads=os.cpu_count(),
+                codecs=[c for c in ("h264", "hevc", "av1") if media.encoder_works("x264", c) or media.encoder_works(enc, c)])
+
+
+@functools.lru_cache(maxsize=1)
+def versions() -> dict[str, str]:
+    from importlib.metadata import PackageNotFoundError, version
+    out = {"Clipper": __version__, "ffmpeg": media.ffmpeg_version(), "Python": platform.python_version()}
+    for name, pkg in (("yt-dlp", "yt-dlp"), ("faster-whisper", "faster-whisper"), ("CTranslate2", "ctranslate2"), ("ONNX Runtime", "onnxruntime"),
+                      ("OpenCV", "opencv-python-headless"), ("NumPy", "numpy"), ("FastAPI", "fastapi")):
+        try:
+            out[name] = version(pkg)
+        except PackageNotFoundError:
+            pass
+    return out
+
+
+def _size(d: Path) -> int:
+    return sum(f.stat().st_size for f in d.rglob("*") if f.is_file() and not f.is_symlink())
+
+
+@app.get("/api/storage")
+def storage():
+    import shutil
+    ps = sorted(({"id": p.id, "title": p.source.title or p.source.url, "bytes": _size(store.folder(p.id))} for p in store.all_projects()), key=lambda x: -x["bytes"])
+    return dict(projects=ps, models=_size(config.MODELS), library=_size(config.LIBRARY), free=shutil.disk_usage(config.DATA).free)
 
 
 class SettingsIn(BaseModel):
@@ -168,6 +198,7 @@ def put_settings(body: SettingsIn):
     s = config.Settings.model_validate(cur | new)
     config.save_settings(s)
     jobs.resize(s.render_workers)
+    lx.use_extra(s.censor_words)
     return _public(s)
 
 
@@ -542,7 +573,8 @@ def thumb(pid: str, cid: str):
 @app.get("/api/projects/{pid}/clips/{cid}/video")
 def clip_video(pid: str, cid: str, download: bool = False):
     c = _clip(store.get(pid), cid)
-    return _file(store.folder(pid) / "clips" / f"{cid}.mp4", _name(c) + ".mp4" if download else None)
+    p = store.get(pid)
+    return _file(store.folder(pid) / "clips" / f"{cid}.mp4", file_name(p, c) + ".mp4" if download else None)
 
 
 @app.get("/api/projects/{pid}/clips/{cid}/srt")
@@ -562,6 +594,16 @@ def _name(c: Clip) -> str:
     return (re.sub(r"\s+", "_", t)[:60] or f"clip_{c.id}")
 
 
+def file_name(p: Project, c: Clip, nr: int = 0) -> str:
+    """Numele fișierului după șablonul din Export."""
+    def clean(t: str) -> str:
+        return re.sub(r"\s+", "_", re.sub(r"[^\w\s-]", "", t, flags=re.U).strip())[:60]
+    nr = nr or next((i for i, x in enumerate(p.clips, 1) if x.id == c.id), 1)
+    vals = {"nr": f"{nr:02d}", "titlu": _name(c), "scor": str(c.score), "sursa": clean(p.source.title) or "video", "data": time.strftime("%Y-%m-%d", time.localtime(p.created))}
+    t = re.sub(r"\{(\w+)\}", lambda m: vals.get(m[1], ""), c.recipe(p.recipe).export.name)
+    return clean(t.replace("/", "_"))[:120] or f"clip_{c.id}"
+
+
 def caption_text(p: Project, c: Clip) -> str:
     r = c.recipe(p.recipe)
     tags = " ".join("#" + h for h in c.hashtags)
@@ -577,20 +619,26 @@ def zip_all(pid: str, ids: str = ""):
         raise HTTPException(400, "Niciun clip randat încă.")
     d = store.folder(pid)
     tmp = d / f"export_{uuid.uuid4().hex[:6]}.zip"
+    used: set[str] = set()
     rows = io.StringIO()
     w = csv.writer(rows)
     w.writerow(["fisier", "scor", "start_s", "final_s", "titlu", "descriere", "hashtaguri", "sursa"])
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
         for i, c in enumerate(clips, 1):
-            base = f"{i:02d}_{_name(c)}"
+            ex = c.recipe(p.recipe).export
+            base = file_name(p, c, i)
+            while base in used:  # un șablon fără {nr} poate da același nume la două clipuri
+                base = f"{base}_{i}"
+            used.add(base)
             f = d / "clips" / c.render.file
             if not f.exists():
                 continue
             z.write(f, base + ".mp4")
             srt = d / "clips" / f"{c.id}.srt"
-            if srt.exists():
+            if ex.srt and srt.exists():
                 z.write(srt, base + ".srt")
-            z.writestr(base + ".txt", caption_text(p, c))
+            if ex.txt:
+                z.writestr(base + ".txt", caption_text(p, c))
             # formulele nu trebuie să ruleze când fișierul e deschis în Excel
             safe = ["'" + x if x[:1] in "=+-@" else x for x in (c.title, c.description)]
             w.writerow([base + ".mp4", c.score, c.start, c.end, *safe, " ".join("#" + h for h in c.hashtags), p.source.url])
