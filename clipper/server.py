@@ -596,12 +596,12 @@ def _name(c: Clip) -> str:
 
 def file_name(p: Project, c: Clip, nr: int = 0) -> str:
     """Numele fișierului după șablonul din Export."""
-    def clean(t: str) -> str:
-        return re.sub(r"\s+", "_", re.sub(r"[^\w\s-]", "", t, flags=re.U).strip())[:60]
+    def clean(t: str, most: int = 60) -> str:
+        return re.sub(r"[\s_]+", "_", re.sub(r"[^\w\s-]", "", t, flags=re.U).strip())[:most].strip("_-")
     nr = nr or next((i for i, x in enumerate(p.clips, 1) if x.id == c.id), 1)
     vals = {"nr": f"{nr:02d}", "titlu": _name(c), "scor": str(c.score), "sursa": clean(p.source.title) or "video", "data": time.strftime("%Y-%m-%d", time.localtime(p.created))}
     t = re.sub(r"\{(\w+)\}", lambda m: vals.get(m[1], ""), c.recipe(p.recipe).export.name)
-    return clean(t.replace("/", "_"))[:120] or f"clip_{c.id}"
+    return clean(t.replace("/", "_"), 120) or f"clip_{c.id}"
 
 
 def caption_text(p: Project, c: Clip) -> str:

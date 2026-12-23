@@ -4,7 +4,7 @@ Pui un link de YouTube sau un video, primești cele mai bune momente ca clipuri 
 
 ## Pornire
 
-Ai nevoie de **Python 3.10 - 3.13** și **ffmpeg**.
+Ai nevoie de **Python 3.12 - 3.14** și **ffmpeg** (7 sau mai nou, dacă se poate). Imaginea Docker le are pe cele mai noi: ffmpeg 9.1 și Python 3.14.
 
 **macOS și Linux**
 
@@ -39,19 +39,23 @@ Aplicația se deschide la <http://localhost:8027>. Prima pornire instalează dep
 | Energie | voce, râsete, aplauze, mișcare |
 | Audiență | porțiunile cele mai revăzute pe YouTube, când linkul le are |
 
-3. Combină notele după tipul de conținut și după ponderile tale, apoi alege momente care nu se suprapun și nu repetă același subiect.
+3. Scade nota clipurilor cu porțiuni moarte la mijloc și a celor cu reclame sau îndemnuri la abonare.
+4. Combină notele după tipul de conținut și după ponderile tale, apoi alege momente care nu se suprapun și nu repetă același subiect.
 
 Scorul 0-99 compară momentele din același video. Nu este o garanție de vizualizări. Unde nu se vorbește (gaming, sport), alege după energie.
 
 ## Ce poți configura
 
-- **Câte clipuri:** automat sau un număr fix, durată minimă și maximă, scor minim, varietate, interval din video, subiect căutat.
+- **Câte clipuri:** automat sau un număr fix, durată minimă și maximă, lungime preferată, scor minim, varietate, intro și final sărite, subiecte căutate și ocolite, cât contează fiecare semnal.
 - **Încadrare:** 9:16, 4:5, 1:1, 16:9; urmărirea feței, doi vorbitori, cameră plus joc, imaginea întreagă cu fundal; benzile negre din sursă se taie singure.
-- **Subtitrări:** 11 fonturi, 5 animații, culori, mărime, poziție, cuvinte importante colorate.
-- **Montaj:** pauze și bâlbe scoase, viteză, zoom alternant.
-- **Sunet și brand:** volum uniform, muzică de fundal, cenzură, logo, cont, bară de progres, marcaj `#ad`.
+- **Culoare:** șapte stiluri și reglaje pentru luminozitate, contrast, saturație, temperatură, claritate.
+- **Subtitrări:** 10 stiluri, 11 fonturi, 5 animații, culori, mărime, poziție, spațiere, unul sau două rânduri, cuvinte importante colorate.
+- **Montaj:** pauze și bâlbe scoase, viteză, zoom alternant, stingere la final.
+- **Sunet:** zgomot redus, voce mai clară, volum adus la nivelul ales (rețele sociale, podcast, TV), muzică de fundal, cenzură cu lista ta de cuvinte.
+- **Marcă:** logo, cont, bară de progres, marcaj `#ad`.
+- **Export:** H.264, HEVC sau AV1, calitate, numele fișierelor, subtitrări SRT și textul postării în arhivă.
 
-Orice combinație se salvează ca rețetă. După analiză poți corecta fiecare clip: muți capetele, tai video ștergând cuvinte, schimbi textul. Vezi rezultatul imediat, înainte de randare.
+Orice combinație se salvează ca rețetă și se poate muta pe alt calculator cu un fișier. După analiză poți corecta fiecare clip: muți capetele, tai video ștergând cuvinte, schimbi textul. Vezi rezultatul imediat, înainte de randare.
 
 ## AI (opțional)
 
@@ -71,7 +75,7 @@ Se trimite doar text (transcrierea și titlul videoului), niciodată imaginea sa
 
 Uneori YouTube răspunde că vrea să confirme că nu ești robot. În **Setări** alege browserul în care ești conectat la YouTube sau încarcă un fișier `cookies.txt`. Altfel, descarcă videoul și trage-l în aplicație.
 
-La trei zile, la pornire, `start.sh` și `start.bat` aduc ultima versiune yt-dlp, pentru că YouTube se schimbă des.
+La trei zile, la pornire, aplicația aduce ultima versiune yt-dlp, pentru că YouTube se schimbă des.
 
 Folosește doar videouri pentru care ai drepturi sau permisiune.
 

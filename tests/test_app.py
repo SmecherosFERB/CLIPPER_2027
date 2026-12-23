@@ -285,3 +285,28 @@ def test_startup_removes_interrupted_exports(client, project):
     f.write_bytes(b"x")
     store.load_all()
     assert not f.exists() and (store.folder(project["id"]) / "project.json").exists()
+
+
+def test_file_names_follow_the_template(client, project):
+    pid = project["id"]
+    client.post(f"/api/projects/{pid}/render", json={})  # testele dinainte au schimbat clipurile
+    p = wait(client, pid)
+    done = [c for c in p["clips"] if c["render"]["file"]]
+    recipe, c, nr = p["recipe"], done[0], f"{p['clips'].index(done[0]) + 1:02d}"
+    try:
+        for tpl, want in (("{sursa}-{nr}", f"Meciul_meu-{nr}.mp4"), ("{scor}/../{nr}", f"{c['score']}_{nr}.mp4"), ("???", f"clip_{c['id']}.mp4")):
+            r = client.put(f"/api/projects/{pid}/recipe", json=recipe | {"export": recipe["export"] | {"name": tpl}})
+            assert r.status_code == 200, r.text
+            assert f'"{want}"' in client.get(f"/api/projects/{pid}/clips/{c['id']}/video?download=true").headers["content-disposition"]
+        client.put(f"/api/projects/{pid}/recipe", json=recipe | {"export": recipe["export"] | {"name": "acelasi", "txt": False, "srt": False}})
+        names = zipfile.ZipFile(io.BytesIO(client.get(f"/api/projects/{pid}/zip").content)).namelist()
+        assert sorted(names) == ["acelasi.mp4", *(f"acelasi_{k}.mp4" for k in range(2, len(done) + 1)), "clipuri.csv"]
+    finally:
+        client.put(f"/api/projects/{pid}/recipe", json=recipe)
+
+
+def test_system_and_storage(client, project):
+    s = client.get("/api/system").json()
+    assert {"ffmpeg", "Python", "Clipper"} <= set(s["versions"]) and "h264" in s["codecs"] and s["threads"] >= 1
+    d = client.get("/api/storage").json()
+    assert next(p for p in d["projects"] if p["id"] == project["id"])["bytes"] > 1000 and d["free"] > 0
