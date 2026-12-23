@@ -146,6 +146,31 @@ class Fits:
 app.add_middleware(Fits)
 
 
+class Gate:
+    """Parola se verifică înainte să fie citit ceva din cerere: altfel un străin ar putea umple discul cu un fișier refuzat abia la sfârșit."""
+
+    def __init__(self, app):
+        self.app = app
+        self.slow = asyncio.Lock()
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"].startswith(("/api", "/docs", "/redoc", "/openapi")):
+            request = Request(scope)
+            try:
+                cred = None
+                cred = await _basic(request)
+                guard(request, cred)
+            except HTTPException as e:
+                if e.status_code == 401 and cred:
+                    async with self.slow:  # parole greșite: cel mult două pe secundă, oricâte conexiuni ar fi
+                        await asyncio.sleep(.5)
+                return await JSONResponse({"detail": e.detail}, e.status_code, headers=dict(e.headers or {}) | {"Connection": "close"})(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(Gate)  # ultimul adăugat rulează primul
+
+
 @app.exception_handler(media.MediaError)
 async def _media_error(_, e):
     return JSONResponse({"detail": str(e)}, 400)
@@ -159,7 +184,9 @@ async def _disk_error(request: Request, e: OSError):
 
 
 @app.exception_handler(KeyError)
-async def _missing(_, e):
+async def _missing(request: Request, e: KeyError):
+    if not e.args or e.args[0] not in request.path_params.values():  # nu un video sau clip șters, ci o greșeală de-a noastră
+        return await _unknown(request, e)
     return JSONResponse({"detail": "Nu există (poate a fost șters)."}, 404)
 
 

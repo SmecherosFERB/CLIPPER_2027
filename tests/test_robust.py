@@ -738,3 +738,40 @@ def test_strange_links_are_refused_clearly(client, url):
 ])
 def test_site_errors_are_translated(err, text):
     assert text in download._explain(Exception("ERROR: " + err))
+
+
+def test_password_is_checked_before_the_upload(monkeypatch):
+    """Fără parolă, corpul cererii nu trebuie citit deloc."""
+    import asyncio
+    monkeypatch.setattr(server, "PASSWORD", "secret")
+    read, sent = [], []
+
+    async def receive():
+        read.append(1)
+        return {"type": "http.request", "body": b"x", "more_body": True}
+
+    async def send(m):
+        sent.append(m)
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "path": "/api/uploads", "raw_path": b"/api/uploads", "query_string": b"", "root_path": "",
+             "scheme": "http", "server": ("localhost", 80), "client": ("10.0.0.9", 1), "headers": [(b"host", b"localhost"), (b"content-type", b"multipart/form-data; boundary=z"), (b"content-length", b"500")]}
+    asyncio.run(server.app(scope, receive, send))
+    assert sent[0]["status"] == 401 and not read and any(k == b"www-authenticate" for k, _ in sent[0]["headers"])
+
+
+def test_password_still_works(client, monkeypatch):
+    monkeypatch.setattr(server, "PASSWORD", "secret")
+    assert client.get("/api/projects").status_code == 401
+    assert client.get("/api/projects", auth=("x", "gresit")).status_code == 401
+    assert client.get("/api/projects", headers={"Authorization": "Basic ###"}).status_code == 401
+    assert client.get("/api/projects", auth=("oricine", "secret")).status_code == 200
+    assert client.get("/api/health", headers={"Host": "rau.com"}, auth=("x", "secret")).status_code == 200
+
+
+def test_our_own_mistake_is_not_reported_as_deleted(client, monkeypatch, caplog):
+    assert client.get("/api/projects/0000000000").status_code == 404
+
+    def broken(*a):
+        raise KeyError("camp")
+    monkeypatch.setattr(store, "get", broken)
+    r = client.get("/api/projects/0000000000")
+    assert r.status_code == 500 and any(x.levelname == "ERROR" for x in caplog.records)
