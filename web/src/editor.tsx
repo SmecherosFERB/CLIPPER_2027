@@ -216,11 +216,18 @@ function Post({ c, edit, disclosure, srt, to, base }: { base: string; to?: Trans
   const { toast, boot } = useStore();
   const out = (x: string) => to?.lines.find((l) => l.text === x.trim())?.out || x; // copied in the language of the subtitles
   const [tags, setTags] = useState(c.hashtags.map((h) => `#${h}`).join(" "));
+  const [ideas, setIdeas] = useState<string[]>([]);
+  useEffect(() => { // the title it has now stays in the list, to be able to go back to it
+    let on = true;
+    get<string[]>(`${base}/titles`).then((x) => { if (on) setIdeas(x.length ? [...new Set([c.title, ...x].filter(Boolean))] : []); }, () => {});
+    return () => { on = false; };
+  }, [base]);
   const why = reasonText(c.reasons);
   const text = [disclosure, out(c.title), c.description.split("\n").map(out).join("\n"), tags.trim()].filter(Boolean).join("\n\n");
   return (
     <div className="panel">
       <Text label="Title" value={c.title} onChange={(title) => edit({ title })} hint="Also shown on the video during the first seconds." />
+      {ideas.length > 0 && <div className="ideas" role="group" aria-label="Other titles from the clip">{ideas.map((x) => <button type="button" key={x} className="btn" aria-pressed={x === c.title} onClick={() => edit({ title: x })}>{x}</button>)}</div>}
       <Text label="Description" multi={4} value={c.description} onChange={(description) => edit({ description })} placeholder="A sentence or a question for your viewers" />
       <Text label="Hashtags" multi={2} value={tags} onChange={(v) => { setTags(v); edit({ hashtags: v.split(/[\s,]+/).map((x) => x.replace(/^#+/, "")).filter(Boolean) }); }} />
       <div><button type="button" className="btn" onClick={() => navigator.clipboard.writeText(text).then(() => toast("Text copied"), () => toast("The browser does not allow copying here.", true))}><Icon n="copy" />{to ? `Copy post text in ${boot.languages[to.to]}` : "Copy post text"}</button>

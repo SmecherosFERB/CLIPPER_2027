@@ -15,6 +15,7 @@
 - Your own pictures and videos over any part of a clip: whole frame, upper half or card.
 - Your own texts at any moment of a clip, with their own font, colors, place and entrance; drag them on the video.
 - Framing by moments: one person, both, the whole picture or a place you choose by dragging the picture, for any part of a clip.
+- Other titles for every clip, taken from what is said in it, one click away.
 - Copy a clip to try another version of it, and take the cuts to DaVinci Resolve, Premiere Pro or Avid as an EDL file.
 - Your own intro and ending on every clip.
 - Subtitles: new styles and fonts, uploaded fonts, karaoke, glow and underline animations, entrances, emoji, panel, tilt, alignment.

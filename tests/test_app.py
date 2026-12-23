@@ -122,6 +122,14 @@ def test_a_clip_can_be_copied(client, project):
     assert client.post(base + "missing0/copy").status_code == 404
 
 
+def test_other_titles(client, project, monkeypatch):
+    from clipper import brain
+    monkeypatch.setattr(brain, "ready", lambda: dict(meaning=False))
+    pid, c = project["id"], project["clips"][0]
+    got = client.get(f"/api/projects/{pid}/clips/{c['id']}/titles")
+    assert got.status_code == 200 and isinstance(got.json(), list)
+
+
 def test_cut_list(client, project):
     from clipper.edl import edl
     pid, c = project["id"], project["clips"][0]

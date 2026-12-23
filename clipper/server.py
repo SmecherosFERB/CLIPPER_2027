@@ -805,6 +805,18 @@ def del_clip(pid: str, cid: str):
     return dict(ok=True)
 
 
+@app.get("/api/projects/{pid}/clips/{cid}/titles")
+def clip_titles(pid: str, cid: str):
+    """Other titles for the clip, from what is said in it."""
+    from .finder import make_titles
+    c = _clip(store.get(pid), cid)
+    raw = [[w.s, w.e, w.t] for w in c.words if not w.cut]
+    try:
+        return [t for t in make_titles(raw, embed=brain.meaning if brain.ready()["meaning"] else None, most=5) if t != c.title.strip()][:4]
+    finally:
+        jobs._cool()  # the model leaves the memory when it is no longer needed
+
+
 @app.get("/api/projects/{pid}/clips/{cid}/plan")
 def clip_plan(pid: str, cid: str, again: bool = False):
     p = store.get(pid)

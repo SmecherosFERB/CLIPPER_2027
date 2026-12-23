@@ -212,3 +212,14 @@ def test_voice_detector_ignores_tones_and_bad_files(tmp_path):
     assert voice(f, 10, 12) == ()
     (tmp_path / "stricat.wav").write_bytes(b"nu e sunet")
     assert voice(tmp_path / "stricat.wav", 0, 3) == ()
+
+
+def test_more_titles_to_choose_from():
+    from clipper.finder import make_titles
+    words, t = [], 0.0
+    for x in "Why do most people never save money? The truth is that nobody taught them. Um. I lost everything in one single night. And then I started again from zero.".split():
+        words.append([t, t + .3, x])
+        t += .35 + (.5 if x[-1] in ".?" else 0)
+    got = make_titles(words)
+    assert 2 <= len(got) <= 4 and len(set(got)) == len(got) and got[0] == "Why do most people never save money?" and "Um" not in got
+    assert make_title(words) == got[0] and make_titles([]) == []

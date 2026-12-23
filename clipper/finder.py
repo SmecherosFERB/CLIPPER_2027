@@ -645,7 +645,11 @@ def gap(a: Cand, b: Cand) -> float:
 
 
 def make_title(words: list[list], limit: int = 9, embed=None) -> str:
-    """The strongest hook among the first 3 sentences, shortened to the length of a title.
+    return (make_titles(words, limit, embed, 1) or [""])[0]
+
+
+def make_titles(words: list[list], limit: int = 9, embed=None, most: int = 4) -> list[str]:
+    """The best titles, strongest first: the strongest hook among the first 3 sentences, shortened to the length of a title.
     With the meaning model, any sentence of the clip that says what the clip is about can win."""
     whole = re.compile(r"[.?!][\"'”’)]*$")
     texts: list[str] = []
@@ -655,7 +659,7 @@ def make_title(words: list[list], limit: int = 9, embed=None) -> str:
         else:
             texts.append(x.text)
     if not texts:
-        return ""
+        return []
     def rate(x):
         return hook_score(x)[0] + (.1 if 4 <= len(x.split()) <= 12 else 0) + (.12 if whole.search(x) else 0)
     best = [rate(x) for x in texts]
@@ -670,7 +674,22 @@ def make_title(words: list[list], limit: int = 9, embed=None) -> str:
         except Exception as e:
             log.info("title without the meaning model: %s", e)
             texts, best = texts[:3], best[:3]
-    text = texts[int(np.argmax(best if embed else best[:3]))]
+    if most == 1 and not embed:
+        texts, best = texts[:3], best[:3]
+    order = sorted(range(len(texts)), key=lambda k: -best[k])
+    out: list[str] = []
+    for k in order:
+        t = _shorten(texts[k], limit)
+        said = set(t.lower().split())
+        if not t or (most > 1 and len(said) < 3) or any(len(said & (o := set(x.lower().split()))) > .6 * len(said | o) for x in out):
+            continue  # nothing, too little or almost the same words again
+        out.append(t)
+        if len(out) == most:
+            break
+    return out
+
+
+def _shorten(text: str, limit: int) -> str:
     t = re.sub(r"^(?:and|so|but|well|yeah|și|si|deci|dar|păi|pai|y|pero|bueno)[, ]+", "", text, flags=re.I)
     ws = [w for w in t.split() if not lx.is_filler(w)]
     if len(ws) > limit:

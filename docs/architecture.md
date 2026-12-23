@@ -27,6 +27,7 @@ Every finished stage is reused. After a restart, or when you search again with o
 | `translate.py` | translated subtitles: sentences, the local model or the AI, words placed back over the speech |
 | `compose.py`, `look.py`, `effects.py`, `inserts.py` | one frame of the clip: panels, background, color, transitions and their sounds, pictures and videos on top |
 | `bumper.py` | your own intro and ending, joined without encoding the clip again |
+| `edl.py` | the cuts as a list for other editing programs |
 | `fonts.py` | built-in and uploaded fonts, and how wide a text is |
 | `presets.py` | built-in and saved recipes |
 | `config.py` | paths and global settings |
