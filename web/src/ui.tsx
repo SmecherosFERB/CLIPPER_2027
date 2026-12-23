@@ -129,7 +129,7 @@ export function Sections<T extends string>({ items, at, go, label, children }: {
     (list.current!.children[k] as HTMLElement).focus();
   };
   return (
-    <div className="sections"><div className="sec-grid">
+    <div className="sections" data-at={at}><div className="sec-grid">
       <div className="rail" role="tablist" aria-label={label} ref={list} onKeyDown={key}>
         {items.map((x) => (
           <button type="button" key={x.id} role="tab" aria-selected={at === x.id} tabIndex={at === x.id ? 0 : -1} onClick={() => go(x.id)}>

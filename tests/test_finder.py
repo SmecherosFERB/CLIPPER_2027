@@ -196,3 +196,17 @@ def test_clip_edges_move_into_the_real_pause(tmp_path):
     assert quiet_point(f, 3.0, 2.8, 3.2) == 3.0  # fără pauză, rămâne unde era
     assert quiet_point(f, 3.99, 3.9, 4.5) == 3.99
     assert quiet_point(f, 9, 8.9, 9.2) == 9
+
+
+def test_voice_detector_ignores_tones_and_bad_files(tmp_path):
+    import wave
+    from clipper.signals import voice
+    f = tmp_path / "ton.wav"
+    x = .3 * np.sin(2 * np.pi * 440 * np.arange(3 * 16000) / 16000)
+    with wave.open(str(f), "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(16000)
+        w.writeframes((x * 32767).astype(np.int16).tobytes())
+    assert sum(b - a for a, b in voice(f, 0, 3)) < .5
+    assert voice(f, 10, 12) == ()
+    (tmp_path / "stricat.wav").write_bytes(b"nu e sunet")
+    assert voice(tmp_path / "stricat.wav", 0, 3) == ()

@@ -164,7 +164,10 @@ fieldset { border: 0; display: grid; gap: 10px; min-width: 0; } legend { margin-
 .look-side.a169, .look-side.a11 { width: 270px; }
 
 .pip { display: none; }
-@media (max-width: 640px) { .pip { display: block; position: fixed; z-index: 15; right: 12px; bottom: 14px; width: 96px; padding: 0; border: 2px solid var(--line); border-radius: 13px; background: var(--well); box-shadow: 0 14px 30px -10px #000; animation: lift .3s var(--spring); } .dialog-body .pip { bottom: 138px; } .pip .stage { border-radius: 11px; } .a169 > .pip { width: 150px; } }
+@media (max-width: 640px) { .pip { display: block; position: fixed; z-index: 15; right: 12px; bottom: 14px; width: 96px; padding: 0; border: 2px solid var(--line); border-radius: 13px; background: var(--well); box-shadow: 0 14px 30px -10px #000; animation: lift .3s var(--spring); } .dialog-body .pip { bottom: 138px; } .pip .stage { border-radius: 11px; } .a169 > .pip { width: 150px; }
+  /* colțul apare doar unde se vede ce schimbi, iar ultimul control poate fi derulat deasupra lui */
+  body:not(:has(.sections:is([data-at=frame], [data-at=look], [data-at=captions], [data-at=hook], [data-at=brand]))) .pip { display: none; }
+  body:has(.pip) .sections:is([data-at=frame], [data-at=look], [data-at=captions], [data-at=hook], [data-at=brand]) .panel { padding-bottom: 190px; } }
 .working.pic { grid-template-columns: 220px minmax(0, 1fr); column-gap: 26px; align-items: center; } .working > img { grid-row: 1/4; width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: var(--r-s); }
 @media (max-width: 760px) { .working.pic { grid-template-columns: minmax(0, 1fr); } .working > img { grid-row: auto; } }
 
