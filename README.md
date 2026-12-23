@@ -55,7 +55,7 @@ Scorul 0-99 compară momentele din același video. Nu este o garanție de vizual
 - **Marcă:** logo, cont, bară de progres, marcaj `#ad`.
 - **Export:** H.264, HEVC sau AV1, calitate, numele fișierelor, subtitrări SRT și textul postării în arhivă.
 
-Orice combinație se salvează ca rețetă și se poate muta pe alt calculator cu un fișier. După analiză poți corecta fiecare clip: muți capetele, tai video ștergând cuvinte, schimbi textul. Vezi rezultatul imediat, înainte de randare.
+Orice combinație se salvează ca rețetă și se poate muta pe alt calculator cu un fișier. După analiză poți corecta fiecare clip: muți capetele, tai video ștergând cuvinte, schimbi textul. Vezi rezultatul imediat, înainte de randare, inclusiv ce ar acoperi butoanele din TikTok, Reels și Shorts.
 
 ## AI (opțional)
 

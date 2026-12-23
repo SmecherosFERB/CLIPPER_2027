@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { clock, get, patch, post } from "./api";
-import { LivePlayer, type PlayerApi } from "./preview";
+import { GuideButton, LivePlayer, type PlayerApi } from "./preview";
 import { mergeRecipe, topSignal } from "./project";
 import { type Change, RecipeEditor } from "./recipe";
 import type { Clip, Preview, Project, Section, Word } from "./types";
@@ -74,16 +74,17 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
   };
   const setRecipe: Change = (s, v) => edit({ overrides: { ...c.overrides, [s]: { ...c.overrides[s as Section], ...v } } });
 
-  const undoRef = useRef(undo), keys = useRef({ c, now, edit });
-  keys.current = { c, now, edit };
+  const undoRef = useRef(undo), keys = useRef({ c, now, edit, hop: (_: number) => location.hash });
+  Object.assign(keys.current, { c, now, edit });
   undoRef.current = undo;
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
       if ((e.target as Element).closest("input,textarea,select,button,a,[contenteditable]")) return;
       if (e.code === "Space") { e.preventDefault(); return api.current?.toggle(); }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const { c, now, edit } = keys.current, k = e.key.toLowerCase();
+      const { c, now, edit, hop } = keys.current, k = e.key.toLowerCase();
       if (k === "arrowleft" || k === "arrowright") { e.preventDefault(); api.current?.seek(Math.min(c.end - 0.05, Math.max(c.start, now + (k === "arrowleft" ? -1 : 1)))); }
+      if (k === "j" || k === "k") location.hash = hop(k === "j" ? -1 : 1);
       if (k === "i" && c.end - now >= 1) edit({ start: now, end: c.end }, 0);
       if (k === "o" && now - c.start >= 1) edit({ start: c.start, end: now }, 0);
     };
@@ -99,12 +100,20 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
     await flush();
     try { await post(`/api/projects/${p.id}/render`, { ids: [c.id] }); } catch (e) { toast((e as Error).message, true); }
   };
+  // aceeași ordine ca în listă: după scor
+  const order = [...p.clips].sort((a, b) => b.score - a.score), at = order.findIndex((x) => x.id === c.id);
+  const hop = (d: number) => `#/p/${p.id}/${order[(at + d + order.length) % order.length].id}`;
+  keys.current.hop = hop;
   const fresh = state.status === "done" && !initial.dirty && !saving;
   const custom = Object.keys(c.overrides).length > 0;
   return (
     <div className="editor">
       <div className="head">
-        <a className="btn quiet" href={`#/p/${p.id}`}><Icon n="back" />Toate clipurile</a>
+        <a className="btn quiet" href={`#/p/${p.id}`} title="Toate clipurile"><Icon n="grid" />Toate clipurile</a>
+        {order.length > 1 && <span className="step">
+          <a className="btn icon-only quiet" href={hop(-1)} aria-label="Clipul anterior" title="Clipul anterior (J)"><Icon n="back" /></a>
+          <span className="dim">{at + 1} din {order.length}</span>
+          <a className="btn icon-only quiet flip" href={hop(1)} aria-label="Clipul următor" title="Clipul următor (K)"><Icon n="back" /></a></span>}
         <span className="grow" />
         <span className="dim" role="status">{saving ? "Salvez" : waiting ? (state.status === "queued" ? "La rând pentru randare" : `Randez ${Math.round(state.progress * 100)}%`) : ""}</span>
         {undos > 0 && <button type="button" className="btn quiet" onClick={undo} title="Anulează ultima modificare (Ctrl+Z)"><Icon n="undo" />Anulează</button>}
@@ -115,6 +124,7 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
         <div className={`monitor a${r.frame.aspect.replace(":", "")}`}>
           <LivePlayer src={`/api/projects/${p.id}/source${p.source.preview ? "?p=1" : ""}`} start={c.start} end={c.end} plan={plan} r={r} title={c.title} api={api}
             logo={r.brand.logo ? `/api/library/${r.brand.logo}` : undefined} onTime={(t) => setNow(t)} />
+          <GuideButton r={r} />
           <Trim p={p} c={c} now={now} onSeek={(t) => api.current?.seek(t)} onTrim={(start, end) => edit({ start, end }, 150)} length={plan?.length} />
         </div>
         <div className="side">

@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from "react";
 
 /** Preferințe ale acestui browser, nu ale serverului: fiecare dispozitiv le are pe ale lui. */
-export interface Prefs { theme: "auto" | "dark" | "light"; accent: string; motion: "auto" | "off"; cards: "s" | "m" | "l"; sound: boolean; notify: boolean }
+export interface Prefs { theme: "auto" | "dark" | "light"; accent: string; motion: "auto" | "off"; cards: "s" | "m" | "l"; sound: boolean; notify: boolean; guides: boolean }
 export const ACCENTS: [string, string][] = [["Apus", "#ff9a4d"], ["Coral", "#ff8a80"], ["Lămâie", "#f2d24b"], ["Mentă", "#5fd9b8"], ["Cer", "#7bbcff"], ["Lavandă", "#bda8ff"]];
-const KEY = "clipper.prefs", BASE: Prefs = { theme: "dark", accent: ACCENTS[0][1], motion: "auto", cards: "m", sound: true, notify: false };
+const KEY = "clipper.prefs", BASE: Prefs = { theme: "dark", accent: ACCENTS[0][1], motion: "auto", cards: "m", sound: true, notify: false, guides: false };
 let now: Prefs = BASE;
 try { now = { ...BASE, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") }; } catch { /* valorile de bază */ }
 const subs = new Set<() => void>(), light = matchMedia("(prefers-color-scheme: light)"), still = matchMedia("(prefers-reduced-motion: reduce)");

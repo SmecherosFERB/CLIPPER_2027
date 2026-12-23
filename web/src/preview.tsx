@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { useStore } from "./ui";
+import { setPrefs, usePrefs } from "./prefs";
+import { Icon, useStore } from "./ui";
 import type { Preview, Recipe } from "./types";
 
 export const RATIO: Record<string, number> = { "9:16": 9 / 16, "4:5": 4 / 5, "1:1": 1, "16:9": 16 / 9 };
@@ -101,6 +102,21 @@ function demoGroups(r: Recipe): Group[] {
 }
 
 /** Previzualizarea stilului pe un cadru demonstrativ, înainte să existe un video. */
+/** Ce acoperă TikTok, Reels și Shorts peste un clip vertical: butoanele din dreapta, numele și descrierea de jos. Poziții aproximative. */
+const Guide = () => (
+  <svg className="guide" viewBox="0 0 90 160" aria-hidden>
+    <rect x="0" y="128" width="90" height="32" className="g-zone" /><rect x="74" y="72" width="16" height="56" className="g-zone" /><rect x="0" y="0" width="90" height="11" className="g-zone" />
+    <rect x="30" y="5" width="13" height="1.800" rx=".9" /><rect x="47" y="5" width="13" height="1.800" rx=".9" />
+    <circle cx="82" cy="79" r="4.200" /><path d="M82 96.500l-4.200-4.100a2.500 2.500 0 0 1 4.200-2.700 2.500 2.500 0 0 1 4.200 2.700z" /><path d="M78 102.500h8v5.500h-4.500l-2 2v-2H78z" /><path d="M79 115.500l6 3.200-6 3.200z" />
+    <rect x="5" y="133" width="24" height="2.600" rx="1.300" /><rect x="5" y="139" width="58" height="2" rx="1" /><rect x="5" y="143.500" width="44" height="2" rx="1" />
+  </svg>
+);
+export function GuideButton({ r }: { r: Recipe }) {
+  const { guides } = usePrefs();
+  if (r.frame.aspect !== "9:16") return null;
+  return <button type="button" className="chip small" aria-pressed={guides} title="Butoanele și textele pe care TikTok, Reels și Shorts le pun peste video" onClick={() => setPrefs({ guides: !guides })}><Icon n="phone" />Ca în aplicații</button>;
+}
+
 /** Previzualizarea de lângă setări. Pe telefon, când ieși din dreptul ei, rămâne mică în colț, ca să vezi ce schimbi. */
 export function LookSide({ r, poster, logo }: { r: Recipe; poster?: string; logo?: string }) {
   const box = useRef<HTMLElement>(null);
@@ -114,6 +130,7 @@ export function LookSide({ r, poster, logo }: { r: Recipe; poster?: string; logo
   return (
     <aside ref={box} className={`look-side a${r.frame.aspect.replace(":", "")}`}>
       <StylePreview r={r} poster={poster} logo={logo} />
+      <GuideButton r={r} />
       {away && <button type="button" className="pip" aria-label="Înapoi la previzualizare" onClick={() => box.current!.scrollIntoView({ block: "center", behavior: "smooth" })}><StylePreview r={r} poster={poster} logo={logo} /></button>}
     </aside>
   );
@@ -122,6 +139,7 @@ export function LookSide({ r, poster, logo }: { r: Recipe; poster?: string; logo
 export function StylePreview({ r, poster, logo }: { r: Recipe; poster?: string; logo?: string }) {
   const [ref, { w, h }] = useSize();
   const [t, setT] = useState(1.1);
+  const { guides } = usePrefs();
   const groups = demoGroups(r);
   const last = groups[groups.length - 1].words;
   const length = last[last.length - 1].e + 0.6;
@@ -145,6 +163,7 @@ export function StylePreview({ r, poster, logo }: { r: Recipe; poster?: string; 
           : stack ? <><div><Person /></div><div className="game" /></> : <Person />}
       </div>
       {w > 0 && <Overlay r={r} title="Greșeala pe care o fac toți la început" groups={r.captions.smart && (split || stack) ? groups.map((g) => ({ ...g, y: split ? 0.5 : r.frame.cam_share })) : groups} t={t} length={length} W={w} H={h} logo={logo} />}
+      {guides && r.frame.aspect === "9:16" && <Guide />}
     </div>
   );
 }
@@ -195,6 +214,7 @@ export function LivePlayer({ src, start, end, plan, r, title, logo, onTime, api 
   const [ref, { w, h }] = useSize();
   const video = useRef<HTMLVideoElement>(null), canvas = useRef<HTMLCanvasElement>(null);
   const [out, setOut] = useState(0);
+  const { guides } = usePrefs();
   const [playing, setPlaying] = useState(false);
   const [bad, setBad] = useState(false);
   const live = useRef({ plan, start, end, onTime, r });
@@ -277,6 +297,7 @@ export function LivePlayer({ src, start, end, plan, r, title, logo, onTime, api 
       <Grade id={gid} m={m} />
       <canvas ref={canvas} style={{ filter: m ? `url("#${gid}")` : undefined }} width={Math.max(2, Math.round(w * dpr))} height={Math.max(2, Math.round(h * dpr))} />
       {w > 0 && plan && <Overlay r={r} title={title} groups={plan.groups} t={out} length={plan.length} W={w} H={h} logo={logo} />}
+      {guides && r.frame.aspect === "9:16" && <Guide />}
       <video ref={video} src={src} playsInline preload="auto" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onError={() => setBad(true)} />
       <button type="button" className={`playpad ${playing ? "on" : ""}`} onClick={toggle} aria-label={playing ? "Pauză" : "Redă"}>
         {!playing && <span><svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor" /></svg></span>}

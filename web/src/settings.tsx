@@ -212,7 +212,7 @@ function DiskPart() {
 
 const KEYS: [string, [string[], string][]][] = [
   ["Oriunde", [[["N"], "Video nou"], [[","], "Setări"], [["?"], "Lista aceasta"]]],
-  ["În editor", [[["Spațiu"], "Redă sau pune pauză"], [["←", "→"], "O secundă înapoi sau înainte"], [["I"], "Clipul începe aici"], [["O"], "Clipul se termină aici"], [["Ctrl", "Z"], "Anulează ultima modificare"]]],
+  ["În editor", [[["Spațiu"], "Redă sau pune pauză"], [["←", "→"], "O secundă înapoi sau înainte"], [["I"], "Clipul începe aici"], [["O"], "Clipul se termină aici"], [["J", "K"], "Clipul anterior sau următor"], [["Ctrl", "Z"], "Anulează ultima modificare"]]],
   ["Pe textul clipului", [[["Enter"], "Corectează cuvântul"], [["Delete"], "Taie sau pune la loc"], [["Shift", "clic"], "Alege până la cuvântul apăsat"]]],
 ];
 const KeysPart = () => <>{KEYS.map(([t, rows]) => <Group key={t} title={t}><dl className="keys">{rows.map(([k, what]) => <div key={what}><dt>{k.map((x) => <kbd key={x}>{x}</kbd>)}</dt><dd>{what}</dd></div>)}</dl></Group>)}</>;
