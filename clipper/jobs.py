@@ -99,12 +99,17 @@ def resume(todo: list[str], renders: list[tuple[str, list[str]]]) -> None:
     """După o repornire (actualizare, curent, memorie) lucrul continuă de unde a rămas, fără să apese nimeni nimic."""
     global _closing
     _closing = False
-    for pid in todo:
-        log.info("reiau analiza %s", pid)
-        start(pid, again=True)
-    for pid, ids in renders:
-        log.info("reiau %d randări din %s", len(ids), pid)
-        queue_render(pid, ids)
+    for pid, ids in [*((x, None) for x in todo), *renders]:
+        try:
+            log.info("reiau %s din %s", f"{len(ids)} randări" if ids else "analiza", pid)
+            if ids:
+                queue_render(pid, ids)
+            else:
+                start(pid, again=True)
+        except (OSError, KeyError) as e:  # disc plin: aplicația tot trebuie să pornească, ca omul să poată face loc
+            log.warning("nu pot relua %s: %s", pid, e)
+            if ids is None:
+                _finish(pid, "error", explain(e))
 
 
 def resume_previews() -> None:

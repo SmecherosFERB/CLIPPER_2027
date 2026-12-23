@@ -81,8 +81,12 @@ async def lifespan(_: FastAPI):
     _loop = asyncio.get_running_loop()
     media.require_ffmpeg()
     shutil.rmtree(config.TMP, ignore_errors=True)  # încărcări rămase la jumătate
-    config.TMP.mkdir(exist_ok=True)
-    before, tempfile.tempdir = tempfile.tempdir, str(config.TMP)
+    before = tempfile.tempdir
+    try:
+        config.TMP.mkdir(exist_ok=True)
+        tempfile.tempdir = str(config.TMP)
+    except OSError as e:
+        log.warning("folderul temporar: %s", e)
     waiting = store.load_all()
     store.on_change(_broadcast)
     jobs.resume(*waiting)

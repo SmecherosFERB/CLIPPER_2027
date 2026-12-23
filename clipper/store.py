@@ -111,7 +111,7 @@ def load_all() -> tuple[list[str], list[tuple[str, list[str]]]]:
                     if stuck:
                         renders.append((p.id, stuck))
                 else:
-                    text = "Aplicația s-a oprit de mai multe ori la acest video, cel mai probabil din lipsă de memorie. În Setări alege transcrierea Rapidă și o singură randare în paralel, apoi apasă Reia."
+                    text = "Aplicația s-a oprit de mai multe ori la acest video, cel mai probabil din lipsă de memorie. În Setări alege transcrierea Rapidă și o singură randare în paralel, apoi apasă Reia. Detalii în Setări, Diagnostic."
                     if working:
                         p.error = text
                     else:

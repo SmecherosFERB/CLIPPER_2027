@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import functools
 import gc
+import hashlib
 import logging
 import os
-import shutil
+import re
 import threading
 from pathlib import Path
 
@@ -17,7 +18,7 @@ import numpy as np
 
 from .config import MODELS, load_settings
 from .media import Cancelled, MediaError, read_wav
-from .safe import GB, memory, need_disk, read_json, write_json
+from .safe import GB, MEMORY, explain, memory, need_disk, read_json, write_json
 from .signals import quiet_point
 
 log = logging.getLogger("clipper")
@@ -124,6 +125,43 @@ def _on_disk(name: str) -> bool:
     return any((MODELS / "whisper").glob(f"models--*faster-*whisper-{name}/snapshots/*/model.bin"))
 
 
+def _drop_damaged(name: str) -> bool:
+    """Șterge fișierele modelului descărcate greșit. Amprenta bună este numele din blobs/; ce nu are amprentă nu se atinge."""
+    bad = False
+    for link in (MODELS / "whisper").glob(f"models--*faster-*whisper-{name}/snapshots/*/*"):
+        want = Path(os.readlink(link)).name if link.is_symlink() else _published(link)
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", want):
+            continue  # nu știm cum ar trebui să arate
+        f = link.resolve()
+        try:
+            h = hashlib.sha256() if len(want) == 64 else hashlib.sha1(b"blob %d\0" % f.stat().st_size)
+            with f.open("rb") as o:
+                while b := o.read(2**22):
+                    h.update(b)
+            whole = h.hexdigest() == want
+        except FileNotFoundError:
+            whole = False
+        except OSError as e:  # nu se poate citi acum: asta nu înseamnă că e stricat
+            log.warning("nu pot verifica %s: %s", link, e)
+            continue
+        if not whole:
+            log.warning("fișier stricat în modelul %s: %s", name, link.name)
+            f.unlink(missing_ok=True)
+            (link.parents[2] / "blobs" / want).unlink(missing_ok=True)
+            link.unlink(missing_ok=True)
+            bad = True
+    return bad
+
+
+def _published(f: Path) -> str:
+    """Amprenta unui fișier acolo unde nu există legături (Windows), din lista păstrată la descărcare."""
+    try:
+        x = read_json(f.parents[2] / "trees" / f"{f.parent.name}.json")["files"][f.name]
+        return str(x.get("lfs_sha256") or x["blob_id"])
+    except (KeyError, TypeError, AttributeError):
+        return ""
+
+
 def _get(name: str):
     """Modelul cerut, sau cel mai apropiat care poate fi folosit acum. Eroarea finală spune ce e de făcut."""
     global _no_cuda
@@ -134,6 +172,7 @@ def _get(name: str):
         try:
             return _load(name, dev)
         except Exception as e:
+            failed = e
             log.warning("modelul %s (%s): %s", name, dev, str(e)[:300])
         if dev == "cuda":
             _no_cuda, dev = True, "cpu"
@@ -141,12 +180,11 @@ def _get(name: str):
             try:
                 return _load(name, dev)
             except Exception as e:
+                failed = e
                 log.warning("modelul %s (cpu): %s", name, str(e)[:300])
-        if _on_disk(name):  # e pe disc, dar nu se deschide: descărcare stricată
-            for d in (MODELS / "whisper").glob(f"models--*faster-*whisper-{name}"):
-                for f in d.glob("snapshots/*/*"):  # legături către fișierele propriu-zise, care pot sta în alt folder
-                    f.resolve().unlink(missing_ok=True)
-                shutil.rmtree(d, ignore_errors=True)
+        if explain(failed) == MEMORY:
+            raise MediaError(MEMORY)
+        if _on_disk(name) and _drop_damaged(name):
             need_disk(MODELS, int(SIZES[name] * GB), "modelul de transcriere")
             try:
                 return _load(name, dev)

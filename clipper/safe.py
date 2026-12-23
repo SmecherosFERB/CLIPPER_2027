@@ -39,10 +39,11 @@ def explain_exit(code: int, err: str) -> str:
     low = err.lower()
     if "no space left" in low or "disk quota" in low:
         return FULL
-    if code in (-9, 137) or "cannot allocate memory" in low:
+    if code in (-9, 137, 0xC0000017, 0xC000012D) or "cannot allocate memory" in low:  # cele cu C sunt codurile Windows
         return MEMORY
-    if code in (-11, 139, -4, 132, -7, 135):
-        return f"ffmpeg s-a blocat (semnal {code % 128 if code > 0 else -code}). Încearcă din nou; dacă se repetă, trimite raportul din Setări, Diagnostic."
+    if code in (-11, 139, -4, 132, -7, 135) or code >= 0xC0000000:
+        what = f"cod {code:#x}" if code >= 0xC0000000 else f"semnal {code % 128 if code > 0 else -code}"
+        return f"ffmpeg s-a blocat ({what}). Încearcă din nou; dacă se repetă, trimite raportul din Setări, Diagnostic."
     return err
 
 

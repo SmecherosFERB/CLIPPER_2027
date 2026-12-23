@@ -1,5 +1,6 @@
 """Ce poate merge prost: fișiere stricate, disc plin, memorie puțină, ffmpeg blocat, reporniri, rețea picată."""
 import errno
+import hashlib
 import json
 import os
 import stat
@@ -26,15 +27,23 @@ def client():
 
 @pytest.fixture
 def fake_ffmpeg(tmp_path, monkeypatch):
-    """Pune în PATH un ffmpeg care face ce spune testul."""
+    """Un ffmpeg de probă scris în Python, ca să meargă la fel pe Linux, macOS și Windows."""
+    real, fakes = subprocess.Popen, {}
+
+    def popen(args, *a, **k):
+        return real([sys.executable, fakes[args[0]], *map(str, args[1:])] if args[0] in fakes else args, *a, **k)
+
     def make(script, name="ffmpeg"):
-        d = tmp_path / "bin"
-        d.mkdir(exist_ok=True)
-        f = d / name
-        f.write_text("#!/bin/sh\n" + script)
-        f.chmod(f.stat().st_mode | stat.S_IEXEC)
-        monkeypatch.setenv("PATH", f"{d}{os.pathsep}{os.environ['PATH']}")
+        f = tmp_path / f"{name}.py"
+        f.write_text("import os, sys, time\n" + script, "utf-8")
+        fakes[name] = str(f)
+    monkeypatch.setattr(subprocess, "Popen", popen)
     return make
+
+
+def died(signal, windows):
+    """Sfârșit brusc, cum îl vede fiecare sistem."""
+    return f"import ctypes; ctypes.windll.kernel32.ExitProcess({windows})" if sys.platform == "win32" else f"os.kill(os.getpid(), {signal})"
 
 
 def put(status="ready", clips=(), **kw):
@@ -165,6 +174,16 @@ def test_full_disk_is_explained(client, monkeypatch):
     assert client.delete(f"/api/projects/{pid}").status_code == 200  # ștergerea merge și cu discul plin
 
 
+def test_app_starts_with_unfinished_work_and_a_full_disk(monkeypatch):
+    pid = put("running")
+    write = store.write_text
+    monkeypatch.setattr(store, "write_text", full)
+    with TestClient(server.app, base_url="http://localhost") as c:
+        assert c.get(f"/api/projects/{pid}").json()["error"] == safe.FULL
+    monkeypatch.setattr(store, "write_text", write)
+    store.delete(pid)
+
+
 def test_big_upload_refused_before_it_starts(client, monkeypatch):
     monkeypatch.setattr(safe, "free_disk", lambda p: GB)
     r = client.post("/api/uploads", files={"file": ("a.mp4", b"0" * 2 * 2**20)})
@@ -219,7 +238,7 @@ def test_renders_wait_for_memory(monkeypatch):
 
 
 def test_stuck_ffmpeg_is_stopped(fake_ffmpeg, tmp_path):
-    fake_ffmpeg("exec sleep 60\n")
+    fake_ffmpeg("time.sleep(60)")
     t = time.time()
     with pytest.raises(media.MediaError, match="nu a mai înaintat"):
         media.run(["-i", "x", tmp_path / "y.mp4"], idle=1)
@@ -227,7 +246,7 @@ def test_stuck_ffmpeg_is_stopped(fake_ffmpeg, tmp_path):
 
 
 def test_stuck_ffmpeg_can_be_cancelled(fake_ffmpeg, tmp_path):
-    fake_ffmpeg("exec sleep 60\n")
+    fake_ffmpeg("time.sleep(60)")
     ev = threading.Event()
     threading.Timer(.3, ev.set).start()
     t = time.time()
@@ -236,7 +255,11 @@ def test_stuck_ffmpeg_can_be_cancelled(fake_ffmpeg, tmp_path):
     assert time.time() - t < 6
 
 
-@pytest.mark.parametrize("script, text", [("kill -9 $$\n", "memorie"), ("kill -11 $$\n", "semnal 11"), ("echo 'av: No space left on device' >&2; exit 1\n", "Discul este plin")])
+@pytest.mark.parametrize("script, text", [
+    (died(9, 0xC0000017), "memorie"),
+    (died(11, 0xC0000005), "0xc0000005" if sys.platform == "win32" else "semnal 11"),
+    ("print('av: No space left on device', file=sys.stderr); sys.exit(1)", "Discul este plin"),
+], ids=["memorie", "blocat", "disc"])
 def test_killed_ffmpeg_is_explained(fake_ffmpeg, tmp_path, script, text):
     fake_ffmpeg(script)
     with pytest.raises(media.MediaError, match=text):
@@ -245,7 +268,7 @@ def test_killed_ffmpeg_is_explained(fake_ffmpeg, tmp_path, script, text):
 
 @pytest.mark.parametrize("out", ["", "{}", "[]", '{"streams": [{"codec_type": "video"}]}', '{"streams": [{"codec_type": "video", "width": 0, "height": 0}]}', "nu e json"])
 def test_strange_ffprobe_answers(fake_ffmpeg, tmp_path, out):
-    fake_ffmpeg(f"cat <<'X'\n{out}\nX\n", "ffprobe")
+    fake_ffmpeg(f"print({out!r})", "ffprobe")
     with pytest.raises(media.MediaError):
         media.probe(tmp_path / "x.mp4")
 
@@ -294,24 +317,65 @@ def models(monkeypatch, tmp_path):
     monkeypatch.setattr(transcribe, "_loaded", set())
     monkeypatch.setattr(transcribe, "_no_cuda", False)
 
-    def have(name):
+    def have(name, whole=True):
         d = tmp_path / "whisper" / f"models--Systran--faster-whisper-{name}" / "snapshots" / "a"
         d.mkdir(parents=True)
-        (d / "model.bin").write_bytes(b"x")
+        good = hashlib.sha256(b"x").hexdigest()
+        (d / good).write_bytes(b"x" if whole else b"y")
+        (d / "model.bin").symlink_to(good)
         return d
     return have
 
 
 def test_corrupt_model_is_downloaded_again(models, monkeypatch):
-    d = models("small")
+    d = models("small", whole=False)
 
     def load(name, dev):
-        if d.exists():
+        if (d / "model.bin").exists():
             raise RuntimeError("Unable to open file 'model.bin'")
         return "model"
     monkeypatch.setattr(transcribe, "_model", load)
     monkeypatch.setattr(transcribe, "device", lambda: "cpu")
     assert transcribe._get("small") == "model"
+
+
+@pytest.mark.parametrize("links", [True, False])
+def test_only_damaged_model_files_are_deleted(tmp_path, monkeypatch, links):
+    """Ca pe disc: numele din blobs/ e amprenta, dar fișierul mare stă în alt depozit, sub alt nume. Pe Windows nu există legături."""
+    monkeypatch.setattr(transcribe, "MODELS", tmp_path)
+    root = tmp_path / "whisper" / "models--Systran--faster-whisper-small"
+    snap, store_ = root / "snapshots" / "abc", tmp_path / "whisper" / "blobs"
+    for d in (snap, root / "blobs", root / "trees", store_):
+        d.mkdir(parents=True)
+    big, small = b"model" * 99, b"{}"
+    h_big, h_small = hashlib.sha256(big).hexdigest(), hashlib.sha1(b"blob 2\0{}").hexdigest()
+    safe.write_json(root / "trees" / "abc.json", {"files": {"model.bin": {"blob_id": "1" * 40, "lfs_sha256": h_big}, "config.json": {"blob_id": h_small}}})
+    if links:
+        (store_ / "alt-nume").write_bytes(big)
+        (root / "blobs" / h_big).symlink_to(store_ / "alt-nume")
+        (root / "blobs" / h_small).write_bytes(small)
+        (snap / "model.bin").symlink_to(f"../../blobs/{h_big}")
+        (snap / "config.json").symlink_to(f"../../blobs/{h_small}")
+    else:
+        (snap / "model.bin").write_bytes(big)
+        (snap / "config.json").write_bytes(small)
+    (snap / "necunoscut.txt").write_bytes(b"?")
+    assert not transcribe._drop_damaged("small") and (snap / "model.bin").read_bytes() == big
+    (snap / "model.bin").write_bytes(b"taiat")
+    assert transcribe._drop_damaged("small")
+    assert sorted(x.name for x in snap.iterdir()) == ["config.json", "necunoscut.txt"]
+
+
+def test_good_model_is_not_deleted_when_memory_runs_out(models, monkeypatch):
+    d = models("small")
+
+    def load(name, dev):
+        raise RuntimeError("std::bad_alloc")
+    monkeypatch.setattr(transcribe, "_model", load)
+    monkeypatch.setattr(transcribe, "device", lambda: "cpu")
+    with pytest.raises(media.MediaError, match="memorie"):
+        transcribe._get("small")
+    assert (d / "model.bin").read_bytes() == b"x" and not transcribe._drop_damaged("small")
 
 
 def test_offline_uses_a_model_already_there(models, monkeypatch):
@@ -461,9 +525,9 @@ def test_report_has_no_secrets(client):
 def test_dead_process_leaves_a_trace(tmp_path):
     env = os.environ | {"CLIPPER_DATA": str(tmp_path)}
     run = lambda code: subprocess.run([sys.executable, "-c", "from clipper import report; report.begin(); " + code], env=env, capture_output=True, text=True)
-    assert run("import faulthandler; faulthandler._sigsegv()").returncode < 0
+    assert run("import faulthandler; faulthandler._sigsegv()").returncode
     r = run("print(report.last_crash)")
-    assert "Segmentation fault" in r.stdout
+    assert "Segmentation fault" in r.stdout or "access violation" in r.stdout
 
 
 @pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root poate scrie oriunde")
