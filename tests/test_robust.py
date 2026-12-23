@@ -354,8 +354,8 @@ def test_only_damaged_model_files_are_deleted(tmp_path, monkeypatch, links):
         (store_ / "alt-nume").write_bytes(big)
         (root / "blobs" / h_big).symlink_to(store_ / "alt-nume")
         (root / "blobs" / h_small).write_bytes(small)
-        (snap / "model.bin").symlink_to(f"../../blobs/{h_big}")
-        (snap / "config.json").symlink_to(f"../../blobs/{h_small}")
+        (snap / "model.bin").symlink_to(os.path.join("..", "..", "blobs", h_big))
+        (snap / "config.json").symlink_to(os.path.join("..", "..", "blobs", h_small))
     else:
         (snap / "model.bin").write_bytes(big)
         (snap / "config.json").write_bytes(small)
@@ -575,3 +575,31 @@ def test_damaged_stage_is_computed_again(tmp_path):
     for raw in ("", "[]", '{"m": [1]}', "7"):
         f.write_text(raw)
         assert jobs._cached(f, lambda: {"m": [1], "c": []}, keys={"m", "c"}) == {"m": [1], "c": []} == safe.read_json(f)
+
+
+@pytest.mark.parametrize("err", [KeyError("x"), IndexError("x"), ValueError("x")])
+def test_no_error_leaves_a_video_working_forever(monkeypatch, err):
+    def broken(*a, **k):
+        raise err
+    pid = put("queued", [Clip(start=1, end=9)])
+    cid = store.get(pid).clips[0].id
+    monkeypatch.setattr(jobs, "analyze", broken)
+    monkeypatch.setattr(jobs, "render", broken)
+    jobs._run(pid, threading.Event())
+    jobs._render(pid, cid, threading.Event())
+    p = store.get(pid)
+    assert p.status == "error" and p.error and p.clips[0].render.status == "error" and p.clips[0].render.error
+
+
+def test_deleted_while_working_is_not_an_error(monkeypatch, caplog):
+    pid = put("queued", [Clip(start=1, end=9)])
+    cid = store.get(pid).clips[0].id
+
+    def vanish(*a, **k):
+        if pid in [p.id for p in store.all_projects()]:
+            store.delete(pid)
+        raise FileNotFoundError(2, "No such file", "audio.wav")
+    monkeypatch.setattr(jobs, "analyze", vanish)
+    jobs._run(pid, threading.Event())
+    jobs._render(pid, cid, threading.Event())
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]

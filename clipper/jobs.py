@@ -161,13 +161,25 @@ def _run(pid: str, ev: threading.Event) -> None:
     except media.Cancelled:
         if _runs.get(pid) is ev:  # altfel a fost deja repornit
             _finish(pid, "cancelled")
-    except KeyError:
-        pass  # proiect șters în timpul lucrului
-    except media.MediaError as e:
-        _finish(pid, "error", str(e))
     except Exception as e:
+        if not _exists(pid):
+            return  # șters în timpul lucrului: orice eroare vine de la folderul dispărut
+        if ev.is_set():
+            if _runs.get(pid) is ev:
+                _finish(pid, "cancelled")
+            return
+        if isinstance(e, media.MediaError):
+            return _finish(pid, "error", str(e))
         log.error("analiză %s: %s", pid, e, exc_info=explain(e) != FULL)
         _finish(pid, "error", explain(e))
+
+
+def _exists(pid: str, cid: str = "") -> bool:
+    try:
+        p = store.get(pid)
+        return not cid or any(c.id == cid for c in p.clips)
+    except KeyError:
+        return False
 
 
 def _finish(pid: str, status: str, error: str = "") -> None:
@@ -628,7 +640,7 @@ def _render_one(pid: str, cid: str, ev: threading.Event) -> None:
         except media.Cancelled:
             raise
         except Exception as e:
-            if explain(e) == FULL or str(e) == FULL:
+            if explain(e) == FULL or str(e) == FULL or ev.is_set() or not _exists(pid, cid):
                 raise
             # multe eșecuri sunt trecătoare (memorie, placă video ocupată): încă o dată, singură și doar pe procesor
             log.warning("randare %s/%s, reîncerc: %s", pid, cid, e, exc_info=not isinstance(e, media.MediaError))
@@ -646,10 +658,14 @@ def _render_one(pid: str, cid: str, ev: threading.Event) -> None:
     except media.Cancelled:
         if _runs.get(cid) is ev and not _closing:
             _set(pid, cid, status="none", progress=0)
-    except KeyError:
-        pass
-    except media.MediaError as e:
-        _set(pid, cid, status="error", error=str(e))
     except Exception as e:
+        if not _exists(pid, cid):
+            return  # șters în timpul lucrului
+        if ev.is_set():
+            if _runs.get(cid) is ev and not _closing:
+                _set(pid, cid, status="none", progress=0)
+            return
+        if isinstance(e, media.MediaError):
+            return _set(pid, cid, status="error", error=str(e))
         log.error("randare %s/%s: %s", pid, cid, e, exc_info=explain(e) != FULL)
         _set(pid, cid, status="error", error=explain(e))
