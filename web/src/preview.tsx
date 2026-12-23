@@ -101,7 +101,7 @@ function Caption({ r, g, end, t, W, H, move, tap }: { r: Recipe; g: Group; end: 
       {g.words.map((w, i) => {
         const now = i === active, s: React.CSSProperties = {};
         if ((one === "highlight" || one === "underline") && now) { s.color = c.accent; if (c.pop && i) s.fontSize = "1.08em"; if (one === "underline") s.textDecoration = "underline"; }
-        else if (w.hi ? one !== "karaoke" && !(one === "box" && now) : c.keywords && w.key && one !== "box" && one !== "karaoke") s.color = c.accent;
+        else if (w.hi ? !(one === "box" && now) : c.keywords && w.key && one !== "box" && one !== "karaoke") s.color = c.accent;
         if (one === "reveal" && i > active) s.opacity = 0;
         if (!now && c.dim && ["highlight", "underline", "box", "glow"].includes(one)) s.opacity = 1 - c.dim;
         const said = within((t - w.s) / Math.max(0.01, w.e - w.s), 0, 1);

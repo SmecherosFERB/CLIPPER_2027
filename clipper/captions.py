@@ -280,7 +280,7 @@ def _caption_events(add, words, dur, W, H, st, fs, k, mx, censor, seams):
             row, t = [], a
             for w, x_ in zip(g, texts):
                 wait, long = max(0, w["s"] - t), max(.01, w["e"] - max(t, w["s"]))
-                row.append((f"{{\\k{round(wait * 100)}}}" if wait >= .01 else "") + f"{{\\kf{round(long * 100)}}}{x_}")
+                row.append((f"{{\\k{round(wait * 100)}}}" if wait >= .01 else "") + (f"{{\\2c{acc}\\kf{round(long * 100)}}}{x_}{{\\2c{base}}}" if w.get("hi") else f"{{\\kf{round(long * 100)}}}{x_}"))
                 t = max(t, w["s"]) + long
             add(2, a, b, "Cap", f"{{{first}\\1c{acc}\\2c{base}}}" + lay(row))
             continue

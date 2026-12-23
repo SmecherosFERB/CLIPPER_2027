@@ -703,4 +703,6 @@ def test_highlighted_words(client, movie):
     for a, times in (("plain", 1), ("word", 1), ("reveal", 2), ("highlight", 3), ("box", 1)):  # in a box, the word being said keeps its own color
         text = build_ass(words, 2, 1080, 1920, Captions(animation=a, accent="#FF0000", keywords=False, pop=False), HookTitle(enabled=False), "", Brand(), False)
         assert text.split("[Events]")[1].count("\\c" + red) == times, a
+    text = build_ass(words, 2, 1080, 1920, Captions(animation="karaoke", accent="#FF0000"), HookTitle(enabled=False), "", Brand(), False).split("[Events]")[1]
+    assert "\\2c" + red + "\\kf40}ONE{\\2c" in text and "\\kf30}TWO" in text
     assert [w["hi"] for w in translate.apply(words, {"one two": "unu doi"})] == [True, False]
