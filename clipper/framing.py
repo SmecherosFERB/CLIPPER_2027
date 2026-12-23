@@ -35,6 +35,7 @@ def output_size(fr: Frame) -> tuple[int, int]:
 def analyze(src: Path, start: float, end: float, w: int, h: int, fps: float, cancel=None) -> dict:
     """Un singur parcurs la rezoluție mică: tăieturi de cadru la nivel de cadru + fețe de ~6 ori pe secundă."""
     import cv2
+    cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)  # OpenCV 5 avertizează la fiecare clip, fără urmări
     dw = min(DET_W, w)
     dh = int(round(dw * h / w / 2) * 2)
     dw = dw // 2 * 2

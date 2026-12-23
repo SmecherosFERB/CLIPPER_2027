@@ -1,6 +1,7 @@
 """Aplicația cap-coadă pe un video sintetic: încărcare, analiză, randare, editare, descărcare."""
 import io
 import json
+import re
 import subprocess
 import time
 import zipfile
@@ -310,3 +311,11 @@ def test_system_and_storage(client, project):
     assert {"ffmpeg", "Python", "Clipper"} <= set(s["versions"]) and "h264" in s["codecs"] and s["threads"] >= 1
     d = client.get("/api/storage").json()
     assert next(p for p in d["projects"] if p["id"] == project["id"])["bytes"] > 1000 and d["free"] > 0
+
+
+def test_new_versions_are_not_hidden_by_the_browser_cache(client):
+    page = client.get("/")
+    assert page.headers["cache-control"] == "no-cache"
+    asset = re.search(r"/assets/[^\"]+\.js", page.text)[0]
+    assert "immutable" in client.get(asset).headers["cache-control"]
+    assert client.get("/", headers={"If-None-Match": page.headers["etag"]}).status_code == 304

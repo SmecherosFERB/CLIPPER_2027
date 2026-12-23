@@ -171,3 +171,11 @@ def test_promo_is_recognised(text):
 @pytest.mark.parametrize("text", ["I like you", "Am un abonament la sală", "The code was broken", "He is on the bell tower"])
 def test_normal_talk_is_not_promo(text):
     assert not lx.PROMO.search(text)
+
+
+def test_topics_match_without_diacritics():
+    blocks = [DULL, "Mașinile electrice costă enorm. Eu am dat 40 de mii pe una și m-am păcălit singur. Bateria a murit în doi ani.", DULL, GOOD]
+    for q in ("masina", "MAȘINĂ"):
+        f, words, _ = _finder(blocks, min_len=6, max_len=20, count_mode="fixed", count=1, query=q)
+        top = f.select(f.score(f.candidates()))[0]
+        assert "Mașinile" in " ".join(w[2] for w in words if top.start - .1 <= w[0] < top.end), q

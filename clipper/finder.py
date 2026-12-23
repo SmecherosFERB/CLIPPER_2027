@@ -7,8 +7,10 @@ Fără vorbire (gaming, sport), ferestrele se construiesc în jurul vârfurilor 
 """
 from __future__ import annotations
 
+import functools
 import math
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -121,7 +123,10 @@ def _cos(a: Counter, b: Counter, idf: dict) -> float:
     return num / (na * nb)
 
 
+@functools.lru_cache(maxsize=50_000)
 def _stem(w: str) -> str:
+    """Rădăcina aproximativă, fără diacritice: „masina” scris de om găsește „mașinile” din transcriere."""
+    w = "".join(ch for ch in unicodedata.normalize("NFD", w) if not unicodedata.combining(ch))
     return w if len(w) < 5 else w[:max(4, len(w) - 2)]
 
 
@@ -422,7 +427,7 @@ class Finder:
         have = Counter()
         for t, n in c.vec.items():
             have[_stem(t)] += n
-        cov = sum(1 for t in q if any(h.startswith(t) or t.startswith(h) for h in have)) / len(q)
+        cov = sum(1 for t in q if t in have or len(t) >= 4 and any(len(h) >= 4 and (h.startswith(t) or t.startswith(h)) for h in have)) / len(q)
         return cov
 
     # -- selecție ------------------------------------------------------------

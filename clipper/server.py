@@ -665,6 +665,16 @@ async def events(request: Request):
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
-app.mount("/fonts", StaticFiles(directory=config.FONTS), name="fonts")
+class Web(StaticFiles):
+    """După o actualizare, pagina se cere mereu din nou; fișierele cu amprentă în nume nu se schimbă niciodată."""
+
+    def file_response(self, full_path, *a, **k):
+        r = super().file_response(full_path, *a, **k)
+        fixed = Path(full_path).parent.name in ("assets", "fonts")
+        r.headers["Cache-Control"] = "public, max-age=31536000, immutable" if fixed else "no-cache"
+        return r
+
+
+app.mount("/fonts", Web(directory=config.FONTS), name="fonts")
 if (config.STATIC / "index.html").exists():
-    app.mount("/", StaticFiles(directory=config.STATIC, html=True), name="web")
+    app.mount("/", Web(directory=config.STATIC, html=True), name="web")

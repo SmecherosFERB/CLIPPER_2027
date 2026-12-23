@@ -1,0 +1,17 @@
+{
+ "name": "Clipper",
+ "short_name": "Clipper",
+ "start_url": "/",
+ "display": "standalone",
+ "background_color": "#0e1f22",
+ "theme_color": "#0e1f22",
+ "lang": "ro",
+ "icons": [
+  {
+   "src": "/icon.svg",
+   "sizes": "any",
+   "type": "image/svg+xml",
+   "purpose": "any maskable"
+  }
+ ]
+}

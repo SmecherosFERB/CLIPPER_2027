@@ -43,7 +43,7 @@ export function Overlay({ r, title, groups, t, length, W, H, logo }: {
           {g.words.map((w, i) => {
             const now = i === active, tint = c.keywords && w.key;
             const s: React.CSSProperties = {};
-            if (c.animation === "highlight" && now) { s.color = c.accent; if (c.pop && i) s.transform = "scale(1.08)"; }
+            if (c.animation === "highlight" && now) { s.color = c.accent; if (c.pop && i) s.fontSize = "1.08em"; }
             else if (tint) s.color = c.accent;
             if (c.animation === "reveal" && i > active) s.opacity = 0;
             return <span key={i} style={s}>{c.animation === "box" && now && <i style={{ background: c.accent, inset: `${-0.02 * c.size * u}px ${-0.18 * c.size * u}px`, borderRadius: 0.2 * c.size * u }} />}<b>{w.t}</b>{" "}</span>;
@@ -101,6 +101,24 @@ function demoGroups(r: Recipe): Group[] {
 }
 
 /** Previzualizarea stilului pe un cadru demonstrativ, înainte să existe un video. */
+/** Previzualizarea de lângă setări. Pe telefon, când ieși din dreptul ei, rămâne mică în colț, ca să vezi ce schimbi. */
+export function LookSide({ r, poster, logo }: { r: Recipe; poster?: string; logo?: string }) {
+  const box = useRef<HTMLElement>(null);
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    const el = box.current!;
+    const o = new IntersectionObserver(([e]) => setAway(!e.isIntersecting && e.boundingClientRect.top < 0), { threshold: 0.05 });
+    o.observe(el);
+    return () => o.disconnect();
+  }, []);
+  return (
+    <aside ref={box} className={`look-side a${r.frame.aspect.replace(":", "")}`}>
+      <StylePreview r={r} poster={poster} logo={logo} />
+      {away && <button type="button" className="pip" aria-label="Înapoi la previzualizare" onClick={() => box.current!.scrollIntoView({ block: "center", behavior: "smooth" })}><StylePreview r={r} poster={poster} logo={logo} /></button>}
+    </aside>
+  );
+}
+
 export function StylePreview({ r, poster, logo }: { r: Recipe; poster?: string; logo?: string }) {
   const [ref, { w, h }] = useSize();
   const [t, setT] = useState(1.1);
@@ -108,7 +126,7 @@ export function StylePreview({ r, poster, logo }: { r: Recipe; poster?: string; 
   const last = groups[groups.length - 1].words;
   const length = last[last.length - 1].e + 0.6;
   useEffect(() => {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (document.documentElement.hasAttribute("data-still")) return;
     let id = 0;
     const t0 = performance.now() - 1100;
     const tick = () => { setT(((performance.now() - t0) / 1000) % length); id = requestAnimationFrame(tick); };

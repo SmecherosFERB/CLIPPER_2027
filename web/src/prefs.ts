@@ -14,6 +14,7 @@ function paint() {
   d.dataset.cards = now.cards;
   d.toggleAttribute("data-still", now.motion === "off" || still.matches);
   d.style.setProperty("--accent", now.accent);
+  document.querySelector("meta[name=theme-color]")?.setAttribute("content", d.dataset.theme === "light" ? "#e9f1ef" : "#0e1f22");
 }
 paint();
 light.addEventListener("change", paint);

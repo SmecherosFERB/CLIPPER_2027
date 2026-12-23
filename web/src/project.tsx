@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { clock, del, get, megabytes, post, put } from "./api";
 import { Editor } from "./editor";
 import { Presets, useRecipeDraft } from "./home";
-import { RATIO, StylePreview } from "./preview";
+import { LookSide, RATIO } from "./preview";
 import { RecipeEditor } from "./recipe";
 import type { Clip, Project, Recipe } from "./types";
 import { Danger, Dialog, Icon, reasonText, Score, SIGNALS, STAGE, useStore } from "./ui";
@@ -93,7 +93,8 @@ function Working({ p, stop }: { p: Project; stop: () => void }) {
   const steps = p.source.kind === "file" ? STEPS.slice(1) : STEPS;
   const i = steps.indexOf(p.stage);
   return (
-    <div className="working">
+    <div className={`working ${p.source.duration > 0 ? "pic" : ""}`}>
+      {p.source.duration > 0 && <img src={`/api/projects/${p.id}/poster`} alt="" />}
       <div className="big-progress" role="progressbar" aria-valuenow={Math.round(p.progress * 100)} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${p.progress * 100}%` }} /></div>
       <ol>{steps.map((s, k) => <li key={s} className={k < i ? "done" : k === i ? "now" : ""}>{k < i && <Icon n="check" />}{STAGE[s]}</li>)}</ol>
       <div className="foot"><p className="dim">{i < 0 ? "Așteaptă să se termine videoul dinainte." : `${Math.round(p.progress * 100)}%. Poți închide pagina, lucrul continuă.`}</p>
@@ -186,7 +187,7 @@ function RecipeDialog({ p, mode, onClose, act }: { p: Project; mode: "find" | "l
       : <><p className="dim">Ce ai schimbat separat la un clip rămâne neatins.</p><button type="button" className="btn primary" onClick={() => { onClose(); act(async () => { await put(`/api/projects/${p.id}/recipe`, r); await post(`/api/projects/${p.id}/render`, {}); }); }}>Aplică și randează</button></>}>
       <div className="config">
         <div><Presets r={r} setR={(x) => setR(find ? x : { ...x, find: r.find })} /><RecipeEditor r={r} set={set} skipFind={!find} /></div>
-        <aside className={`look-side a${r.frame.aspect.replace(":", "")}`}><StylePreview r={r} poster={`/api/projects/${p.id}/poster`} logo={r.brand.logo ? `/api/library/${r.brand.logo}` : undefined} /></aside>
+        <LookSide r={r} poster={`/api/projects/${p.id}/poster`} logo={r.brand.logo ? `/api/library/${r.brand.logo}` : undefined} />
       </div>
     </Dialog>
   );

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { del, post, upload } from "./api";
-import { Mini, StylePreview } from "./preview";
+import { LookSide, Mini } from "./preview";
 import { type Change, RecipeEditor } from "./recipe";
 import type { Preset, Recipe, Summary } from "./types";
 import { Danger, Icon, Toggle, useStore } from "./ui";
@@ -126,9 +126,7 @@ export function Home() {
           <RecipeEditor r={r} set={set} />
           <Toggle label="Randează clipurile imediat" hint="Oprit: le vezi întâi pe toate în previzualizare și randezi doar ce alegi." value={r.auto_render} onChange={(v) => setR({ ...r, auto_render: v })} />
         </div>
-        <aside className={`look-side a${r.frame.aspect.replace(":", "")}`}>
-          <StylePreview r={r} logo={logo} poster={poster ? `/api/projects/${poster.id}/poster` : undefined} />
-        </aside>
+        <LookSide r={r} logo={logo} poster={poster ? `/api/projects/${poster.id}/poster` : undefined} />
       </div>
     </div>
   );
