@@ -109,13 +109,23 @@ def test_inserts_are_saved_in_order(client, project):
     client.patch(u, json={"scenes": []})
 
 
-def test_a_clip_can_be_copied(client, project):
+def test_a_clip_can_be_copied(client, project, monkeypatch):
+    from clipper import jobs, store
+    from clipper.models import Word
+    asked = []
+    monkeypatch.setattr(jobs, "refine_later", lambda *a: asked.append(a))
     pid, c = project["id"], project["clips"][0]
     base = f"/api/projects/{pid}/clips/"
     client.patch(base + c["id"], json={"title": "First", "overrides": {"captions": {"color": "#112233"}}})
     new = client.post(base + c["id"] + "/copy").json()
     assert new["id"] != c["id"] and new["title"] == "First" and new["overrides"]["captions"]["color"] == "#112233" and new["render"]["status"] == "none"
     client.patch(base + new["id"], json={"title": "Second"})
+    with store.edit(pid) as p:
+        x = next(x for x in p.clips if x.id == new["id"])
+        x.refined, x.words = False, [Word(s=x.start, e=x.start + .5, t="a")]
+    more = client.post(base + new["id"] + "/copy").json()["id"]
+    assert [a[1] for a in asked] == [more]  # the precise transcription, still to come, comes for the copy too
+    client.delete(base + more)
     clips = client.get(f"/api/projects/{pid}").json()["clips"]
     assert [x["title"] for x in clips[:2]] == ["First", "Second"]
     assert client.delete(base + new["id"]).status_code == 200

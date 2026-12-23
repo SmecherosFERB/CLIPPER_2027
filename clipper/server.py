@@ -819,6 +819,8 @@ def copy_clip(pid: str, cid: str):
         shutil.copyfile(d / f"thumb_{cid}.jpg", d / f"thumb_{new.id}.jpg")
     except OSError:
         pass  # the card shows the poster instead
+    if new.words and not new.refined:
+        jobs.refine_later(pid, new.id, new.start, new.end)
     return new.model_dump() | dict(post=_post(p, new))
 
 
