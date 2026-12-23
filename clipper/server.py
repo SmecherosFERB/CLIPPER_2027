@@ -733,9 +733,9 @@ def zip_all(pid: str, ids: str = ""):
 @app.get("/api/events")
 async def events(request: Request):
     q: asyncio.Queue = asyncio.Queue()
-    _subs.add(q)
 
     async def gen():
+        _subs.add(q)  # aici, ca o conexiune închisă înainte să înceapă să nu rămână în listă
         try:
             yield "retry: 1500\n\n"
             while not await request.is_disconnected():

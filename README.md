@@ -78,9 +78,30 @@ Se trimite doar text (transcrierea și titlul videoului), niciodată imaginea sa
 
 Uneori YouTube răspunde că vrea să confirme că nu ești robot. În **Setări** alege browserul în care ești conectat la YouTube sau încarcă un fișier `cookies.txt`. Altfel, descarcă videoul și trage-l în aplicație.
 
-La trei zile, la pornire, aplicația aduce ultima versiune yt-dlp, pentru că YouTube se schimbă des.
+În fiecare zi, în fundal, aplicația aduce ultima versiune yt-dlp, pentru că YouTube se schimbă des. O verifică înainte să o folosească.
 
 Folosește doar videouri pentru care ai drepturi sau permisiune.
+
+## Când ceva nu merge
+
+Aplicația repară singură ce poate și spune pe înțeles ce nu poate:
+
+- **S-a oprit în timpul lucrului** (curent, actualizare, repornire): la pornire continuă de unde a rămas. Dacă același video o oprește de mai multe ori, nu mai insistă și îți spune.
+- **Memorie puțină:** are nevoie de cam 1 GB liber; recomandat 4 GB. Sub atât folosește un model de transcriere mai mic și lucrează pe rând. Dacă nu ajunge nici așa, primești un mesaj, nu o cădere.
+- **Disc plin:** te anunță din timp, iar aplicația pornește și atunci, ca să poți șterge din **Setări, Spațiu pe disc**. Un video de o oră are nevoie de cam 3 GB.
+- **Fișiere stricate:** proiectele, modelele și setările deteriorate se recuperează sau se descarcă din nou.
+
+Pentru orice altceva, **Setări, Diagnostic** arată starea și un raport de copiat, fără parole sau chei. Verificarea completă a instalării:
+
+```bash
+./start.sh --check
+```
+
+În Docker:
+
+```bash
+docker compose exec clipper python -m clipper --check
+```
 
 ## Acces din rețea
 
@@ -104,6 +125,12 @@ CLIPPER_PASSWORD=parola-ta ./start.sh --host 0.0.0.0
 
 ```bash
 cd web && npm install && npm run build
+```
+
+Versiunile exacte sunt fixate în `requirements.lock`, ca instalarea să iasă la fel oriunde. Aducerea lor la zi:
+
+```bash
+uv pip compile pyproject.toml --universal --python-version 3.12 --upgrade --generate-hashes -o requirements.lock
 ```
 
 Interfața compilată este inclusă în `clipper/static`, deci Node e necesar doar dacă modifici `web/`.
