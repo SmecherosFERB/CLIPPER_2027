@@ -10,10 +10,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from clipper import annotate, brain, compose, effects, fonts, look, render
+from clipper import annotate, brain, compose, effects, fonts, look, render, translate
 from clipper.captions import build_ass, split, stickers
 from clipper.config import LIBRARY
 from clipper.framing import moments, zoom_at
+from clipper.media import MediaError
 from clipper.models import Brand, Captions, Clip, End, HookTitle, Look, Recipe, Source, Word
 
 ROOT = Path(__file__).parent.parent
@@ -331,7 +332,7 @@ def test_studio_voice_is_used_kept_and_never_silences_a_clip(movie, monkeypatch)
 
 def test_everything_works_without_the_models(movie):
     d, _ = movie
-    assert brain.ready() == dict(meaning=False, speakers=False, studio=False)
+    assert brain.ready() == dict(translate=False, meaning=False, speakers=False, studio=False)
     ws = [Word(s=.5, e=1, t="bani")]
     annotate.annotate(d, ws)
     assert ws[0].sp == -1 and ws[0].em == ""
@@ -361,6 +362,61 @@ def test_clusters_find_the_people():
     v /= np.linalg.norm(v, axis=1, keepdims=True)
     lab = brain.cluster(v)
     assert set(lab) == {0, 1} and (lab == [0 if k % 3 else 1 for k in range(30)]).all()  # 0 = who is heard most
+
+
+def test_one_word_in_another_voice_is_a_mistake():
+    ws = [Word(s=k * .4, e=k * .4 + .35, t=t, sp=sp) for k, (t, sp) in enumerate([("we", 0), ("can", 0), ("keep", 0), ("rerunning", 1), ("it.", 0), ("Yes.", 1), ("Good", 0), ("idea", 0), ("then.", 0)])]
+    annotate.settle(ws)
+    assert [w.sp for w in ws] == [0, 0, 0, 0, 0, 1, 0, 0, 0]  # a whole short answer stays with whoever gave it
+
+
+# -- translation -----------------------------------------------------------------------
+
+
+def _said(text, sp=0, start=0.0):
+    return [dict(s=start + k * .5, e=start + k * .5 + .4, t=t, sp=sp, em="🔥" if t == "money" else "") for k, t in enumerate(text.split())]
+
+
+def test_translated_words_follow_the_speech():
+    ws = _said("Nobody talks about money here.") + _said("Really?", 1, 4)
+    assert [translate.said(g) for g in translate.sentences(ws)] == ["Nobody talks about money here.", "Really?"]
+    new = translate.apply(ws, {"Nobody talks about money here.": "Nimeni nu vorbește despre bani pe aici."})
+    assert " ".join(w["t"] for w in new) == "Nimeni nu vorbește despre bani pe aici. Really?"
+    assert new[0]["s"] == ws[0]["s"] and new[6]["e"] == pytest.approx(ws[4]["e"]) and all(w["e"] > w["s"] for w in new)
+    assert all(a["e"] <= b["s"] + 1e-6 for a, b in zip(new, new[1:])) and [w["sp"] for w in new] == [0] * 7 + [1]
+    assert [w["t"] for w in new if w["em"]] == ["bani"]
+    long = _said(" ".join(["cuvânt"] * 70))
+    long[20]["s"] = 10.2
+    assert max(map(len, translate.sentences(long))) < translate.LONG and [w for g in translate.sentences(long) for w in g] == long
+
+
+def test_translation_is_kept_and_corrections_win(movie, monkeypatch):
+    d, src = movie
+    calls = []
+    monkeypatch.setattr(translate, "_local", lambda texts, a, b, stop=None: calls.append(texts) or [f"{b} {x}" for x in texts])
+    c, r = Clip(**CLIP), Recipe(captions=dict(translate="es"), frame=dict(height=720))
+    p = render.preview(d, src, c, r, "talk")
+    assert p["translation"]["left"] == len(p["translation"]["lines"]) and p["title"] == "Un titlu"  # not translated yet: as spoken
+    render.render(d, src, c, r, "talk", lambda v: None, threading.Event())
+    assert len(calls) == 1 and "es cuvânt" in (d / "clips" / f"{c.id}.srt").read_text("utf-8")
+    c.lines = {"es:Un titlu": "Un título", "fr:Un titlu": "non"}
+    p = render.preview(d, src, c, r, "talk")
+    assert p["translation"]["left"] == 0 and p["title"] == "Un título" and len(calls) == 1
+    assert next(x for x in p["translation"]["lines"] if x["text"] == "Un titlu") == dict(text="Un titlu", out="Un título", mine=True)
+    src.language = "es"  # already in that language
+    assert render.preview(d, src, c, r, "talk")["translation"] is None
+
+
+def test_without_the_model_the_reason_is_told(movie):
+    d, src = movie
+    with pytest.raises(MediaError, match="translation model could not be downloaded"):
+        render.render(d, src, Clip(**CLIP), Recipe(captions=dict(translate="de")), "talk", lambda v: None, threading.Event())
+
+
+def test_translated_text_is_tidied():
+    assert translate.tidy("Yes, sir!", "da , domnule") == "Da, domnule!"
+    assert translate.tidy("and then", "Și apoi.", "ro") == "și apoi" and translate.tidy("and trees", "Bäume", "de") == "Bäume"
+    assert translate.tidy("Hello.", "la " * 90) == "Hello." and translate.tidy("Hello.", "<unk>") == "Hello."
 
 
 def test_emoji_files_match_the_list():

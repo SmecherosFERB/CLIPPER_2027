@@ -117,7 +117,21 @@ def speakers(folder: Path, clips: list[list[Word]], stop=None) -> int:
             for x in words:
                 t = (x.s + x.e) / 2
                 x.sp = next((k for a, b, k in who if a <= t <= b), who[int(np.abs(mid - t).argmin())][2])
+            settle(words)
     return len(prints)
+
+
+def settle(words: list[Word]) -> None:
+    """A word or two in another voice in the middle of a sentence is a mistake of the model: nobody else spoke."""
+    starts = [i for i in range(len(words)) if i == 0 or words[i].sp != words[i - 1].sp]
+    for a, b in zip(starts, [*starts[1:], len(words)]):
+        if words[b - 1].e - words[a].s >= .9:
+            continue
+        glued = [abs(words[i].s - words[i - 1].e) < .4 and words[i - 1].t.rstrip("\"'”’)")[-1:] not in ".?!…" if 0 < i < len(words) else False for i in (a, b)]
+        if glued[0] or glued[1]:
+            sp = words[a - 1].sp if glued[0] else words[b].sp
+            for w in words[a:b]:
+                w.sp = sp
 
 
 def annotate(folder: Path, words: list[Word], stop=None) -> None:

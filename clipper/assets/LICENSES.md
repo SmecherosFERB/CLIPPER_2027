@@ -11,3 +11,4 @@ Downloaded on first use, each checked against a fixed SHA-256 and used only on y
 - **paraphrase-multilingual-MiniLM-L12-v2**, Sentence Transformers, Apache 2.0 license: compares meanings, for choosing clips and emoji. https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
 - **CAM++**, WeSpeaker, Apache 2.0 license: tells voices apart. https://github.com/wenet-e2e/wespeaker
 - **DeepFilterNet3**, Hendrik Schröter, MIT license: the studio voice. https://github.com/Rikorose/DeepFilterNet
+- **M2M100** 1.2B (or 418M with little memory), Meta AI, MIT license, converted for CTranslate2: translates subtitles, only if a language is chosen. https://huggingface.co/facebook/m2m100_1.2B

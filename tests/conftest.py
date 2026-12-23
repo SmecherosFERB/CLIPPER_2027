@@ -19,7 +19,7 @@ def _no_downloads():
     """The tests run without internet: the app must work without the optional models too."""
     from clipper import brain
 
-    def fetch(name):
+    def fetch(name, stop=None):
         raise brain.Unavailable(name)
     fetch.real = brain.fetch
     brain.fetch = fetch

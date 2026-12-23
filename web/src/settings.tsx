@@ -12,7 +12,7 @@ const NAV: NavItem<Id>[] = [
 ];
 const SERVER: Id[] = ["ai", "youtube", "transcription", "dictionary", "performance"]; // these have a save button; the rest applies immediately
 const plan = ([a, b]: [string, string]) => (a === b ? a : `${a} then ${b}`);
-interface Sys { encoder: string; device: string; models: [string, string]; models_en: [string, string]; data: string; versions: Record<string, string>; threads: number; codecs: string[]; local: Record<"meaning" | "speakers" | "studio", boolean>; local_busy: boolean }
+interface Sys { encoder: string; device: string; models: [string, string]; models_en: [string, string]; data: string; versions: Record<string, string>; threads: number; codecs: string[]; local: Record<"meaning" | "speakers" | "studio" | "translate", boolean>; local_busy: boolean }
 interface Disk { projects: { id: string; title: string; bytes: number }[]; models: number; library: number; free: number }
 const ENC: Record<string, string> = { x264: "the processor", nvenc: "the NVIDIA card", videotoolbox: "the Apple chip", qsv: "Intel Quick Sync" };
 const size = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(b ? 1 : 0, Math.round(b / 1e6))} MB`);
@@ -104,7 +104,7 @@ function AiPart({ s, up, save }: Part) {
   );
 }
 
-const LOCAL = [["meaning", "Understands meaning", "Chooses clips and emoji by what is said, in over 50 languages. 135 MB."], ["speakers", "Tells voices apart", "A subtitle color for each person. 29 MB."], ["studio", "Studio voice", "Removes noise and echo. 9 MB."]] as const;
+const LOCAL = [["meaning", "Understands meaning", "Chooses clips and emoji by what is said, in over 50 languages. 135 MB."], ["speakers", "Tells voices apart", "A subtitle color for each person. 29 MB."], ["studio", "Studio voice", "Removes noise and echo. 9 MB."], ["translate", "Translates subtitles", "Into 25 languages. Only downloaded if you choose a language, 1.3 GB."]] as const;
 /** The small models that run on this computer. */
 function LocalPart({ sys, reload }: { sys: Sys | null; reload: () => void }) {
   const { toast } = useStore();
@@ -113,7 +113,7 @@ function LocalPart({ sys, reload }: { sys: Sys | null; reload: () => void }) {
   return (
     <Group title="On this computer" hint="Free models that need no account. Nothing is sent anywhere. Each is downloaded the first time it is needed.">
       <ul className="local">{LOCAL.map(([id, name, what]) => <li key={id} className={sys.local[id] ? "on" : ""}><Icon n={sys.local[id] ? "check" : "down"} /><span><b>{name}</b><small>{what}</small></span><em>{sys.local[id] ? "Ready" : "Not downloaded yet"}</em></li>)}</ul>
-      {LOCAL.some(([id]) => !sys.local[id]) && <div className="actions"><button type="button" className="btn" disabled={sys.local_busy} onClick={async () => { try { await post("/api/models"); reload(); } catch (e) { toast((e as Error).message, true); } }}><Icon n="down" />{sys.local_busy ? "Downloading" : "Download now"}</button></div>}
+      {LOCAL.some(([id]) => id !== "translate" && !sys.local[id]) && <div className="actions"><button type="button" className="btn" disabled={sys.local_busy} onClick={async () => { try { await post("/api/models"); reload(); } catch (e) { toast((e as Error).message, true); } }}><Icon n="down" />{sys.local_busy ? "Downloading" : "Download now"}</button></div>}
     </Group>
   );
 }

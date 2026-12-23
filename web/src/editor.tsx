@@ -3,7 +3,7 @@ import { clock, get, passing, patch, post } from "./api";
 import { GuideButton, LivePlayer, type PlayerApi } from "./preview";
 import { mergeRecipe, More, topSignal } from "./project";
 import { type Change, RecipeEditor } from "./recipe";
-import type { Clip, Preview, Project, Section, Word } from "./types";
+import type { Translation, Clip, Preview, Project, Section, Word } from "./types";
 import { Dialog, Icon, reasonText, Score, Text, useStore } from "./ui";
 
 export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onChange: (c: Clip) => void }) {
@@ -20,11 +20,16 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
   const state = initial.render; // arrives live from the project
   const waiting = state.status === "queued" || state.status === "running";
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (again?: boolean) => {
     const n = ++seq.current;
-    try { const x = await get<Preview>(`${url}/plan`); if (n === seq.current) setPlan(x); } catch (e) { if (n === seq.current) toast((e as Error).message, true); }
+    try { const x = await get<Preview>(`${url}/plan${again ? "?again=true" : ""}`); if (n === seq.current) setPlan(x); } catch (e) { if (n === seq.current) toast((e as Error).message, true); }
   }, [url, toast]);
   useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => { // the translation is being made: look again until it is ready
+    if (!plan?.translation?.busy) return;
+    const id = setTimeout(() => refresh(), 2500);
+    return () => clearTimeout(id);
+  }, [plan, refresh]);
 
   const flush = useCallback(() => {
     clearTimeout(timer.current);
@@ -37,7 +42,7 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
         const x = await patch<Clip>(url, body);
         setC((old) => ({ ...x, ...pending.current, render: old.render }) as Clip);
         onChange(x);
-        if (body.start !== undefined || body.end !== undefined || body.words || body.overrides) refresh(); // no await: the preview may take a while, saving does not wait for it
+        if (body.start !== undefined || body.end !== undefined || body.words || body.lines || body.title !== undefined || body.overrides) refresh(); // no await: the preview may take a while, saving does not wait for it
         lost.current = 0;
       } catch (e) {
         if (passing(e) && lost.current < 40) { // the change is not lost: we send it when the server is back
@@ -145,7 +150,7 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
       </div>
       <div className="edit-grid">
         <div className={`monitor a${r.frame.aspect.replace(":", "")}`}>
-          <LivePlayer src={`/api/projects/${p.id}/source${p.source.preview ? "?p=1" : ""}`} start={c.start} end={c.end} plan={plan} r={r} set={setRecipe} title={c.title} api={api}
+          <LivePlayer src={`/api/projects/${p.id}/source${p.source.preview ? "?p=1" : ""}`} start={c.start} end={c.end} plan={plan} r={r} set={setRecipe} title={plan?.translation ? plan.title : c.title} api={api}
             logo={r.brand.logo ? `/api/library/${r.brand.logo}` : undefined} onTime={(t) => setNow(t)} />
           <GuideButton r={r} />
           <Trim p={p} c={c} now={now} onSeek={(t) => api.current?.seek(t)} onTrim={(start, end) => edit({ start, end }, 150)} length={plan?.length} />
@@ -155,6 +160,7 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
             {([["text", "Text"], ["look", "Look"], ["post", "Publish"]] as const).map(([k, t]) => <button type="button" key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{t}</button>)}
           </div>
           {tab === "text" && <Transcript c={c} now={now} onSeek={(t) => api.current?.seek(t)} onWords={(words, emoji) => edit(emoji && !r.captions.emoji ? { words, overrides: { ...c.overrides, captions: { ...c.overrides.captions, emoji: true } } } : { words })} onBounds={(start, end) => edit({ start, end }, 0)} />}
+          {tab === "text" && plan?.translation && <Translated x={plan.translation} c={c} onSeek={(t) => api.current?.seek(t)} onLines={(lines) => edit({ lines })} onAgain={() => refresh(true)} />}
           {tab === "look" && <>
             {custom && <div className="notice"><p>This clip has its own settings.</p><button type="button" className="btn" onClick={() => edit({ overrides: {} }, 0)}>Use the shared settings</button></div>}
             <RecipeEditor key={custom ? "c" : "d"} r={r} set={setRecipe} skipFind initial="captions" />
@@ -240,6 +246,33 @@ function Transcript({ c, now, onSeek, onWords, onBounds }: { c: Clip; now: numbe
   );
 }
 const drag = { on: false };
+
+/** The translated sentences. A corrected one stays as it is; emptied, it goes back to the automatic translation. */
+function Translated({ x, c, onLines, onSeek, onAgain }: { x: Translation; c: Clip; onLines: (l: Clip["lines"]) => void; onSeek: (t: number) => void; onAgain: () => void }) {
+  const { boot } = useStore();
+  const title = c.title.trim(), said = c.words.filter((w) => !w.cut);
+  let from = 0; // the sentences come in order: each starts where the previous one ended
+  return (
+    <div className="panel lines">
+      <h3>{boot.languages[x.to]} subtitles</h3>
+      {x.left > 0 && (x.error ? <div className="notice bad"><p>{x.error}</p><button type="button" className="btn" onClick={onAgain}>Try again</button></div>
+        : <p className="dim" role="status">{x.arriving ? `Downloading the translation model, ${Math.round(x.arriving * 100)}%. Only needed once.` : "Translating"}</p>)}
+      <ol>{x.lines.map((l) => {
+        const key = `${x.to}:${l.text}`, first = l.text.split(" ")[0], name = l.text === title, at = said.findIndex((w, i) => i >= from && w.t.trim() === first);
+        if (at >= 0 && !name) from = at + 1;
+        return <li key={l.text}>
+          {name || at < 0 ? <small>{name ? "Title" : l.text}</small> : <button type="button" onClick={() => onSeek(said[at].s)}>{l.text}</button>}
+          <Line label={l.text} value={c.lines[key] ?? l.out} wait={!l.out && !x.error} onDone={(v) => { const { [key]: _, ...rest } = c.lines; onLines(v.trim() ? { ...rest, [key]: v.trim() } : rest); }} /></li>;
+      })}</ol>
+    </div>
+  );
+}
+function Line({ label, value, wait, onDone }: { label: string; value: string; wait: boolean; onDone: (v: string) => void }) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  return <textarea rows={Math.max(1, Math.ceil(v.length / 58))} aria-label={`Translation of: ${label}`} value={v} disabled={wait} onChange={(e) => setV(e.target.value.replace(/\n/g, " "))}
+    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }} onBlur={() => v.trim() !== value.trim() && onDone(v)} />;
+}
 
 /** All the emoji that can appear on the video. */
 function Faces({ value, onPick, onClose }: { value: string; onPick: (e: string) => void; onClose: () => void }) {

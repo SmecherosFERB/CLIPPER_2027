@@ -124,6 +124,7 @@ class Captions(Part):
     color3: str = Field("#FFB3D1", pattern=r"^#[0-9a-fA-F]{6}$")
     keywords: bool = False  # permanently colors the important words
     punctuation: bool = False
+    translate: str = Field("", max_length=5)  # language code; "" = as spoken
     smart: bool = True  # when the screen is split in two, the text sits on the line between panels
 
 
@@ -268,6 +269,7 @@ class Clip(BaseModel):
     description: str = ""
     hashtags: list[str] = []
     words: list[Word] = []
+    lines: dict[str, str] = {}  # translations corrected by hand: "language:original" -> text
     refined: bool = False  # transcribed again with the good model
     manual: bool = False
     ai: bool = False

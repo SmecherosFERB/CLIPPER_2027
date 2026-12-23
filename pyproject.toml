@@ -18,6 +18,7 @@ dependencies = [
   "onnxruntime>=1.32",
   "faster-whisper>=1.2",
   "tokenizers>=0.21",
+  "sentencepiece>=0.2.1",
   "yt-dlp[default]>=2026.12",
   "deno>=2.9",            # JS runtime yt-dlp needs for YouTube
   "anthropic>=2.25",

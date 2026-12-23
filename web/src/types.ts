@@ -21,7 +21,7 @@ export interface Recipe {
   captions: {
     enabled: boolean; animation: string; font: string; size: number; color: string; accent: string; outline: string;
     outline_width: number; shadow: number; y: number; max_words: number; lines: number; spacing: number; uppercase: boolean; pop: boolean; keywords: boolean;
-    punctuation: boolean; smart: boolean; entrance: string; align: "left" | "center" | "right"; angle: number; dim: number; plate: boolean; plate_color: string; plate_opacity: number;
+    punctuation: boolean; smart: boolean; translate: string; entrance: string; align: "left" | "center" | "right"; angle: number; dim: number; plate: boolean; plate_color: string; plate_opacity: number;
     emoji: boolean; emoji_size: number; emoji_pos: string; by_speaker: boolean; color2: string; color3: string;
   };
   hook: Titled & { uppercase: boolean };
@@ -44,7 +44,7 @@ export interface RenderState {
 }
 export interface Clip {
   id: string; start: number; end: number; score: number; parts: Partial<Record<Signal, number>>; reasons: string[]; title: string;
-  description: string; hashtags: string[]; words: Word[]; refined: boolean; manual: boolean; ai: boolean;
+  description: string; hashtags: string[]; words: Word[]; lines: Record<string, string>; refined: boolean; manual: boolean; ai: boolean;
   overrides: Partial<Record<Section, Record<string, unknown>>>; dirty: boolean; rev: number; render: RenderState;
 }
 export interface Summary {
@@ -67,7 +67,9 @@ export interface Preview {
   shots: { s: number; e: number; layout: string; panels: { dst: Rect; path: [number, number, number, number, number][] }[] }[];
   groups: { y: number | null; color?: string; words: { s: number; e: number; t: string; key: boolean }[] }[];
   smooth: boolean; drift: number; divider: number; divider_color: string; beats: number[]; auto: [number, number, number, number, number]; stickers: Sticker[];
+  title: string; translation: Translation | null;
 }
+export interface Translation { to: string; lines: { text: string; out: string; mine: boolean }[]; left: number; busy?: boolean; error?: string; arriving?: number }
 export interface Preset { id: string; name: string; builtin: boolean; recipe: Recipe }
 export interface Asset { id: string; name: string; kind: "music" | "image" | "lut" }
 export interface Font { name: string; file: string; line: number; wide: number; mine: boolean }
@@ -77,6 +79,6 @@ export interface Settings {
   env_key: boolean; has_cookies: boolean;
 }
 export interface Boot {
-  version: string; build: string; free: number; settings: Settings; defaults: Recipe; presets: Preset[]; fonts: Font[]; library: Asset[];
+  version: string; build: string; free: number; settings: Settings; defaults: Recipe; presets: Preset[]; fonts: Font[]; library: Asset[]; languages: Record<string, string>;
   ai: boolean; projects: Summary[];
 }

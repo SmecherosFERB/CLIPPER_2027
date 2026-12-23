@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from .config import MODELS, swap
+from .media import Cancelled
 from .safe import need_disk, tight
 
 log = logging.getLogger("clipper")
@@ -33,6 +34,17 @@ FILES = {  # name: (address, sha256, size)
     "studio.bin": (f"{_HF}/soniqo/DeepFilterNet3-ONNX/resolve/63d8ba442ba900143c468b798e94a04009b2f0c9/deepfilter-auxiliary.bin",
                    "47e84480f823ab95bee69d9f8a2344074e3d8e7dbb4370d44785b91698a4dca1", 126_976),
 }
+_L, _S = (f"{_HF}/jncraton/m2m100_{n}/resolve/{rev}" for n, rev in (
+    ("1.2B-ct2-int8", "e50078df6be13a88592b70ea42f4d74c2082e448"), ("418M-ct2-int8", "7c1b2620a4e58dacecbd8bf89cfd6da7eb9eb7b0")))
+EXTRA = {  # large and rarely needed: only on request
+    **{f"{d}/{f}": (f"{u}/{f}", sha, size) for d, u in (("translate", _L), ("translate-small", _S)) for f, sha, size in (
+        ("config.json", "4244772990e30069563e3ddfb4ad6dc95bdfd2ac3de667ea8858c9b0a8433fa8", 189),
+        ("sentencepiece.bpe.model", "d8f7c76ed2a5e0822be39f0a4f95a55eb19c78f4593ce609e2edbc2aea4d380a", 2_423_393),
+        ("shared_vocabulary.json", "7eb5d0ff184c6095c7c10f9911c0aea492250abd12854f9c3d787c64b1c6397e", 2_796_509))},
+    "translate/model.bin": (f"{_L}/model.bin", "c97df052a558895317312470e1ff7cb8eae5416f7ae16214a2983c6853dd3ce5", 1_249_655_149),
+    "translate-small/model.bin": (f"{_S}/model.bin", "d6703dd9f920ff896e45c3d97b490761bed5944937b90bbe6a7245f5652542d4", 490_667_713),
+}
+arriving: dict[str, float] = {}  # name -> how much of it was downloaded, 0-1
 _busy = threading.Lock()  # one download at a time
 _run = threading.Lock()  # one model at a time: they all use every core
 _failed: dict[str, float] = {}
@@ -42,7 +54,7 @@ class Unavailable(Exception):
     """The model cannot be used now."""
 
 
-def fetch(name: str) -> Path:
+def fetch(name: str, stop=None) -> Path:
     """The file on disk, downloaded if it is missing. After a failure we wait ten minutes before asking the internet again."""
     f = MODELS / name
     if f.exists():
@@ -53,9 +65,10 @@ def fetch(name: str) -> Path:
         if time.time() - _failed.get(name, -1e9) < 600:
             raise Unavailable(name)
         import httpx
-        url, sha, size = FILES[name]
-        tmp = f.with_name(name + ".part")
+        url, sha, size = (FILES | EXTRA)[name]
+        tmp = f.with_name(f.name + ".part")
         try:
+            f.parent.mkdir(exist_ok=True)
             need_disk(MODELS, size + 50 * 2**20, "the models")
             h = hashlib.sha256()
             with httpx.stream("GET", url, follow_redirects=True, timeout=60) as r, tmp.open("wb") as o:
@@ -63,16 +76,34 @@ def fetch(name: str) -> Path:
                 for b in r.iter_bytes():
                     o.write(b)
                     h.update(b)
+                    arriving[name] = o.tell() / size
+                    if stop and stop():
+                        raise Cancelled()
             if sha and h.hexdigest() != sha:
                 raise Unavailable(f"{name} arrived damaged")
             swap(tmp, f)
+        except Cancelled:
+            tmp.unlink(missing_ok=True)
+            raise
         except Exception as e:
             _failed[name] = time.time()
             tmp.unlink(missing_ok=True)
             if isinstance(e, Unavailable):
                 raise
             raise Unavailable(f"{name}: {e}") from e
+        finally:
+            arriving.pop(name, None)
     return f
+
+
+def retry() -> None:
+    """Someone asked again: do not wait for the ten minutes to pass."""
+    _failed.clear()
+
+
+def turn():
+    """One heavy model at a time."""
+    return _run
 
 
 def session(name: str, threads: int = 4):
@@ -96,7 +127,7 @@ def session(name: str, threads: int = 4):
 
 def ready() -> dict[str, bool]:
     """Which abilities have their files on disk (for diagnostics)."""
-    return dict(meaning=all((MODELS / f).exists() for f in ("meaning.onnx", "meaning.json")), speakers=(MODELS / "speaker.onnx").exists(),
+    return dict(translate=any((MODELS / d / "model.bin").exists() for d in ("translate", "translate-small")), meaning=all((MODELS / f).exists() for f in ("meaning.onnx", "meaning.json")), speakers=(MODELS / "speaker.onnx").exists(),
                 studio=all((MODELS / f).exists() for f in ("studio.onnx", "studio.bin")))
 
 
@@ -127,6 +158,8 @@ def release() -> None:
     """Gives the memory back when the analysis is over."""
     for f in (_meaning, _speaker, _studio):
         f.cache_clear()
+    from . import translate
+    translate.release()
 
 
 # -- meaning ------------------------------------------------------------------

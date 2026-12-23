@@ -12,11 +12,11 @@ from pathlib import Path
 
 import numpy as np
 
-from . import annotate, brain, download, llm, media, signals, store, transcribe
+from . import annotate, brain, download, llm, media, signals, store, transcribe, translate
 from .config import load_settings
 from .finder import Cand, Finder, calibrate, make_tags, make_title
 from .models import Clip, Project, Word
-from .render import render
+from .render import Timeline, heard, keep_segments, render
 from .safe import FULL, GB, explain, give_back, memory, need_disk, read_json, tight, write_json
 
 log = logging.getLogger("clipper")
@@ -658,6 +658,46 @@ def mark_later(pid: str, cid: str) -> None:
         finally:
             _marking.discard(cid)
     _texts.submit(go).add_done_callback(lambda _: _cool())
+
+
+_translating: set[str] = set()
+_untranslated: dict[str, str] = {}  # clip -> why it did not work
+
+
+def forgive(cid: str) -> None:
+    """The settings changed: the next look at the clip tries the translation again."""
+    _untranslated.pop(cid, None)
+
+
+def translate_later(pid: str, cid: str, again: bool = False) -> tuple[bool, str]:
+    """Translates what an open editor is missing, in the background. Returns: is it working, the last error."""
+    with _guard:
+        if cid in _translating:
+            return True, ""
+        if again:
+            brain.retry()
+            _untranslated.pop(cid, None)
+        if cid in _untranslated:
+            return False, _untranslated[cid]
+        _translating.add(cid)
+
+    def go():
+        try:
+            p = store.get(pid)
+            c = next(x for x in p.clips if x.id == cid).model_copy(deep=True)
+            r, d = c.recipe(p.recipe), store.folder(pid)
+            if to := translate.target(r, p.source.language):
+                tl = Timeline(keep_segments(c, r, heard(d, c, r)), r.cuts.speed, min(60.0, p.source.fps))
+                translate.ensure(d, c, tl.words(c, r.cuts.remove_fillers), to, p.source.language, lambda: _closing)
+        except (KeyError, StopIteration, media.Cancelled):
+            pass  # deleted in the meantime or closing
+        except Exception as e:
+            log.warning("translation of %s/%s: %s", pid, cid, e, exc_info=not isinstance(e, media.MediaError))
+            _untranslated[cid] = str(e) if isinstance(e, media.MediaError) else "The subtitles could not be translated. The details are in Settings, Diagnostics."
+        finally:
+            _translating.discard(cid)
+    _texts.submit(go).add_done_callback(lambda _: _cool())
+    return True, ""
 
 
 # -- rendering ---------------------------------------------------------------

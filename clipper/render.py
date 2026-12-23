@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import brain, effects, fonts
+from . import brain, effects, fonts, translate
 from . import lexicon as lx
 from .captions import build_ass, build_srt, for_sd, ink, keyword, level, shown, split, stickers
 from .compose import Compositor, planes
@@ -191,9 +191,15 @@ def preview(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str) -> dic
     accents(pl, tl, clip, r)
     W, H = output_size(r.frame)
     st, censor = r.captions, r.audio.censor != "off"
-    gs = split(tl.words(clip, r.cuts.remove_fillers), st, W, H)
+    words, title, tr = tl.words(clip, r.cuts.remove_fillers), clip.title, None
+    if to := translate.target(r, src.language):
+        table = translate.known(folder, clip, to)
+        rows = translate.lines(clip, words)
+        tr = dict(to=to, lines=[dict(text=x, out=table.get(x, ""), mine=f"{to}:{x}" in clip.lines) for x in rows], left=sum(x not in table for x in rows))
+        words, title = translate.apply(words, table), table.get(title.strip(), title)
+    gs = split(words, st, W, H)
     sm = seams(pl, tl) if st.smart else []
-    return pl | dict(keep=tl.keep, length=round(tl.duration, 3), width=W, height=H, auto=auto_look(folder, src, clip, r),
+    return pl | dict(keep=tl.keep, length=round(tl.duration, 3), width=W, height=H, title=title, translation=tr, auto=auto_look(folder, src, clip, r),
                      stickers=stickers(gs, tl.duration, W, H, st, sm, r.end), groups=[
         dict(y=level(g[0]["s"], st, sm) if sm else None, color=ink(st, g[0]["sp"]),
              words=[dict(s=w["s"], e=w["e"], t=shown(w["t"], st, censor), key=keyword(w["t"])) for w in g]) for g in gs])
@@ -442,6 +448,10 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     dw = max(2, int(round(src.width * dh / src.height / 2) * 2))
 
     words = tl.words(clip, r.cuts.remove_fillers)
+    if to := translate.target(r, src.language):
+        table = translate.ensure(folder, clip, words, to, src.language, cancel.is_set)
+        words = translate.apply(words, table)
+        clip = clip.model_copy(update=dict(title=table.get(clip.title.strip(), clip.title)))
     ass = folder / "cache" / f"{stem}.ass"
     ass.parent.mkdir(exist_ok=True)
     sm = seams(pl, tl) if r.captions.smart else []

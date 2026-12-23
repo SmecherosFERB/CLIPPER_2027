@@ -31,7 +31,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 
-from . import __version__, brain, config, download, effects, fonts, jobs, llm, look, media, presets, report, store, transcribe
+from . import __version__, brain, config, download, effects, fonts, jobs, llm, look, media, presets, report, store, transcribe, translate
 from . import lexicon as lx
 from .annotate import EMOJI
 from .models import Clip, Project, Recipe, Source, Word
@@ -229,7 +229,7 @@ def _build() -> str:
 @app.get("/api/boot")
 def boot():
     s = config.load_settings()
-    return dict(version=__version__, build=_build(), free=free_disk(config.DATA), settings=_public(s), defaults=Recipe().model_dump(), presets=presets.every(),
+    return dict(version=__version__, build=_build(), free=free_disk(config.DATA), settings=_public(s), defaults=Recipe().model_dump(), presets=presets.every(), languages=translate.LANGUAGES,
                 fonts=list(fonts.every().values()),
                 library=library(), ai=llm.enabled(s), projects=[summary(p) for p in store.all_projects()])
 
@@ -629,6 +629,7 @@ class ClipPatch(BaseModel):
     description: str | None = Field(None, max_length=5000)
     hashtags: list[str] | None = None
     words: list[Word] | None = None
+    lines: dict[str, str] | None = Field(None, max_length=2000)
     overrides: dict[str, dict[str, Any]] | None = None
 
 
@@ -666,7 +667,7 @@ def patch_clip(pid: str, cid: str, body: ClipPatch):
         words = [w for w in head if (w.s + w.e) / 2 < lo] + mine + [w for w in tail if (w.s + w.e) / 2 > hi]
     with store.edit(pid) as q:
         c = _clip(q, cid)
-        before = (c.start, c.end, c.title, [w.model_dump() for w in c.words], c.overrides)
+        before = (c.start, c.end, c.title, [w.model_dump() for w in c.words], c.lines, c.overrides)
         c.start, c.end = a, b
         if words is not None:
             c.words = sorted((w for w in words if w.e > w.s and w.t.strip() and w.e > a and w.s < b), key=lambda w: w.s)
@@ -676,11 +677,14 @@ def patch_clip(pid: str, cid: str, body: ClipPatch):
             c.description = body.description
         if body.hashtags is not None:
             c.hashtags = [re.sub(r"[#\s]", "", h)[:60] for h in body.hashtags if h.strip("# ")][:30]
+        if body.lines is not None:  # an emptied line goes back to the automatic translation
+            c.lines = {k[:600]: " ".join(v.split())[:600] for k, v in body.lines.items() if v.strip()}
         if body.overrides is not None:
             trial = c.model_copy(update=dict(overrides=body.overrides))
             trial.recipe(q.recipe)  # reject invalid values before saving
             c.overrides = body.overrides
-        after = (c.start, c.end, c.title, [w.model_dump() for w in c.words], c.overrides)
+            jobs.forgive(cid)
+        after = (c.start, c.end, c.title, [w.model_dump() for w in c.words], c.lines, c.overrides)
         if before != after and c.render.status != "none":
             c.dirty = True
         out = c.model_dump()
@@ -729,12 +733,16 @@ def del_clip(pid: str, cid: str):
 
 
 @app.get("/api/projects/{pid}/clips/{cid}/plan")
-def clip_plan(pid: str, cid: str):
+def clip_plan(pid: str, cid: str, again: bool = False):
     p = store.get(pid)
     c = _clip(p, cid)
     if jobs.wants_marks(c.recipe(p.recipe)) and any(w.sp < 0 for w in c.words):
         jobs.mark_later(pid, cid)
-    return frame_preview(store.folder(pid), p.source, c, c.recipe(p.recipe), jobs.genre_of(p))
+    out = frame_preview(store.folder(pid), p.source, c, c.recipe(p.recipe), jobs.genre_of(p))
+    if out["translation"] and out["translation"]["left"]:
+        busy, error = jobs.translate_later(pid, cid, again)
+        out["translation"] |= dict(busy=busy, error=error, arriving=round(max(brain.arriving.values(), default=0), 3))
+    return out
 
 
 # -- files --------------------------------------------------------------------
