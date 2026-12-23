@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.3.0
+
+**Smarter**
+
+- A multilingual model reads the meaning of the transcript: topics are found in other words, and clips no longer repeat the same idea.
+- Speakers are recognised by voice; each can have a subtitle color.
+- Subtitles, title and post text translated into 25 languages, on your computer or with the AI from Settings. Every line can be corrected.
+
+**More to customise**
+
+- Your own pictures and videos over any part of a clip: whole frame, upper half or card.
+- Your own intro and ending on every clip.
+- Subtitles: new styles and fonts, uploaded fonts, karaoke, glow and underline animations, entrances, emoji, panel, tilt, alignment.
+- A closing text, transitions with sound effects, fades, vignette, grain, LUT files, automatic color, gradient and picture backgrounds.
+- The same clip in several formats at once, and a cover picture.
+- "Use this look for all clips" in the clip editor.
+- Studio voice: a neural model that removes noise, echo and hum.
+
+**Fixed**
+
+- Subtitle rows are measured with the real font once: they break in the same place in the preview and in the clip, and no longer jump when a word grows. A word too wide for the frame gets smaller.
+- Text colors are exact on every ffmpeg version.
+- Photos taken with a phone are no longer turned on their side.
+- On Windows, some files could be served with the wrong type.
+
 ## 1.2.0
 
 - English is now the language of the interface, messages, logs, code comments and documentation. Videos in other languages, Romanian included, are transcribed and scored as before.

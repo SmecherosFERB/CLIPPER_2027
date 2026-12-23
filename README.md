@@ -54,22 +54,40 @@ The app opens at <http://localhost:8027>. The first start installs the dependenc
 
 3. Clips with dead stretches in the middle, ads or calls to subscribe lose points.
 4. The scores are combined according to the content type and your weights. Then moments are picked that do not overlap or repeat the same topic.
-5. The start and the end are placed in a real pause in the sound. When removing pauses, the app also listens to the audio, not just the transcript, so nobody is cut off.
+5. A small multilingual model compares passages by meaning, so your topics are found even when other words are used, and two clips do not tell the same thing.
+6. The start and the end are placed in a real pause in the sound. When removing pauses, the app also listens to the audio, not just the transcript, so nobody is cut off.
 
 The 0-99 score compares moments within the same video. It is not a guarantee of views. Where nobody speaks (gaming, sports), clips are chosen by energy.
 
 ## What you can configure
 
 - **Clips:** automatic or a fixed number, minimum and maximum length, preferred length, minimum score, variety, skipped intro and ending, topics to look for and to avoid, how much each signal counts.
-- **Frame:** 9:16, 4:5, 1:1, 16:9; face tracking, two speakers, camera plus game, full picture with background; black bars in the source are cropped automatically.
-- **Color:** seven styles, plus brightness, contrast, saturation, temperature and sharpness.
-- **Subtitles:** 10 styles, 11 fonts, 5 animations, colors, size, position, spacing, one or two lines, colored key words.
-- **Cuts:** pauses and filler words removed, speed, alternating zoom, fade out.
-- **Sound:** noise reduction, clearer voice, volume matched to a target (social media, podcast, TV), background music, censoring with your own word list.
-- **Brand:** logo, handle, progress bar, `#ad` label.
-- **Export:** H.264, HEVC or AV1, quality, file names, SRT subtitles and post text in the archive.
+- **Frame:** 9:16, 4:5, 1:1, 16:9; face tracking, two speakers, camera plus game, full picture or a rounded card on a blurred, colored, gradient or picture background; black bars in the source are cropped automatically.
+- **Color:** 11 styles and automatic correction, brightness, contrast, saturation, temperature, sharpness, vignette, film grain and your own LUT (`.cube`).
+- **Subtitles:** 17 styles, 16 fonts plus your own, 8 animations and 5 entrances, a different color for every speaker, emoji that match the words, translation into 25 languages, colors, size, position, tilt, spacing, a panel behind the text.
+- **Title and ending:** a title at the start and a closing text ("Follow for more"), each with its own style, font and entrance.
+- **Cuts and transitions:** pauses and filler words removed, speed, alternating or slow zoom; flash, zoom, shake, blur or dip where a new idea starts; fade in and out.
+- **Sound:** studio voice (removes noise, echo and hum), clearer voice, volume matched to a target (social media, podcast, TV), background music that steps back when someone speaks, sound effects at transitions, censoring with your own word list.
+- **Brand:** logo, handle, progress bar, `#ad` label, your own intro and ending on every clip.
+- **Export:** H.264, HEVC or AV1, quality, the same clip in several formats at once, a cover picture, file names, SRT subtitles and post text in the archive.
 
-Any combination can be saved as a recipe and moved to another computer as a file. After the analysis you can correct every clip: move its edges, cut video by deleting words, change the text. You see the result immediately, before rendering, including what the buttons in TikTok, Reels and Shorts would cover.
+Any combination can be saved as a recipe and moved to another computer as a file. After the analysis you can correct every clip: move its edges, cut video by deleting words, change the text, pick the emoji and the speaker, correct the translation, and cover any part with your own pictures and videos. The look of one clip can be applied to all of them. You see the result immediately, before rendering, including what the buttons in TikTok, Reels and Shorts would cover.
+
+### What runs on your computer
+
+All of these are free and open source, are downloaded once and never send anything out:
+
+| Model | Used for | Size |
+|---|---|---|
+| Whisper (faster-whisper) | transcription | up to 2 GB |
+| MiniLM | meaning: topics, repeated ideas, emoji | 135 MB |
+| CAM++ | who is speaking | 29 MB |
+| DeepFilterNet 3 | studio voice | 9 MB |
+| M2M100 | translated subtitles; only if you choose a language | 1.3 GB, or 0.5 GB with little memory |
+| YAMNet | laughter, applause, music | 16 MB |
+| YuNet | finding faces | included |
+
+If one of them cannot be downloaded, the rest of the app works without it. **Settings, AI** shows which ones are ready.
 
 ## AI (optional)
 

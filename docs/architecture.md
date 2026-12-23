@@ -23,6 +23,11 @@ Every finished stage is reused. After a restart, or when you search again with o
 | `jobs.py` | queues, stages, cancelling, resuming |
 | `store.py` | reading, writing and recovering projects |
 | `models.py` | the schema: recipe, clip, project |
+| `brain.py`, `annotate.py` | the small local models: meaning, speakers, studio voice; emoji and speakers for the words of a clip |
+| `translate.py` | translated subtitles: sentences, the local model or the AI, words placed back over the speech |
+| `compose.py`, `look.py`, `effects.py`, `inserts.py` | one frame of the clip: panels, background, color, transitions and their sounds, pictures and videos on top |
+| `bumper.py` | your own intro and ending, joined without encoding the clip again |
+| `fonts.py` | built-in and uploaded fonts, and how wide a text is |
 | `presets.py` | built-in and saved recipes |
 | `config.py` | paths and global settings |
 | `finder.py`, `lexicon.py` | the selection algorithm and its word lists |
@@ -36,5 +41,5 @@ The interface lives in `web/src` (React and TypeScript) and is compiled into `cl
 - **Files are written whole or not at all**, through a temporary file (`safe.write_json`).
 - **Every error reaches the user as a sentence** that says what to do. Technical details go to the log and the diagnostics report.
 - **Every external process is watched** (`safe.Watch`): it stops on request and when it shows no progress.
-- **The preview and the render share one plan** (`render.plan`), so what you see is what you get.
+- **The preview and the render share one plan** (`render.plan`), so what you see is what you get. What can be decided once is decided in Python and sent to the browser: framing, subtitle rows, emoji, times. Where the browser has to repeat a rule (`preview.tsx`, `effects.ts`, `inserts.tsx`), both places say so.
 - **AI is optional.** If it fails, the local algorithm carries on.

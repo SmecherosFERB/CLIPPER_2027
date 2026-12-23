@@ -32,7 +32,7 @@ Most detailed reviews are about OpusClip, so the picture is partial. Its G2 aver
 |---|---|
 | The picks feel random | shows the potential curve of the whole video; drag across it to pick another part |
 | The score says nothing | five separate signals with the reason written out; you decide how much each one counts |
-| Subtitles are hard to control | font, color, size, position, 5 animations, corrections in the text |
+| Subtitles are hard to control | font (your own too), color, size, position, 8 animations, colors per speaker, translation, corrections in the text |
 | Clumsy editor | instant preview without rendering; cut video by deleting words |
 | Minutes, credits, expiry, watermark | runs on your machine, with no limits of this kind |
 
@@ -56,5 +56,5 @@ Creators and brands pay people to spread their clips. The best-known platform is
 ## Left out on purpose
 
 - **Automatic publishing** to TikTok, Instagram and YouTube. It needs apps approved by each platform and access to your accounts. For now you get the files, title, description and hashtags ready to copy.
-- **Generated B-roll and AI dubbing.** They cost money on every clip and are not part of choosing moments.
+- **Generated B-roll and AI dubbing.** They cost money on every clip and are not part of choosing moments. You can place your own pictures and videos over a clip.
 - **A guaranteed "viral" score.** No algorithm can predict views. The score compares moments within the same video.
