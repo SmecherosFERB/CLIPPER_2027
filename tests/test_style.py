@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from clipper import annotate, brain, bumper, compose, effects, fonts, look, render, translate
+from clipper import annotate, brain, bumper, captions, compose, effects, fonts, look, render, translate
 from clipper.captions import build_ass, split, stickers
 from clipper.config import LIBRARY
 from clipper.framing import moments, zoom_at
@@ -309,6 +309,39 @@ def test_text_has_the_exact_color(movie):
     assert np.abs(px - [0xE5, 0x48, 0x4D]).max() < 9, px
 
 
+def test_pictures_and_videos_over_the_clip(client, movie):
+    """Whole frame, upper half and card, at the right moment; the sound and the length stay those of the clip."""
+    import cv2
+    d, src = movie
+    photo = np.zeros((200, 400, 3), np.uint8)
+    photo[:, :200, 0] = photo[:, 200:, 2] = 255  # blue on the left; the note in the file says it must be turned, so blue is at the top
+    jpg = cv2.imencode(".jpg", photo)[1].tobytes()
+    note = b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0"
+    (d / "p.jpg").write_bytes(jpg[:2] + b"\xff\xe1" + (len(note) + 2).to_bytes(2, "big") + note + jpg[2:])
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=0x00ff00:s=320x240:r=10:d=1", "-pix_fmt", "yuv420p", str(d / "v.avi")], check=True)
+    img, vid = (client.post("/api/library", files={"file": (n, (d / n).read_bytes())}).json()["id"] for n in ("p.jpg", "v.avi"))
+    assert client.get(f"/api/library/{vid}/view").content[4:8] == b"ftyp"  # AVI: the browser gets a copy it can play
+    s = CLIP["start"]
+    c = Clip(**CLIP, inserts=[dict(asset=img, s=s, e=s + 1), dict(asset=vid, s=s + 1.5, e=s + 4, style="top"), dict(asset=img, s=s + 3, e=s + 4, style="card", size=.4, y=.8), dict(asset="0123456789", s=s, e=s + 5)])
+    r = Recipe(frame=dict(height=720), captions=dict(enabled=False), hook=dict(enabled=False), cuts=dict(remove_silence=False))
+    plan = render.preview(d, src, c, r, "talk")["inserts"]
+    assert [(x["k"], x["kind"], x["a"], x["b"]) for x in plan] == [(0, "image", 0, 1), (1, "video", 1.5, 2.5), (2, "image", 3, 4)]  # the video lasts one second; the deleted one is skipped
+    assert plan[0]["ratio"] == .5
+    out = render.render(d, src, c, r, "talk", lambda v: None, threading.Event())
+
+    def frame(t):
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", str(d / "clips" / out["file"]), "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+        return np.frombuffer(raw, np.uint8).reshape(1280, 720, 3).astype(int)
+    a, b, e, z = frame(.5), frame(2), frame(3.5), frame(2.7)
+    assert a[200, 360, 2] > 200 > 60 > a[200, 360, 0] and a[1100, 360, 0] > 200 > 60 > a[1100, 360, 2]
+    assert b[300, 360, 1] > 200 > 60 > b[300, 360, 0] and abs(b[1100] - z[1100]).mean() < 40  # the lower half is still the clip
+    assert not (z[300, 360, 1] > 200 > 60 > z[300, 360, 0])
+    assert e[900, 360, 2] > 200 > 60 > e[900, 360, 0] and e[1150, 360, 0] > 200 and not (e[300, 360, 2] > 200 > 60 > e[300, 360, 0])
+    for x in (img, vid):
+        assert client.delete(f"/api/library/{x}").status_code == 200
+    assert not list(bumper.READY.glob(f"*{vid}*"))
+
+
 def test_own_intro_and_ending(client, movie):
     d, src = movie
     from clipper.media import probe
@@ -396,6 +429,19 @@ def test_one_word_in_another_voice_is_a_mistake():
 
 def _said(text, sp=0, start=0.0):
     return [dict(s=start + k * .5, e=start + k * .5 + .4, t=t, sp=sp, em="🔥" if t == "money" else "") for k, t in enumerate(text.split())]
+
+
+def test_rows_are_decided_once():
+    st = Captions(font="Montserrat ExtraBold", size=3.9, uppercase=True, lines=2, animation="highlight", pop=True)
+    cuts, fit = captions.layout(["BUT", "WE", "CAN", "KEEP", "RE-RUNNING"], st, 1080, 1920)
+    assert (cuts, fit) == ([3], 1.0)  # KEEP RE-RUNNING is narrower than BUT WE CAN KEEP
+    assert captions.layout(["YES"], st, 1080, 1920) == ([], 1.0)
+    cuts, fit = captions.layout(["DONAUDAMPFSCHIFFFAHRTSGESELLSCHAFT"], st.model_copy(update=dict(size=6)), 1080, 1920)
+    assert not cuts and .2 < fit < .7  # one word wider than the frame: smaller letters
+    a = build_ass(_said("But we can keep re-running"), 4, 1080, 1920, st, HookTitle(enabled=False), "", Brand(), False)
+    lines = [x for x in a.splitlines() if x.startswith("Dialogue")]
+    assert len(lines) == 5 and all(x.count("\\N") == 1 and "\\q2" in x for x in lines)
+    assert fonts.width("Inter", "iiii") < fonts.width("Inter", "WWWW") / 2 and fonts.width("Inter", "ș") > .3
 
 
 def test_translated_words_follow_the_speech():

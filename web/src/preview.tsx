@@ -1,8 +1,9 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { setPrefs, usePrefs } from "./prefs";
 import { backdrop, fxAt, type GradeValues, lookMatrix, STILL, useLut, vignette, zoomAt } from "./effects";
+import { boxOf, Inserted } from "./inserts";
 import type { Change } from "./recipe";
-import type { Preview, Recipe, Sticker, Titled } from "./types";
+import type { Preview, Recipe, Shown, Sticker, Titled } from "./types";
 import { Icon, useStore } from "./ui";
 
 export const RATIO: Record<string, number> = { "9:16": 9 / 16, "4:5": 4 / 5, "1:1": 1, "16:9": 16 / 9 };
@@ -62,7 +63,7 @@ function Title({ x, at, text, from, to, t, upper, W, H, move, tap }: { x: Titled
 }
 
 function Caption({ r, g, end, t, W, H, move, tap }: { r: Recipe; g: Group; end: number; t: number; W: number; H: number; move?: (y: number) => void; tap?: () => void }) {
-  const { boot } = useStore(), c = r.captions, u = unit(W, H), k = u / 19.2, fs = c.size * u;
+  const { boot } = useStore(), c = r.captions, u = unit(W, H), k = u / 19.2, fs = c.size * u * (g.fit ?? 1);
   const row = useRef<HTMLDivElement>(null);
   const [wide, setWide] = useState<[number, number]>([0, 0]); // the panel hugs the longest line, which CSS cannot do on its own
   const text = g.words.map((w) => w.t).join(" ");
@@ -77,7 +78,7 @@ function Caption({ r, g, end, t, W, H, move, tap }: { r: Recipe; g: Group; end: 
   const stroke = c.outline_width * k * 2, color = g.color ?? c.color, one = c.animation;
   if (t >= end) return null;
   return (
-    <div className="cap" ref={row} {...grip(move && ((_, y) => move(within(y, 0.05, 0.95))), tap)} style={{
+    <div className={`cap ${g.rows ? "set" : ""}`} ref={row} {...grip(move && ((_, y) => move(within(y, 0.05, 0.95))), tap)} style={{
       top: `${(g.y ?? c.y) * 100}%`, fontFamily: `"${c.font}"`, fontSize: fs, lineHeight: boot.fonts.find((f) => f.name === c.font)?.line ?? 1.5, color, letterSpacing: c.spacing * k, textAlign: c.align,
       textTransform: c.uppercase ? "uppercase" : "none", WebkitTextStroke: stroke ? `${stroke}px ${c.outline}` : undefined, textShadow: c.shadow ? `${c.shadow * k}px ${c.shadow * k}px 0 rgba(0,0,0,.45)` : "none",
       transform: `translateY(calc(-50% + ${slip}px)) rotate(${c.angle}deg) scale(${e === "pop" ? 0.82 + 0.18 * go(0.09) : 1})`, transformOrigin: `${c.align} center`,
@@ -91,17 +92,17 @@ function Caption({ r, g, end, t, W, H, move, tap }: { r: Recipe; g: Group; end: 
         if (one === "reveal" && i > active) s.opacity = 0;
         if (!now && c.dim && ["highlight", "underline", "box", "glow"].includes(one)) s.opacity = 1 - c.dim;
         const said = within((t - w.s) / Math.max(0.01, w.e - w.s), 0, 1);
-        return <span key={i} style={s}>
+        return <Fragment key={i}>{g.rows?.includes(i) && <br />}<span style={s}>
           {one === "glow" && now && <em style={{ color: c.accent, WebkitTextStroke: `${0.2 * fs}px ${c.accent}`, filter: `blur(${0.14 * fs}px)`, textShadow: "none" }}>{w.t}</em>}
-          <b>{one === "box" && now && <i style={{ zIndex: -1, background: c.accent, inset: `${-0.1 * fs}px ${-0.16 * fs}px`, borderRadius: 0.1 * fs }} />}{w.t}</b>{one === "karaoke" && said > 0 && <em style={{ color: c.accent, clipPath: `inset(-20% ${100 - said * 100}% -20% ${said < 1 ? 0 : -20}%)` }}>{w.t}</em>}{" "}</span>;
+          <b>{one === "box" && now && <i style={{ zIndex: -1, background: c.accent, inset: `${-0.1 * fs}px ${-0.16 * fs}px`, borderRadius: 0.1 * fs }} />}{w.t}</b>{one === "karaoke" && said > 0 && <em style={{ color: c.accent, clipPath: `inset(-20% ${100 - said * 100}% -20% ${said < 1 ? 0 : -20}%)` }}>{w.t}</em>}{!g.rows?.includes(i + 1) && " "}</span></Fragment>;
       })}
     </div>
   );
 }
 
 /** Text layers with the same proportions as the render. `t` is the time in the final clip. With `set`, everything can be dragged into place. */
-export function Overlay({ r, title, groups, stickers, t, length, W, H, logo, set, tap }: {
-  r: Recipe; title: string; groups: Group[]; stickers: Sticker[]; t: number; length: number; W: number; H: number; logo?: string; set?: Change; tap?: () => void;
+export function Overlay({ r, title, groups, stickers, t, length, W, H, logo, set, tap, cards, onCard }: {
+  cards?: Shown[]; onCard?: (k: number, y: number) => void; r: Recipe; title: string; groups: Group[]; stickers: Sticker[]; t: number; length: number; W: number; H: number; logo?: string; set?: Change; tap?: () => void;
 }) {
   const u = unit(W, H), c = r.captions, b = r.brand, size = Math.min(1.7 * u);
   const gi = groups.findIndex((g, i) => t >= g.words[0].s && t < Math.min(groups[i + 1]?.words[0].s ?? length, g.words[g.words.length - 1].e + 0.35)), g = groups[gi];
@@ -113,6 +114,7 @@ export function Overlay({ r, title, groups, stickers, t, length, W, H, logo, set
   const dark = Math.max(fi ? 1 - t / Math.min(fi, length / 2) : 0, fo ? 1 - (length - t) / Math.min(fo, length / 2) : 0);
   return (
     <div className="overlay" aria-hidden>
+      {onCard && cards?.map((x) => x.style === "card" && t >= x.a && t < x.b && <div key={x.k} style={{ position: "absolute", ...boxOf(x, W, H) }} {...grip((_, y) => onCard(x.k, within(y, 0, 1)), tap)} />)}
       {logo && <img alt="" src={logo} draggable={false} style={{ position: "absolute", width: `${b.logo_size * 100}%`, opacity: b.logo_opacity, ...place }}
         {...grip(set && ((x, y) => set("brand", { logo_pos: "free", logo_x: within(x, 0, 1), logo_y: within(y, 0, 1) })), tap)} />}
       {c.enabled && c.emoji && !closing && stickers.filter((s) => t >= s.a && t < s.b).map((s) => {
@@ -303,7 +305,8 @@ const at = (p: number[][], t: number) => {
 export interface PlayerApi { seek: (src: number) => void; toggle: () => void }
 
 /** Plays straight from the source with the clip's crop, cuts and text, without rendering. */
-export function LivePlayer({ src, start, end, plan, r, set, title, logo, onTime, api }: {
+export function LivePlayer({ src, start, end, plan, r, set, title, logo, onTime, api, onCard }: {
+  onCard?: (k: number, y: number) => void;
   src: string; start: number; end: number; plan: Preview | null; r: Recipe; set?: Change; title: string; logo?: string;
   onTime?: (srcTime: number, playing: boolean) => void; api?: React.RefObject<PlayerApi | null>;
 }) {
@@ -409,14 +412,14 @@ export function LivePlayer({ src, start, end, plan, r, set, title, logo, onTime,
       <div ref={film} className="film"><div className="film" style={{ filter: m ? `url("#${gid}")` : undefined }}>
         <canvas ref={canvas} style={{ visibility: graded ? "hidden" : undefined }} width={Math.max(2, Math.round(w * dpr))} height={Math.max(2, Math.round(h * dpr))} />
         <div ref={glass} />
-      </div></div>
+      </div>{w > 0 && plan && <Inserted items={plan.inserts} t={out} W={w} H={h} playing={playing} />}</div>
       <Film r={r} veil={veil} />
       {guides && r.frame.aspect === "9:16" && <Guide />}
       <video ref={video} src={src} playsInline preload="auto" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onError={() => setBad(true)} />
       <button type="button" className={`playpad ${playing ? "on" : ""}`} onClick={toggle} aria-label={playing ? "Pause" : "Play"}>
         {!playing && <span><svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor" /></svg></span>}
       </button>
-      {w > 0 && plan && <Overlay r={r} title={title} groups={plan.groups} stickers={plan.stickers} t={out} length={plan.length} W={w} H={h} logo={logo} set={set} tap={toggle} />}
+      {w > 0 && plan && <Overlay r={r} title={title} groups={plan.groups} stickers={plan.stickers} t={out} length={plan.length} W={w} H={h} logo={logo} set={set} tap={toggle} cards={plan.inserts} onCard={onCard} />}
       {!plan && <div className="stage-note">Working out the framing</div>}
       {bad && <div className="stage-note">The browser cannot play the source yet. A compatible copy is being prepared.</div>}
     </div>

@@ -1,6 +1,7 @@
 """Animated subtitles (ASS, drawn by libass) + SRT export."""
 from __future__ import annotations
 
+import itertools
 import re
 
 import numpy as np
@@ -178,6 +179,23 @@ def split(words: list[dict], st: Captions, W: int, H: int) -> list[list[dict]]:
     return groups(words, 1 if st.animation == "word" else st.max_words, max_chars(st, W, H), st.by_speaker)
 
 
+def layout(texts: list[str], st: Captions, W: int, H: int) -> tuple[list[int], float]:
+    """Where the rows begin, and how much smaller the letters must be (1 = as asked) so that the longest word still fits.
+    Decided here once, so that the preview and the render never break the text in different places and rows do not jump when a word grows."""
+    unit = min(H, W * 16 / 9) / 100
+    fs, gap, room = st.size * unit, st.spacing * unit / 19.2, W * .86
+    size = [fonts.width(st.font, t) * fs + len(t) * gap for t in texts]
+    space = fonts.width(st.font, " ") * fs + gap
+    grows = .08 * max(size, default=0) if st.pop and st.animation in ("highlight", "underline") else 0
+
+    def longest(cuts) -> float:
+        return max(sum(size[a:b]) + space * (b - a - 1) for a, b in itertools.pairwise((0, *cuts, len(size)))) + grows
+    cuts, need = (), longest(())
+    while need > room and len(cuts) < min(len(size) - 1, 4) and (len(cuts) + 1 < st.lines or need * .86 > room):  # slightly smaller letters rather than one row too many
+        cuts, need = min(((c, longest(c)) for c in itertools.combinations(range(1, len(size)), len(cuts) + 1)), key=lambda x: x[1])
+    return list(cuts), min(1.0, room / need) if need else 1.0
+
+
 def ends(gs: list[list[dict]], dur: float) -> list[float]:
     """When each group leaves the screen."""
     return [min(gs[i + 1][0]["s"] if i + 1 < len(gs) else dur, g[-1]["e"] + .35, dur) for i, g in enumerate(gs)]
@@ -187,14 +205,13 @@ def level(a: float, st: Captions, seams) -> float:
     return next((v for s0, s1, v in seams if s0 <= a + .05 < s1), st.y)
 
 
-def stickers(gs: list[list[dict]], dur: float, W: int, H: int, st: Captions, seams=(), end: End | None = None) -> list[dict]:
+def stickers(gs: list[list[dict]], dur: float, W: int, H: int, st: Captions, seams=(), end: End | None = None, censor: bool = False) -> list[dict]:
     """The emoji: when, which and where. x, y = center and size = width, all as a share of the frame width or height.
     They make room for the closing text."""
     if not (st.enabled and st.emoji):
         return []
     unit = min(H, W * 16 / 9) / 100
     fs, size = st.size * unit, st.size * unit * st.emoji_size
-    line = max_chars(st, W, H) / st.lines
     if end and end.enabled and end.text.strip():
         dur = max(0, dur - end.seconds)
     out: list[dict] = []
@@ -202,7 +219,7 @@ def stickers(gs: list[list[dict]], dur: float, W: int, H: int, st: Captions, sea
         w = next((w for w in g if w.get("em") in annotate.catalog()), None)
         if not w:
             continue
-        rows = max(1, min(st.lines, -(-sum(len(x["t"]) + 1 for x in g) // max(1, int(line)))))
+        rows = 1 + len(layout([shown(x["t"], st, censor) for x in g], st, W, H)[0])
         far = rows * fs * 1.2 / 2 + size * .56
         y = level(g[0]["s"], st, seams) * H + (far if st.emoji_pos == "below" else -far)
         x = {"center": W / 2, "left": W * .07 + size / 2, "right": W * .93 - size / 2}[st.align]
@@ -222,6 +239,7 @@ def ink(st: Captions, sp: int) -> str:
 
 
 def _caption_events(add, words, dur, W, H, st, fs, k, mx, censor, seams):
+    whole = fs
     gs = split(words, st, W, H)
     acc = col(st.accent)
     x, an = {"left": (mx, 4), "center": (W // 2, 5), "right": (W - mx, 6)}[st.align]
@@ -231,7 +249,13 @@ def _caption_events(add, words, dur, W, H, st, fs, k, mx, censor, seams):
     for g, b in zip(gs, ends(gs, dur)):
         a, y = g[0]["s"], int(level(g[0]["s"], st, seams) * H)
         base = col(ink(st, g[0].get("sp", 0)))
-        fixed = f"\\an{an}" + (f"\\frz{-st.angle:.1f}" if st.angle else "")
+        texts = [esc(shown(w["t"], st, censor)) for w in g]
+        cuts, fit = layout(texts, st, W, H)
+        fs = whole * fit
+
+        def lay(parts, cuts=tuple(cuts)):
+            return "".join(("" if not i else "\\N" if i in cuts else " ") + x for i, x in enumerate(parts))
+        fixed = f"\\an{an}\\q2" + (f"\\fs{ass_size(st.font, fs):.1f}" if fit < 1 else "") + (f"\\frz{-st.angle:.1f}" if st.angle else "")
         pos = f"{fixed}\\pos({x},{y})"
         first = pos
         if st.pop:
@@ -240,13 +264,12 @@ def _caption_events(add, words, dur, W, H, st, fs, k, mx, censor, seams):
                      "rise": f"{fixed}\\move({x},{y + step},{x},{y},0,130)\\fad(90,0)", "drop": f"{fixed}\\move({x},{y - step},{x},{y},0,130)\\fad(90,0)",
                      "blur": pos + f"\\blur{fs * .15:.1f}\\t(0,160,\\blur0)\\fad(90,0)"}[st.entrance]
         ink_ = f"\\c{base}" if st.by_speaker else ""
-        texts = [esc(shown(w["t"], st, censor)) for w in g]
         keys = [st.keywords and keyword(w["t"]) for w in g]
         if st.plate:
-            add(0, a, b, "Plate", "{" + first + "}" + " ".join(texts))
+            add(0, a, b, "Plate", "{" + first + "}" + lay(texts))
         if st.animation in ("plain", "word"):
             c = [f"{{\\c{acc}}}{t}{{\\c{base}}}" if q else t for t, q in zip(texts, keys)]
-            add(2, a, b, "Cap", "{" + first + ink_ + "}" + " ".join(c))
+            add(2, a, b, "Cap", "{" + first + ink_ + "}" + lay(c))
             continue
         if st.animation == "karaoke":  # the color flows through the words as they are said
             row, t = [], a
@@ -254,7 +277,7 @@ def _caption_events(add, words, dur, W, H, st, fs, k, mx, censor, seams):
                 wait, long = max(0, w["s"] - t), max(.01, w["e"] - max(t, w["s"]))
                 row.append((f"{{\\k{round(wait * 100)}}}" if wait >= .01 else "") + f"{{\\kf{round(long * 100)}}}{x_}")
                 t = max(t, w["s"]) + long
-            add(2, a, b, "Cap", f"{{{first}\\1c{acc}\\2c{base}}}" + " ".join(row))
+            add(2, a, b, "Cap", f"{{{first}\\1c{acc}\\2c{base}}}" + lay(row))
             continue
         for i, w in enumerate(g):
             t0 = a if i == 0 else w["s"]
@@ -276,12 +299,12 @@ def _caption_events(add, words, dur, W, H, st, fs, k, mx, censor, seams):
                 if st.animation in ("box", "glow"):  # the same text, invisible, with a thick outline only on the active word
                     under.append(f"{{\\alpha&H00&}}{t}{{\\alpha&HFF&}}" if here else t)
             if under and st.animation == "glow":
-                add(1, t0, t1, "Cap", f"{{{lead}\\alpha&HFF&\\shad0\\bord{fs * .1:.1f}\\blur{fs * .14:.1f}\\3c{acc}\\c{acc}}}" + " ".join(under))
+                add(1, t0, t1, "Cap", f"{{{lead}\\alpha&HFF&\\shad0\\bord{fs * .1:.1f}\\blur{fs * .14:.1f}\\3c{acc}\\c{acc}}}" + lay(under))
             elif under:  # rectangles from wide and low to narrow and tall: together, one with round corners
                 for q in range(6):
                     turn = np.pi / 2 * q / 5
-                    add(1, t0, t1, "Box", f"{{{lead}\\alpha&HFF&\\xbord{fs * (.06 + .1 * np.cos(turn)):.1f}\\ybord{fs * .1 * np.sin(turn):.1f}}}" + " ".join(under))
-            add(2, t0, t1, "Cap", "{" + lead + ink_ + "}" + " ".join(row))
+                    add(1, t0, t1, "Box", f"{{{lead}\\alpha&HFF&\\xbord{fs * (.06 + .1 * np.cos(turn)):.1f}\\ybord{fs * .1 * np.sin(turn):.1f}}}" + lay(under))
+            add(2, t0, t1, "Cap", "{" + lead + ink_ + "}" + lay(row))
 
 
 def balance(text: str, width: int) -> list[str]:

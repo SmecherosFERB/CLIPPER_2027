@@ -6,20 +6,19 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import uuid
 import zlib
 from pathlib import Path
 
+from . import inserts
 from .config import LIBRARY, TMP, swap
-from .media import MediaError, probe, quick, run
+from .media import MediaError, browser_ok, probe, quick, run
 
 log = logging.getLogger("clipper")
 LONGEST = 60  # seconds
 READY = LIBRARY / "ready"
-
-
-def asset(aid: str) -> Path | None:
-    return next((f for f in LIBRARY.glob(f"{aid}.*") if f.suffix != ".json"), None) if aid.isalnum() else None
+_one = threading.Lock()
 
 
 def convert(src: Path, W: int, H: int, fps: float, enc: list[str], kbps: int, lufs: int | None, stop=None) -> Path:
@@ -84,6 +83,23 @@ def _plays(f: Path, at: float) -> bool:
     return p.returncode == 0 and not p.stderr.strip()
 
 
+def viewable(f: Path) -> Path:
+    """A video the browser cannot play gets a small copy it can."""
+    if f.suffix not in inserts.VIDEO or browser_ok(probe(f), f):
+        return f
+    out = READY / f"view_{f.stem}.mp4"
+    with _one:
+        if not out.exists():
+            READY.mkdir(exist_ok=True)
+            tmp = TMP / f"view_{uuid.uuid4().hex}.mp4"
+            try:
+                run(["-i", str(f), "-map", "0:v:0", "-an", "-vf", "scale=-2:'trunc(min(720,ih)/2)*2'", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-g", "30", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp)])
+                swap(tmp, out)
+            finally:
+                tmp.unlink(missing_ok=True)
+    return out
+
+
 def forget(aid: str) -> None:
-    for f in READY.glob(f"bumper_{aid}_*.mp4"):
+    for f in [*READY.glob(f"bumper_{aid}_*.mp4"), READY / f"view_{aid}.mp4"]:
         f.unlink(missing_ok=True)

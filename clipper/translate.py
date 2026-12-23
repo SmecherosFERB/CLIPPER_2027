@@ -170,9 +170,14 @@ def _local(texts: list[str], language: str, to: str, stop=None) -> list[str]:
         raise MediaError("The subtitles could not be translated. Try again, or turn the translation off.") from None
 
 
+_RO = str.maketrans("şţŞŢ", "șțȘȚ")  # old cedilla -> correct comma below
+
+
 def tidy(source: str, text: str, to: str = "") -> str:
     """Punctuation as in the original. A result far too long means the model got stuck: better the original."""
     text = re.sub(r"\s+([,.!?;:…])", r"\1", re.sub(r"<unk>|\s+", " ", text)).strip()
+    if to == "ro":
+        text = text.translate(_RO)
     if not text or len(text) > 40 + 3 * len(source):
         return source
     mark = re.search(r"[.?!…]+$", source)

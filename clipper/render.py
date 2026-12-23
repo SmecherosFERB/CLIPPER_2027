@@ -15,9 +15,9 @@ from pathlib import Path
 
 import numpy as np
 
-from . import brain, bumper, effects, fonts, translate
+from . import brain, bumper, effects, fonts, inserts, translate
 from . import lexicon as lx
-from .captions import build_ass, build_srt, for_sd, ink, keyword, level, shown, split, stickers
+from .captions import build_ass, build_srt, for_sd, ink, keyword, layout, level, shown, split, stickers
 from .compose import Compositor, planes
 from .config import LIBRARY, load_settings, swap
 from .framing import build, cached, moments, output_size
@@ -199,10 +199,10 @@ def preview(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str) -> dic
         words, title = translate.apply(words, table), table.get(title.strip(), title)
     gs = split(words, st, W, H)
     sm = seams(pl, tl) if st.smart else []
-    return pl | dict(keep=tl.keep, length=round(tl.duration, 3), width=W, height=H, title=title, translation=tr, auto=auto_look(folder, src, clip, r),
-                     stickers=stickers(gs, tl.duration, W, H, st, sm, r.end), groups=[
-        dict(y=level(g[0]["s"], st, sm) if sm else None, color=ink(st, g[0]["sp"]),
-             words=[dict(s=w["s"], e=w["e"], t=shown(w["t"], st, censor), key=keyword(w["t"])) for w in g]) for g in gs])
+    return pl | dict(keep=tl.keep, length=round(tl.duration, 3), width=W, height=H, title=title, translation=tr, inserts=inserts.timeline(clip, tl), auto=auto_look(folder, src, clip, r),
+                     stickers=stickers(gs, tl.duration, W, H, st, sm, r.end, censor), groups=[
+        dict(y=level(g[0]["s"], st, sm) if sm else None, color=ink(st, g[0]["sp"]), rows=(at := layout(texts := [shown(w["t"], st, censor) for w in g], st, W, H))[0], fit=round(at[1], 4),
+             words=[dict(s=w["s"], e=w["e"], t=t, key=keyword(w["t"])) for w, t in zip(g, texts)]) for g in gs])
 
 
 # -- picture ------------------------------------------------------------------
@@ -474,7 +474,7 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     graph, label = audio_graph(tl, clip, r, src.has_audio, bool(music), gain, bool(sfx), voice is not None)
     _, enc = encoder_args("x264" if plain else st.encoder, r.export.codec, r.export.quality)
     lufs = r.audio.loudness if r.audio.normalize else None
-    before, after = ([bumper.convert(f, W, H, fps, enc, r.export.audio_kbps, lufs, cancel)] if (f := bumper.asset(x)) else [] for x in (r.brand.intro, r.brand.outro))
+    before, after = ([bumper.convert(f, W, H, fps, enc, r.export.audio_kbps, lufs, cancel)] if (f := inserts.asset(x)) else [] for x in (r.brand.intro, r.brand.outro))
     late = sum(probe(x)["duration"] for x in before)
     if not aspect:
         (out_dir / f"{clip.id}.srt").write_text(build_srt([w | dict(s=w["s"] + late, e=w["e"] + late) for w in words]), "utf-8")
@@ -497,8 +497,9 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     cmd += ["-filter_complex", f"{vf};{graph}", "-map", "[v]", "-map", f"[{label}]", *enc, "-pix_fmt", "yuv420p",
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-g", str(int(fps * 2)),
             "-c:a", "aac", "-b:a", f"{r.export.audio_kbps}k", "-ar", "48000", "-t", f"{n_out / fps:.4f}", "-movflags", "+faststart", str(tmp)]
-    icons = stickers(split(words, r.captions, W, H), tl.duration, W, H, r.captions, sm, r.end)
-    comp = Compositor(pl, W, H, r, beats, icons)  # before the processes: if it fails, nothing stays running
+    icons = stickers(split(words, r.captions, W, H), tl.duration, W, H, r.captions, sm, r.end, r.audio.censor != "off")
+    layers = [inserts.Layer(x, W, H, fps) for x in inserts.timeline(clip, tl)]
+    comp = Compositor(pl, W, H, r, beats, icons, layers)  # before the processes: if it fails, nothing stays running
     d = subprocess.Popen(dec, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
     e = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
     err: list[bytes] = []
@@ -554,6 +555,8 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
         raise
     finally:
         feed.stop()
+        for x in layers:
+            x.close()
         d.kill()
         d.wait()
         if e.poll() is None:

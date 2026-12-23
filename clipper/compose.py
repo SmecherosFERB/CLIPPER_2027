@@ -35,6 +35,8 @@ def picture(name: str) -> np.ndarray | None:
     im = cv2.imdecode(np.fromfile(str(f), np.uint8), cv2.IMREAD_UNCHANGED) if f else None
     if im is None:
         return None
+    if im.ndim == 3 and im.shape[2] == 3:  # photos from a phone say in a note which side is up; only this mode reads it
+        im = cv2.imdecode(np.fromfile(str(f), np.uint8), cv2.IMREAD_COLOR)
     if im.dtype != np.uint8:
         im = (im / 257).astype(np.uint8)
     return cv2.cvtColor(im, cv2.COLOR_GRAY2BGR) if im.ndim == 2 else im
@@ -43,7 +45,7 @@ def picture(name: str) -> np.ndarray | None:
 class Compositor:
     """Works directly in YUV 4:2:0 (separate planes): source colors stay untouched and we move half the data."""
 
-    def __init__(self, pl: dict, W: int, H: int, r: Recipe, beats: list[float] = (), stickers: list[dict] = ()):
+    def __init__(self, pl: dict, W: int, H: int, r: Recipe, beats: list[float] = (), stickers: list[dict] = (), layers: list = ()):
         import cv2
         self.cv2, self.pl, self.W, self.H, self.r = cv2, pl, W, H, r
         self.i = 0
@@ -52,6 +54,7 @@ class Compositor:
         self.still = self._still_background()
         self.beats, self.fx = list(beats), r.cuts.transition
         self.stickers = [s | dict(im=None) for s in stickers]
+        self.layers = list(layers)
         self.logo = self._logo(r)
         self.bar = yuv(r.brand.progress_color) if r.brand.progress else None
         self.line = yuv(pl["divider_color"]) if pl.get("divider") else None
@@ -179,6 +182,9 @@ class Compositor:
             for k, o in enumerate(self.out):
                 d = 2 if k else 1
                 o[round((y - hh / 2) / 2) * 2 // d:round((y + hh / 2) / 2) * 2 // d] = self.line[k]
+        for x in () if bare else self.layers:
+            if x.x["a"] <= out_t < x.x["b"]:
+                x.draw(self.out, out_t, self._cut)
         if self.dark:
             for o, (m, add) in zip(self.out, self.dark):
                 cv2.multiply(o, m, dst=o, scale=1 / 255)

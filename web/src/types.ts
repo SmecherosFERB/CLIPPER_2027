@@ -44,7 +44,7 @@ export interface RenderState {
 }
 export interface Clip {
   id: string; start: number; end: number; score: number; parts: Partial<Record<Signal, number>>; reasons: string[]; title: string;
-  description: string; hashtags: string[]; words: Word[]; lines: Record<string, string>; refined: boolean; manual: boolean; ai: boolean;
+  description: string; hashtags: string[]; words: Word[]; lines: Record<string, string>; inserts: Insert[]; refined: boolean; manual: boolean; ai: boolean;
   overrides: Partial<Record<Section, Record<string, unknown>>>; dirty: boolean; rev: number; render: RenderState;
 }
 export interface Summary {
@@ -65,10 +65,14 @@ export interface Preview {
   duration: number; length: number; width: number; height: number; background: string; background_color: string;
   keep: [number, number][]; zooms: [number, number, number][]; box: Rect;
   shots: { s: number; e: number; layout: string; panels: { dst: Rect; path: [number, number, number, number, number][] }[] }[];
-  groups: { y: number | null; color?: string; words: { s: number; e: number; t: string; key: boolean }[] }[];
+  groups: { y: number | null; color?: string; rows?: number[]; fit?: number; words: { s: number; e: number; t: string; key: boolean }[] }[];
   smooth: boolean; drift: number; divider: number; divider_color: string; beats: number[]; auto: [number, number, number, number, number]; stickers: Sticker[];
-  title: string; translation: Translation | null;
+  inserts: Shown[]; title: string; translation: Translation | null;
 }
+/** A picture or video over a part of the clip; s and e are seconds in the source. */
+export interface Insert { asset: string; s: number; e: number; style: "full" | "top" | "card"; y: number; size: number; move: boolean; skip: number }
+/** The same, as it appears in the finished clip, between a and b. */
+export interface Shown extends Omit<Insert, "s" | "e"> { k: number; a: number; b: number; kind: "image" | "video"; ratio: number }
 export interface Translation { to: string; lines: { text: string; out: string; mine: boolean }[]; left: number; busy?: boolean; error?: string; arriving?: number }
 export interface Preset { id: string; name: string; builtin: boolean; recipe: Recipe }
 export interface Asset { id: string; name: string; kind: "music" | "image" | "lut" | "video" }

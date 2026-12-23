@@ -70,30 +70,57 @@ def read(path: Path, _stamp: float = 0) -> dict:
 
 def _widths(b: bytes, tab: dict) -> float:
     """The average width of a capital letter, to know how much text fits on a line."""
+    got = _advances(b, tab, 0x5B)
+    got = [got[c] for c in b"ABCDEFGHIJKLMNOPQRSTUVWXYZ" if c in got]
+    return sum(got) / len(got) if got else .62 * struct.unpack(">H", b[tab["head"][0] + 18:tab["head"][0] + 20])[0]
+
+
+def _advances(b: bytes, tab: dict, last: int) -> dict[int, int]:
+    """The width of every character up to `last`, in font units."""
     o = tab["cmap"][0]
-    glyphs = {}
+    many = struct.unpack(">H", b[tab["hhea"][0] + 34:tab["hhea"][0] + 36])[0]
+    m, out = tab["hmtx"][0], {}
     for k in range(struct.unpack(">H", b[o + 2:o + 4])[0]):
         plat, _, off = struct.unpack(">HHI", b[o + 4 + 8 * k:o + 12 + 8 * k])
         s = o + off
         if struct.unpack(">H", b[s:s + 2])[0] != 4 or plat not in (0, 3):
             continue
         seg = struct.unpack(">H", b[s + 6:s + 8])[0] // 2
-        ends, starts = (struct.unpack(f">{seg}H", b[s + x:s + x + 2 * seg]) for x in (14, 16 + 2 * seg))
-        delta, rng = (struct.unpack(f">{seg}H", b[s + x:s + x + 2 * seg]) for x in (16 + 4 * seg, 16 + 6 * seg))
-        for ch in b"ABCDEFGHIJKLMNOPQRSTUVWXYZ":
-            i = next((i for i in range(seg) if ends[i] >= ch), None)
-            if i is None or starts[i] > ch:
-                continue
-            if rng[i]:
-                p = s + 16 + 6 * seg + 2 * i + rng[i] + 2 * (ch - starts[i])
-                glyphs[ch] = (struct.unpack(">H", b[p:p + 2])[0] + delta[i]) % 65536
-            else:
-                glyphs[ch] = (ch + delta[i]) % 65536
+        ends, starts, delta, rng = (struct.unpack(f">{seg}H", b[s + x:s + x + 2 * seg]) for x in (14, 16 + 2 * seg, 16 + 4 * seg, 16 + 6 * seg))
+        for i in range(seg):
+            for ch in range(starts[i], min(ends[i], last) + 1):
+                g = ch
+                if rng[i]:
+                    p = s + 16 + 6 * seg + 2 * i + rng[i] + 2 * (ch - starts[i])
+                    g = struct.unpack(">H", b[p:p + 2])[0]
+                    if not g:
+                        continue
+                if g := (g + delta[i]) % 65536:
+                    p = m + 4 * min(g, many - 1)
+                    out[ch] = struct.unpack(">H", b[p:p + 2])[0]
         break
-    many = struct.unpack(">H", b[tab["hhea"][0] + 34:tab["hhea"][0] + 36])[0]
-    m = tab["hmtx"][0]
-    got = [struct.unpack(">H", b[m + 4 * min(g, many - 1):m + 4 * min(g, many - 1) + 2])[0] for g in glyphs.values() if g]
-    return sum(got) / len(got) if got else .62 * struct.unpack(">H", b[tab["head"][0] + 18:tab["head"][0] + 20])[0]
+    return out
+
+
+@functools.lru_cache(maxsize=32)
+def _letters(p: Path, _stamp: float) -> dict[int, float]:
+    b = p.read_bytes()
+    tab = {}
+    for k in range(struct.unpack(">H", b[4:6])[0]):
+        tag, _, off, size = struct.unpack(">4sIII", b[12 + 16 * k:28 + 16 * k])
+        tab[tag.decode("latin-1")] = off, size
+    em = struct.unpack(">H", b[tab["head"][0] + 18:tab["head"][0] + 20])[0]
+    return {c: w / em for c, w in _advances(b, tab, 0x24FF).items()}
+
+
+def width(name: str, text: str) -> float:
+    """How wide the text is, in units of the letter size. Characters the font lacks count as an average capital."""
+    p, x = path(name), info(name)
+    try:
+        w = _letters(p, p.stat().st_mtime)
+    except (OSError, KeyError, struct.error, IndexError):
+        w = {}
+    return sum(w.get(ord(c), x["wide"]) for c in text)
 
 
 @functools.lru_cache(maxsize=1)

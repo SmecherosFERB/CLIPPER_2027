@@ -92,6 +92,16 @@ def test_edit_marks_dirty_and_rerenders(client, project):
     assert not d["dirty"] and d["render"]["duration"] == pytest.approx(plan["length"], abs=.1)
 
 
+def test_inserts_are_saved_in_order(client, project):
+    pid, c = project["id"], project["clips"][0]
+    u = f"/api/projects/{pid}/clips/{c['id']}"
+    one = dict(asset="0123456789", s=c["start"] + 2, e=c["start"] + 3)
+    got = client.patch(u, json={"inserts": [one, one | dict(s=c["start"], e=c["start"] + 1, style="card")]}).json()
+    assert [x["style"] for x in got["inserts"]] == ["card", "full"] and got["dirty"]
+    assert client.patch(u, json={"inserts": [one | dict(asset="../../etc")]}).status_code == 422
+    assert client.patch(u, json={"inserts": []}).json()["inserts"] == []
+
+
 def test_look_of_one_clip_for_all(client, project):
     pid, (a, b) = project["id"], project["clips"][:2]
     u = f"/api/projects/{pid}/clips/"

@@ -260,6 +260,18 @@ class Render(BaseModel):
     also: list[str] = []  # the other formats rendered
 
 
+class Insert(BaseModel):
+    """A picture or a video from the library over a part of the clip."""
+    asset: str = Field(pattern=r"^[a-f0-9]{10}$")
+    s: float = Field(ge=0)  # seconds in the source, like the words
+    e: float = Field(ge=0)
+    style: Literal["full", "top", "card"] = "full"
+    y: float = Field(.3, ge=0, le=1)  # card: its middle
+    size: float = Field(.84, ge=.2, le=1)  # card: share of the width
+    move: bool = True  # pictures come slowly closer
+    skip: float = Field(0, ge=0, le=600)  # videos: where to start from
+
+
 class Clip(BaseModel):
     id: str = Field(default_factory=lambda: uuid.uuid4().hex[:8])
     start: float
@@ -272,6 +284,7 @@ class Clip(BaseModel):
     hashtags: list[str] = []
     words: list[Word] = []
     lines: dict[str, str] = {}  # translations corrected by hand: "language:original" -> text
+    inserts: list[Insert] = []
     refined: bool = False  # transcribed again with the good model
     manual: bool = False
     ai: bool = False

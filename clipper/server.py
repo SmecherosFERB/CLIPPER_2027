@@ -31,15 +31,15 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 
-from . import __version__, brain, bumper, config, download, effects, fonts, jobs, llm, look, media, presets, report, store, transcribe, translate
+from . import __version__, brain, bumper, config, download, effects, fonts, inserts, jobs, llm, look, media, presets, report, store, transcribe, translate
 from . import lexicon as lx
 from .annotate import EMOJI
-from .models import Clip, Project, Recipe, Source, Word
+from .models import Clip, Insert, Project, Recipe, Source, Word
 from .render import preview as frame_preview
 from .safe import FULL, explain, free_disk, need_disk, read_json, write_json
 
 log = logging.getLogger("clipper")
-VIDEO = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".ts", ".flv", ".wmv", ".mpg", ".mpeg", ".mts", ".3gp"}
+VIDEO = inserts.VIDEO
 MUSIC = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".opus"}
 IMAGE = {".png", ".jpg", ".jpeg", ".webp"}
 LUT = {".cube"}
@@ -401,8 +401,8 @@ async def add_asset(file: UploadFile = File(...)):
             raise HTTPException(400, str(e)) from None
     if ext in VIDEO:
         try:
-            if (await run_in_threadpool(media.probe, f))["duration"] > bumper.LONGEST + 1:
-                raise media.MediaError(f"An intro or ending can be at most {bumper.LONGEST} seconds long.")
+            if (await run_in_threadpool(media.probe, f))["duration"] > 601:
+                raise media.MediaError("A video in the library can be at most 10 minutes long.")
         except media.MediaError as e:
             f.unlink(missing_ok=True)
             raise HTTPException(400, str(e)) from None
@@ -414,6 +414,12 @@ async def add_asset(file: UploadFile = File(...)):
 def get_asset(aid: str):
     f = _asset(aid)
     return FileResponse(f)
+
+
+@app.get("/api/library/{aid}/view")
+def view_asset(aid: str):
+    """The same thing, in a form every browser shows."""
+    return FileResponse(bumper.viewable(_asset(aid)), headers={"Cache-Control": "private, max-age=3600"})
 
 
 @app.delete("/api/library/{aid}")
@@ -638,6 +644,7 @@ class ClipPatch(BaseModel):
     hashtags: list[str] | None = None
     words: list[Word] | None = None
     lines: dict[str, str] | None = Field(None, max_length=2000)
+    inserts: list[Insert] | None = Field(None, max_length=60)
     overrides: dict[str, dict[str, Any]] | None = None
 
 
@@ -675,7 +682,7 @@ def patch_clip(pid: str, cid: str, body: ClipPatch):
         words = [w for w in head if (w.s + w.e) / 2 < lo] + mine + [w for w in tail if (w.s + w.e) / 2 > hi]
     with store.edit(pid) as q:
         c = _clip(q, cid)
-        before = (c.start, c.end, c.title, [w.model_dump() for w in c.words], c.lines, c.overrides)
+        before = (c.start, c.end, c.title, [w.model_dump() for w in c.words], c.lines, c.inserts, c.overrides)
         c.start, c.end = a, b
         if words is not None:
             c.words = sorted((w for w in words if w.e > w.s and w.t.strip() and w.e > a and w.s < b), key=lambda w: w.s)
@@ -687,12 +694,14 @@ def patch_clip(pid: str, cid: str, body: ClipPatch):
             c.hashtags = [re.sub(r"[#\s]", "", h)[:60] for h in body.hashtags if h.strip("# ")][:30]
         if body.lines is not None:  # an emptied line goes back to the automatic translation
             c.lines = {k[:600]: " ".join(v.split())[:600] for k, v in body.lines.items() if v.strip()}
+        if body.inserts is not None:
+            c.inserts = sorted((x for x in body.inserts if x.e > x.s), key=lambda x: x.s)
         if body.overrides is not None:
             trial = c.model_copy(update=dict(overrides=body.overrides))
             trial.recipe(q.recipe)  # reject invalid values before saving
             c.overrides = body.overrides
             jobs.forgive(cid)
-        after = (c.start, c.end, c.title, [w.model_dump() for w in c.words], c.lines, c.overrides)
+        after = (c.start, c.end, c.title, [w.model_dump() for w in c.words], c.lines, c.inserts, c.overrides)
         if before != after and c.render.status != "none":
             c.dirty = True
         out = c.model_dump()
