@@ -9,6 +9,7 @@ import io
 import ipaddress
 import json
 import logging
+import mimetypes
 import os
 import platform
 import re
@@ -39,6 +40,11 @@ from .render import preview as frame_preview
 from .safe import FULL, explain, free_disk, need_disk, read_json, write_json
 
 log = logging.getLogger("clipper")
+# Windows takes these from its registry, which may lack them or have them wrong (a .js that is "text/plain" leaves the page blank)
+for _ext, _kind in {".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg", ".json": "application/json",
+                    ".ttf": "font/ttf", ".otf": "font/otf", ".woff2": "font/woff2", ".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4"}.items():
+    mimetypes.add_type(_kind, _ext)
+
 VIDEO = inserts.VIDEO
 MUSIC = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".opus"}
 IMAGE = {".png", ".jpg", ".jpeg", ".webp"}

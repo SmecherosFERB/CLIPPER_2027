@@ -550,6 +550,11 @@ def test_a_clip_in_several_formats_through_the_app(client, movie, monkeypatch):
         client.delete(f"/api/projects/{pid}")
 
 
+def test_file_types_do_not_depend_on_the_system(client):
+    import mimetypes
+    assert [mimetypes.guess_type(f"x{e}")[0] for e in (".js", ".webp", ".css", ".mp4")] == ["text/javascript", "image/webp", "text/css", "video/mp4"]
+
+
 def test_emoji_and_presets_are_served(client):
     assert client.get("/emoji/1f525.webp").headers["content-type"] == "image/webp"
     b = client.get("/api/boot").json()
