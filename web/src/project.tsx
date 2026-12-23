@@ -15,15 +15,15 @@ export const mergeRecipe = (r: Recipe, c: Clip): Recipe => {
 };
 
 export function ProjectPage({ id, clip }: { id: string; clip?: string }) {
-  const { live, toast } = useStore();
+  const { live, epoch, toast } = useStore();
   const [p, setP] = useState<Project | null>(null);
   const [gone, setGone] = useState("");
   const [dialog, setDialog] = useState<"" | "find" | "look">("");
   const [sort, setSort] = useState<"score" | "time">("score");
   const [ticked, setPicked] = useState<Set<string>>(new Set());
-  const load = useCallback(() => get<Project>(`/api/projects/${id}`).then(setP).catch((e) => setGone(e.message)), [id]);
+  const load = useCallback(() => get<Project>(`/api/projects/${id}`).then((x) => { setP(x); setGone(""); }).catch((e) => (e.status === 404 ? setGone("missing") : setP((old) => { if (!old) setGone(e.message); return old; }))), [id]);
   const ev = live[id];
-  useEffect(() => { load(); }, [load, ev?.summary?.status, ev?.summary?.clips, ev?.summary?.preview]);
+  useEffect(() => { load(); }, [load, ev?.summary?.status, ev?.summary?.clips, ev?.summary?.preview, epoch]);
   // progresul vine prin evenimente; restul datelor rămân cele încărcate
   const view = useMemo(() => {
     if (!p || !ev?.summary) return p;
@@ -31,7 +31,7 @@ export function ProjectPage({ id, clip }: { id: string; clip?: string }) {
       clips: p.clips.map((c) => { const x = ev.renders?.[c.id]; if (!x) return c; const { dirty, ...render } = x; return { ...c, dirty, render }; }) };
   }, [p, ev]);
   const picked = new Set(view?.clips.filter((c) => ticked.has(c.id)).map((c) => c.id)); // fără clipurile înlocuite între timp
-  if (gone) return <div className="solo"><h1>Proiectul nu mai există</h1><p>{gone}</p><a className="btn" href="#/">Video nou</a></div>;
+  if (gone) return <div className="solo"><h1>{gone === "missing" ? "Proiectul nu mai există" : "Nu pot deschide proiectul"}</h1><p>{gone === "missing" ? "Poate a fost șters." : gone}</p>{gone === "missing" ? <a className="btn" href="#/">Video nou</a> : <button type="button" className="btn primary" onClick={load}>Încearcă din nou</button>}</div>;
   if (!view) return null;
   const s = view.source;
   const current = clip ? view.clips.find((c) => c.id === clip) : undefined;

@@ -11,8 +11,9 @@ from pathlib import Path
 
 import numpy as np
 
-from .config import ASSETS, MODELS
+from .config import ASSETS, MODELS, swap
 from .media import Cancelled
+from .safe import Watch
 
 log = logging.getLogger("clipper")
 HOP = 0.5  # rezoluția semnalelor, în secunde
@@ -95,16 +96,23 @@ def _yamnet():
     import httpx
     import onnxruntime as ort
     f = MODELS / "yamnet.onnx"
-    if not f.exists():
-        tmp = f.with_suffix(".part")
-        with httpx.stream("GET", _YAMNET, follow_redirects=True, timeout=60) as r, tmp.open("wb") as o:
-            r.raise_for_status()
-            for b in r.iter_bytes():
-                o.write(b)
-        tmp.replace(f)
     so = ort.SessionOptions()
     so.intra_op_num_threads = 2
-    s = ort.InferenceSession(str(f), so, providers=["CPUExecutionProvider"])
+    for again in (True, False):
+        if not f.exists():
+            tmp = f.with_suffix(".part")
+            with httpx.stream("GET", _YAMNET, follow_redirects=True, timeout=60) as r, tmp.open("wb") as o:
+                r.raise_for_status()
+                for b in r.iter_bytes():
+                    o.write(b)
+            swap(tmp, f)
+        try:
+            s = ort.InferenceSession(str(f), so, providers=["CPUExecutionProvider"])
+            break
+        except Exception:
+            f.unlink(missing_ok=True)  # descărcare stricată: o luăm de la capăt o singură dată
+            if not again:
+                raise
     names = [r["display_name"] for r in csv.DictReader((ASSETS / "models" / "yamnet_class_map.csv").open(encoding="utf-8"))]
     w = np.array([_REACT.get(x, 0) for x in names], np.float32)
     return s, w
@@ -148,24 +156,24 @@ def visual(src: Path, duration: float, progress, cancel: threading.Event) -> tup
     prev = None
     i = 0
     try:
-        while True:
-            b = p.stdout.read(w * h)
-            if len(b) < w * h:
-                break
-            f = np.frombuffer(b, np.uint8).astype(np.float32)
-            if prev is not None:
-                d = float(np.abs(f - prev).mean())
-                t = i / fps
-                k = min(n - 1, int(t / HOP))
-                motion[k] = max(motion[k], min(d, 40))
-                if d > 28:
-                    cuts.append(round(t, 2))
-            prev = f
-            i += 1
-            if i % 200 == 0:
-                if cancel.is_set():
-                    raise Cancelled()
-                progress(min(1, i / fps / max(1, duration)))
+        with Watch(p, cancel=cancel) as guard:
+            while True:
+                b = p.stdout.read(w * h)
+                if len(b) < w * h:
+                    break
+                guard.beat()
+                f = np.frombuffer(b, np.uint8).astype(np.float32)
+                if prev is not None:
+                    d = float(np.abs(f - prev).mean())
+                    t = i / fps
+                    k = min(n - 1, int(t / HOP))
+                    motion[k] = max(motion[k], min(d, 40))
+                    if d > 28:
+                        cuts.append(round(t, 2))
+                prev = f
+                i += 1
+                if i % 200 == 0:
+                    progress(min(1, i / fps / max(1, duration)))
     finally:
         p.kill()
         p.wait()

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 import logging
 import re
 import shutil
@@ -13,6 +14,9 @@ from pathlib import Path
 import numpy as np
 
 from .config import swap
+from .safe import Watch, explain_exit
+
+log = logging.getLogger("clipper")
 
 
 class MediaError(RuntimeError):
@@ -31,25 +35,42 @@ def require_ffmpeg() -> None:
 
 @functools.lru_cache(maxsize=1)
 def ffmpeg_version() -> str:
-    out = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, errors="replace").stdout
+    out = quick(["ffmpeg", "-version"]).stdout.decode("utf-8", "replace")
     return (out.split() + ["", "", "?"])[2]
 
 
-def run(args: list[str], cancel: threading.Event | None = None) -> None:
+def run(args: list[str], cancel: threading.Event | None = None, idle: float = 300) -> None:
+    """ffmpeg spre un fișier. Se oprește la cerere sau dacă fișierul nu mai crește `idle` secunde."""
+    out = Path(args[-1])
     p = subprocess.Popen(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", *map(str, args)],
                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    err = b""
-    while True:
-        try:
-            _, err = p.communicate(timeout=0.5)
-            break
-        except subprocess.TimeoutExpired:
-            if cancel and cancel.is_set():
-                p.kill()
-                p.communicate()
-                raise Cancelled()
+    err, size = b"", -1
+    try:
+        with Watch(p, cancel=cancel, idle=idle) as guard:
+            while True:
+                try:
+                    _, err = p.communicate(timeout=0.5)
+                    break
+                except subprocess.TimeoutExpired:
+                    now = out.stat().st_size if out.exists() else -1
+                    if now != size:
+                        size = now
+                        guard.beat()
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.communicate()
     if p.returncode:
-        raise MediaError(last_line(err))
+        raise MediaError(explain_exit(p.returncode, last_line(err)))
+
+
+def quick(args: list[str], seconds: float = 60) -> subprocess.CompletedProcess:
+    """O comandă scurtă, cu limită de timp: un fișier stricat nu blochează aplicația."""
+    try:
+        return subprocess.run(args, capture_output=True, timeout=seconds)
+    except subprocess.TimeoutExpired:
+        log.warning("prea lent, renunț: %s", " ".join(map(str, args))[:300])
+        return subprocess.CompletedProcess(args, 124, b"", b"")
 
 
 def last_line(err: bytes) -> str:
@@ -73,36 +94,44 @@ def steady_fps(avg: float, base: float) -> float:
 
 
 def probe(path: Path) -> dict:
-    r = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
-                       capture_output=True)
+    r = quick(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)], 120)
     if r.returncode:
         log.info("ffprobe: %s", last_line(r.stderr))
         raise MediaError("Fișierul nu poate fi citit ca video. Poate fi incomplet sau deteriorat.")
-    d = json.loads(r.stdout)
-    vid = next((s for s in d["streams"] if s["codec_type"] == "video"
+    try:
+        d = json.loads(r.stdout)
+        return _read_probe(d)
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        log.warning("ffprobe a răspuns neașteptat pentru %s: %r", path.name, e)
+        raise MediaError("Fișierul nu poate fi citit ca video. Poate fi incomplet sau deteriorat.") from None
+
+
+def _read_probe(d: dict) -> dict:
+    vid = next((s for s in d.get("streams", []) if s.get("codec_type") == "video"
                 and not s.get("disposition", {}).get("attached_pic")), None)
-    aud = next((s for s in d["streams"] if s["codec_type"] == "audio"), None)
+    aud = next((s for s in d.get("streams", []) if s.get("codec_type") == "audio"), None)
     if not vid:
         raise MediaError("Fișierul nu conține imagine video.")
     w, h = int(vid["width"]), int(vid["height"])
+    if w < 2 or h < 2:
+        raise MediaError("Fișierul nu conține imagine video.")
     sar = _ratio((vid.get("sample_aspect_ratio") or "1:1").replace(":", "/")) or 1.0
     rot = next((abs(int(float(x.get("rotation", 0)))) for x in vid.get("side_data_list", []) if "rotation" in x), 0)
     w = int(round(w * sar / 2) * 2)
     if rot % 180 == 90:
         w, h = h, w
     fps = steady_fps(_ratio(vid.get("avg_frame_rate", "")), _ratio(vid.get("r_frame_rate", "")))
-    dur = float(d["format"].get("duration") or vid.get("duration") or 0)
-    if dur <= 0:
+    dur = float(d.get("format", {}).get("duration") or vid.get("duration") or 0)
+    if not 0 < dur < 1e6:
         raise MediaError("Nu pot afla durata videoului.")
-    return dict(width=w, height=h, fps=min(fps, 120.0), duration=dur, vcodec=vid["codec_name"],
-                pix=vid.get("pix_fmt", ""), acodec=aud["codec_name"] if aud else "", has_audio=bool(aud),
+    return dict(width=w, height=h, fps=min(fps, 120.0), duration=dur, vcodec=vid.get("codec_name", ""),
+                pix=vid.get("pix_fmt", ""), acodec=aud.get("codec_name", "") if aud else "", has_audio=bool(aud),
                 hdr=vid.get("color_transfer") in ("smpte2084", "arib-std-b67") and has_filter("zscale"))
 
 
 @functools.lru_cache(maxsize=None)
 def has_filter(name: str) -> bool:
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True, errors="replace")
-    return f" {name} " in r.stdout
+    return f" {name} ".encode() in quick(["ffmpeg", "-hide_banner", "-filters"]).stdout
 
 
 def browser_ok(info: dict, path: Path) -> bool:
@@ -113,7 +142,7 @@ def browser_ok(info: dict, path: Path) -> bool:
 
 
 def make_preview(src: Path, dst: Path, cancel=None) -> None:
-    tmp = dst.with_name("preview.part.mp4")
+    tmp = dst.with_name(f"preview.{os.getpid()}.part.mp4")  # un ffmpeg rămas de la o oprire bruscă nu scrie peste al nostru
     run(["-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=-2:'trunc(min(540,ih)/2)*2'", "-c:v", "libx264",
          "-preset", "ultrafast", "-crf", "27", "-g", "48", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
          "-ac", "2", "-movflags", "+faststart", tmp], cancel)
@@ -121,9 +150,19 @@ def make_preview(src: Path, dst: Path, cancel=None) -> None:
 
 
 def extract_wav(src: Path, dst: Path, cancel=None) -> None:
-    tmp = dst.with_suffix(".part.wav")
+    tmp = dst.with_name(f"audio.{os.getpid()}.part.wav")
     run(["-i", src, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", tmp], cancel)
     swap(tmp, dst)
+
+
+def wav_ok(path: Path) -> bool:
+    """Există, se deschide și are ceva în el."""
+    import wave
+    try:
+        with wave.open(str(path)) as w:
+            return w.getframerate() == 16000 and w.getnframes() > 0 and path.stat().st_size >= w.getnframes() * 2
+    except (OSError, EOFError, wave.Error):
+        return False
 
 
 def read_wav(path: Path, start: float = 0, end: float | None = None) -> np.ndarray:
@@ -138,16 +177,17 @@ def read_wav(path: Path, start: float = 0, end: float | None = None) -> np.ndarr
 
 
 def thumbnail(src: Path, t: float, dst: Path, width: int = 480) -> None:
-    run([*seek_opts(Path(src)), "-ss", f"{max(0, t):.3f}", "-i", src, "-frames:v", "1", "-vf", f"scale={width}:-2", "-q:v", "4", dst])
+    run([*seek_opts(Path(src)), "-ss", f"{max(0, t):.3f}", "-i", src, "-frames:v", "1", "-vf", f"scale={width}:-2", "-q:v", "4", dst], idle=60)
+    if not Path(dst).exists():  # după ultimul cadru ffmpeg termină „cu bine”, dar fără imagine
+        raise MediaError("Nu există imagine la acest moment.")
 
 
 @functools.lru_cache(maxsize=256)
 def seek_opts(src: Path) -> tuple[str, ...]:
     """Opțiuni puse înainte de -ss. H.264 4:4:4 făcut cu x264 vechi se decodează greșit după un salt dacă
     ffmpeg nu vede versiunea codorului, scrisă o singură dată, la începutul fișierului."""
-    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,pix_fmt", "-of", "csv=p=0", str(src)],
-                       capture_output=True, text=True)
-    if not r.stdout.startswith("h264,yuv444"):
+    r = quick(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,pix_fmt", "-of", "csv=p=0", str(src)])
+    if not r.stdout.startswith(b"h264,yuv444"):
         return ()
     with open(src, "rb") as f:
         m = re.search(rb"x264 - core (\d+)", f.read(4_000_000))
@@ -159,8 +199,8 @@ def picture_box(src: Path, duration: float) -> list[float]:
     import cv2
     peak = None
     for k in range(12):
-        r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", *seek_opts(src), "-ss", f"{duration * (k + .5) / 12:.2f}", "-i", str(src), "-frames:v", "1",
-                            "-vf", "scale=640:-2,format=gray", "-f", "image2pipe", "-c:v", "png", "-"], capture_output=True)
+        r = quick(["ffmpeg", "-v", "error", "-nostdin", *seek_opts(src), "-ss", f"{duration * (k + .5) / 12:.2f}", "-i", str(src), "-frames:v", "1",
+                            "-vf", "scale=640:-2,format=gray", "-f", "image2pipe", "-c:v", "png", "-"], 30)
         im = cv2.imdecode(np.frombuffer(r.stdout, np.uint8), cv2.IMREAD_GRAYSCALE) if r.stdout else None
         if im is not None and (peak is None or im.shape == peak.shape):
             peak = im if peak is None else np.maximum(peak, im)
@@ -182,8 +222,6 @@ def picture_box(src: Path, duration: float) -> list[float]:
     (y, h), (x, w) = out
     return [round(v, 4) for v in (x, y, w, h)]
 
-
-log = logging.getLogger("clipper")
 
 # calitatea (mică, echilibrată, mare) pe scara fiecărui encoder
 _SOFT = {

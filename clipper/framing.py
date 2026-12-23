@@ -7,7 +7,6 @@ Coordonatele sunt normalizate 0..1; `path` e în cadrul sursei, `dst` în cadrul
 from __future__ import annotations
 
 import functools
-import json
 import math
 import subprocess
 from pathlib import Path
@@ -15,8 +14,9 @@ from pathlib import Path
 import numpy as np
 
 from .config import ASSETS
-from .media import Cancelled, seek_opts
+from .media import seek_opts
 from .models import Frame
+from .safe import Watch, read_json, write_json
 
 ASPECT = {"9:16": 9 / 16, "4:5": 4 / 5, "1:1": 1.0, "16:9": 16 / 9}
 DET_W = 640
@@ -52,50 +52,50 @@ def analyze(src: Path, start: float, end: float, w: int, h: int, fps: float, can
     motion = np.zeros((9, 16), np.float32)
     i = 0
     try:
-        while True:
-            b = p.stdout.read(dw * dh * 3)
-            if len(b) < dw * dh * 3:
-                break
-            if cancel is not None and cancel.is_set():
-                raise Cancelled()
-            f = np.frombuffer(b, np.uint8).reshape(dh, dw, 3)
-            t = i / rate
-            small = cv2.resize(f, (48, 27), interpolation=cv2.INTER_AREA)
-            hist = cv2.calcHist([small], [0, 1, 2], None, [6, 6, 6], [0, 256] * 3)
-            cv2.normalize(hist, hist, 1, 0, cv2.NORM_L1)
-            is_cut = False
-            if prev_small is not None:
-                d = float(np.abs(small.astype(np.int16) - prev_small.astype(np.int16)).mean())
-                hd = 1 - float(np.minimum(hist, prev_hist).sum())
-                base = float(np.median(diffs[-20:])) if len(diffs) >= 3 else 2.0
-                is_cut = (d > 22 and hd > .3 and d > 3 * base + 6) or (d > 12 and hd > .55 and d > 4 * base + 4)
-                if is_cut and (not cuts or t - cuts[-1] > .25) and t > .1:
-                    cuts.append(round(t, 4))
-                    diffs.clear()
-                else:
-                    diffs.append(d)
-                    g = cv2.resize(cv2.absdiff(small, prev_small).max(2), (16, 9), interpolation=cv2.INTER_AREA)
-                    motion += g
-            if pending and not is_cut:
-                g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
-                for face, patch in pending:
-                    q = _mouth(g, face["m"])
-                    if q is not None and patch is not None:
-                        face["mv"] = round(float(np.abs((q - q.mean()) - (patch - patch.mean())).mean()), 2)
-            pending = None
-            if i % step == 0 or is_cut:
-                _, res = det.detect(f)
-                row = []
-                g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) if res is not None else None
-                for r in res if res is not None else []:
-                    x, y, fw, fh = r[:4]
-                    m = (float((r[10] + r[12]) / 2), float((r[11] + r[13]) / 2), float(fw))
-                    row.append(dict(x=round(float((x + fw / 2) / dw), 4), y=round(float((y + fh / 2) / dh), 4),
-                                    w=round(float(fw / dw), 4), h=round(float(fh / dh), 4), mv=0.0, m=m))
-                pending = [(o, _mouth(g, o["m"])) for o in row]
-                faces.append([round(t, 4), row])
-            prev_small, prev_hist = small, hist
-            i += 1
+        with Watch(p, cancel=cancel) as guard:
+            while True:
+                b = p.stdout.read(dw * dh * 3)
+                if len(b) < dw * dh * 3:
+                    break
+                guard.beat()
+                f = np.frombuffer(b, np.uint8).reshape(dh, dw, 3)
+                t = i / rate
+                small = cv2.resize(f, (48, 27), interpolation=cv2.INTER_AREA)
+                hist = cv2.calcHist([small], [0, 1, 2], None, [6, 6, 6], [0, 256] * 3)
+                cv2.normalize(hist, hist, 1, 0, cv2.NORM_L1)
+                is_cut = False
+                if prev_small is not None:
+                    d = float(np.abs(small.astype(np.int16) - prev_small.astype(np.int16)).mean())
+                    hd = 1 - float(np.minimum(hist, prev_hist).sum())
+                    base = float(np.median(diffs[-20:])) if len(diffs) >= 3 else 2.0
+                    is_cut = (d > 22 and hd > .3 and d > 3 * base + 6) or (d > 12 and hd > .55 and d > 4 * base + 4)
+                    if is_cut and (not cuts or t - cuts[-1] > .25) and t > .1:
+                        cuts.append(round(t, 4))
+                        diffs.clear()
+                    else:
+                        diffs.append(d)
+                        g = cv2.resize(cv2.absdiff(small, prev_small).max(2), (16, 9), interpolation=cv2.INTER_AREA)
+                        motion += g
+                if pending and not is_cut:
+                    g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
+                    for face, patch in pending:
+                        q = _mouth(g, face["m"])
+                        if q is not None and patch is not None:
+                            face["mv"] = round(float(np.abs((q - q.mean()) - (patch - patch.mean())).mean()), 2)
+                pending = None
+                if i % step == 0 or is_cut:
+                    _, res = det.detect(f)
+                    row = []
+                    g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) if res is not None else None
+                    for r in res if res is not None else []:
+                        x, y, fw, fh = r[:4]
+                        m = (float((r[10] + r[12]) / 2), float((r[11] + r[13]) / 2), float(fw))
+                        row.append(dict(x=round(float((x + fw / 2) / dw), 4), y=round(float((y + fh / 2) / dh), 4),
+                                        w=round(float(fw / dw), 4), h=round(float(fh / dh), 4), mv=0.0, m=m))
+                    pending = [(o, _mouth(g, o["m"])) for o in row]
+                    faces.append([round(t, 4), row])
+                prev_small, prev_hist = small, hist
+                i += 1
     finally:
         p.kill()
         p.wait()
@@ -121,15 +121,11 @@ def _mouth(gray, m):
 def cached(folder: Path, src: Path, start: float, end: float, w: int, h: int, fps: float, cancel=None) -> dict:
     folder.mkdir(exist_ok=True)
     f = folder / f"faces_{int(start * 1000)}_{int(end * 1000)}.json"
-    if f.exists():
-        try:
-            return json.loads(f.read_text())
-        except ValueError:
-            pass
+    d = read_json(f)
+    if isinstance(d, dict) and {"duration", "cuts", "faces", "motion"} <= d.keys():
+        return d
     d = analyze(src, start, end, w, h, fps, cancel)
-    tmp = f.with_suffix(f".{id(d)}.tmp")
-    tmp.write_text(json.dumps(d))
-    tmp.replace(f)
+    write_json(f, d)
     return d
 
 

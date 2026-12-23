@@ -1,7 +1,9 @@
 """Randarea unui clip: ffmpeg decodează, OpenCV compune cadrul după plan, ffmpeg codează cu subtitrări și sunet."""
 from __future__ import annotations
 
+import logging
 import math
+import os
 import queue
 import re
 import subprocess
@@ -15,12 +17,15 @@ from . import lexicon as lx
 from .captions import build_ass, build_srt
 from .config import FONTS, LIBRARY, load_settings, swap
 from .framing import at, build, cached, output_size
-from .media import Cancelled, MediaError, encoder_args, last_line, seek_opts
+from .media import Cancelled, MediaError, encoder_args, last_line, probe, quick, seek_opts
 from .models import Clip, Look, Recipe, Source
+from .safe import Watch, explain_exit, need_disk
 from .signals import voice
 
 
 # -- cronologia clipului -----------------------------------------------------
+
+log = logging.getLogger("clipper")
 
 
 def _spoken(a: float, b: float, speech, fillers: bool, gone: tuple[bool, bool]) -> list[tuple[float, float]]:
@@ -390,12 +395,12 @@ def measure_gain(source: Path, tl: Timeline, clip: Clip, r: Recipe) -> float:
 
     def measure(tail: str, outs: list[str]) -> bytes:
         maps = [x for o in outs for x in ("-map", f"[{o}]", "-f", "null", "-")]
-        return subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-f", "lavfi", "-i", "anullsrc=d=0.1", "-ss", f"{clip.start:.3f}",
+        return quick(["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-f", "lavfi", "-i", "anullsrc=d=0.1", "-ss", f"{clip.start:.3f}",
                                "-t", f"{clip.end - clip.start + .2:.3f}", "-vn", "-i", str(source), "-filter_complex",
-                               ";".join(g) + f";[{cur}]{tail}", *maps], capture_output=True).stderr
+                               ";".join(g) + f";[{cur}]{tail}", *maps], 600).stderr
 
-    log = measure("ebur128=framelog=quiet:peak=sample[o]", ["o"])
-    m, top = re.findall(rb"I:\s+(-?[\d.]+) LUFS", log), re.findall(rb"Peak:\s+(-?[\d.]+) dBFS", log)
+    out = measure("ebur128=framelog=quiet:peak=sample[o]", ["o"])
+    m, top = re.findall(rb"I:\s+(-?[\d.]+) LUFS", out), re.findall(rb"Peak:\s+(-?[\d.]+) dBFS", out)
     level = float(m[-1]) if m else -70
     if level < -60:
         return 0.0  # liniște: nu amplificăm zgomotul
@@ -405,9 +410,9 @@ def measure_gain(source: Path, tl: Timeline, clip: Clip, r: Recipe) -> float:
         return gain
     # vârfurile lovesc limitatorul, care coboară și volumul perceput: încercăm câteva trepte și alegem între ele
     steps = [0, 1.5, 3, 4.5]
-    log = measure(f"asplit={len(steps)}" + "".join(f"[a{k}]" for k in range(len(steps))) + ";" + ";".join(
+    out = measure(f"asplit={len(steps)}" + "".join(f"[a{k}]" for k in range(len(steps))) + ";" + ";".join(
         f"[a{k}]volume={gain + d:.2f}dB,{PEAK},ebur128@t{k}=framelog=quiet[o{k}]" for k, d in enumerate(steps)), [f"o{k}" for k in range(len(steps))])
-    got = sorted((int(k), float(v)) for k, v in re.findall(rb"ebur128@t(\d)[^\[]*?I:\s+(-?[\d.]+) LUFS", log))
+    got = sorted((int(k), float(v)) for k, v in re.findall(rb"ebur128@t(\d)[^\[]*?I:\s+(-?[\d.]+) LUFS", out))
     if len(got) != len(steps):
         return gain
     return round(gain + float(np.interp(want, [v for _, v in got], steps)), 2)
@@ -463,11 +468,15 @@ class _Feed:
             self.th.join()
 
 
-def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progress, cancel: threading.Event) -> dict:
+def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progress, cancel: threading.Event, plain: bool = False) -> dict:
+    """plain: a doua încercare după o eroare, doar cu encoderul de pe procesor."""
     t_start = time.time()
     source = folder / src.file
     out_dir = folder / "clips"
     out_dir.mkdir(exist_ok=True)
+    if not source.is_file():
+        raise MediaError("Videoul sursă lipsește de pe disc. Apasă Reia ca să fie descărcat din nou sau adaugă iar fișierul.")
+    need_disk(out_dir, int((clip.end - clip.start) * 3e6) + 100 * 2**20, "randare")
     W, H = output_size(r.frame)
     grid = min(60.0, src.fps)  # ritmul la care citim sursa
     fps = float(r.frame.fps or grid)
@@ -500,8 +509,8 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     if cancel.is_set():
         raise Cancelled()
     graph, label = audio_graph(tl, clip, r, src.has_audio, bool(music), gain)
-    _, enc = encoder_args(st.encoder, r.export.codec, r.export.quality)
-    tmp = out_dir / f"{clip.id}.part.mp4"
+    _, enc = encoder_args("x264" if plain else st.encoder, r.export.codec, r.export.quality)
+    tmp = out_dir / f"{clip.id}.{os.getpid()}.part.mp4"
     dec = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", *seek_opts(source), "-ss", f"{clip.start:.3f}", "-t", f"{clip.end - clip.start + .2:.3f}",
            "-i", str(source), "-map", "0:v:0", "-an", "-vf", _decode_filter(grid, dw, dh, src.hdr) + look_filter(r.look), "-f", "rawvideo", "-"]
     cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{W}x{H}",
@@ -514,12 +523,12 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     cmd += ["-filter_complex", f"{vf};{graph}", "-map", "[v]", "-map", f"[{label}]", *enc, "-pix_fmt", "yuv420p",
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-g", str(int(fps * 2)),
             "-c:a", "aac", "-b:a", f"{r.export.audio_kbps}k", "-ar", "48000", "-t", f"{n_out / fps:.4f}", "-movflags", "+faststart", str(tmp)]
+    comp = Compositor(pl, W, H, dw, dh, r)  # înaintea proceselor: dacă dă eroare, nu rămâne nimic pornit
     d = subprocess.Popen(dec, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
     e = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
     err: list[bytes] = []
     th = threading.Thread(target=lambda: err.append(e.stderr.read()), daemon=True)
     th.start()
-    comp = Compositor(pl, W, H, dw, dh, r)
     feed = _Feed(e.stdin)
     size = dw * dh * 3 // 2
     buf = np.empty(size, np.uint8)
@@ -527,32 +536,37 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     source_planes = planes(buf, dw, dh)
     cur, frame = -1, None
     try:
-        for k in range(n_out):
-            want = int(idx[k])
-            while cur < want:
-                got = 0
-                while got < size:
-                    n = d.stdout.readinto(view[got:])
-                    if not n:
+        with Watch(e, d, cancel=cancel) as guard:
+            for k in range(n_out):
+                want = int(idx[k])
+                while cur < want:
+                    got = 0
+                    while got < size:
+                        n = d.stdout.readinto(view[got:])
+                        if not n:
+                            break
+                        got += n
+                    if got < size:
+                        if want - cur > grid:
+                            log.warning("clipul %s: imaginea sursei se termină cu %.1f s mai devreme", clip.id, (want - cur) / grid)
+                        cur = 1 << 60  # sursa s-a terminat puțin mai devreme: repetăm ultimul cadru
                         break
-                    got += n
-                if got < size:
-                    cur = 1 << 60  # sursa s-a terminat puțin mai devreme: repetăm ultimul cadru
-                    break
-                cur += 1
-                frame = source_planes
-            if frame is None:
-                raise MediaError("Nu am putut citi imaginea din sursă în acest interval.")
-            img = comp.frame(frame, want / grid, k / n_out)
-            feed.put(img)
-            if k % 15 == 0:
-                if cancel.is_set():
-                    raise Cancelled()
-                progress(.1 + .88 * k / n_out)
-        feed.close()
-        e.stdin.close()
-        e.wait()
-    except (BrokenPipeError, OSError):
+                    cur += 1
+                    frame = source_planes
+                if frame is None:
+                    raise MediaError("Nu am putut citi imaginea din sursă în acest interval.")
+                img = comp.frame(frame, want / grid, k / n_out)
+                feed.put(img)
+                guard.beat()
+                if k % 15 == 0:
+                    progress(.1 + .88 * k / n_out)
+            guard.patience(900)  # encoderul își golește coada, fără semne de viață
+            feed.close()
+            e.stdin.close()
+            e.wait()
+    except (BrokenPipeError, OSError) as x:
+        if not isinstance(x, BrokenPipeError):
+            e.kill()
         e.wait()
         if e.returncode == 0:
             e.returncode = 1
@@ -569,7 +583,16 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
         if e.returncode:
             tmp.unlink(missing_ok=True)
     if e.returncode:
-        raise MediaError("Randarea a eșuat: " + last_line(b"".join(err)))
+        text = last_line(b"".join(err))
+        why = explain_exit(e.returncode, text)
+        raise MediaError(why if why != text else "Randarea a eșuat: " + text)
+    try:
+        got = probe(tmp)["duration"]
+    except MediaError:
+        got = 0
+    if abs(got - n_out / fps) > max(1, .05 * n_out / fps):
+        tmp.unlink(missing_ok=True)
+        raise MediaError("Randarea a ieșit incompletă.")
     final = out_dir / f"{clip.id}.mp4"
     swap(tmp, final)
     return dict(file=final.name, size=final.stat().st_size, duration=round(n_out / fps, 2), took=round(time.time() - t_start, 1), at=time.time())

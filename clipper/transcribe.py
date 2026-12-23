@@ -6,14 +6,21 @@ Treapta 2 (doar clipurile alese): un model mai bun, pentru subtitrări corecte p
 from __future__ import annotations
 
 import functools
+import gc
+import logging
 import os
+import shutil
 import threading
 from pathlib import Path
 
 import numpy as np
 
 from .config import MODELS, load_settings
-from .media import Cancelled, read_wav
+from .media import Cancelled, MediaError, read_wav
+from .safe import GB, memory, need_disk, read_json, write_json
+from .signals import quiet_point
+
+log = logging.getLogger("clipper")
 
 SR = 16000
 _load_lock = threading.Lock()
@@ -29,8 +36,11 @@ PLAN = {  # calitate: ((engleză, altă limbă) pe procesor, la fel pe placă vi
 PROMPT = {"ro": "Bună ziua! Astăzi vorbim despre viață, bani și oameni. Ce părere aveți? Și eu cred că da, însă n-am știut."}
 
 
+_no_cuda = False  # placa video există, dar nu poate fi folosită (drivere lipsă, memorie plină)
+
+
 @functools.lru_cache(maxsize=1)
-def _cuda() -> bool:
+def _has_cuda() -> bool:
     try:
         import ctranslate2
         return ctranslate2.get_cuda_device_count() > 0
@@ -40,7 +50,9 @@ def _cuda() -> bool:
 
 def device() -> str:
     d = load_settings().device
-    return ("cuda" if _cuda() else "cpu") if d == "auto" else d
+    if d == "cpu" or _no_cuda:
+        return "cpu"
+    return "cuda" if d == "cuda" or _has_cuda() else "cpu"
 
 
 def model_names(lang: str = "en") -> tuple[str, str]:
@@ -55,9 +67,93 @@ def _model(name: str, dev: str):
                         cpu_threads=os.cpu_count() or 4, download_root=str(MODELS / "whisper"))
 
 
+# vârful de memorie pe procesor, măsurat, în GB
+SIZES = {"base": .7, "small": 1.2, TURBO: 2.6, "large-v3": 4.6}
+_loaded: set[tuple[str, str]] = set()
+lowered = False  # un model mai mic decât cel ales, din lipsă de memorie
+BLOCK = 1800.0  # videourile lungi se transcriu pe bucăți de o jumătate de oră: memorie constantă și reluare de unde a rămas
+
+
+def _fits(name: str) -> str:
+    """Cel mai bun model care încape în memoria liberă. Altfel sistemul ar opri toată aplicația, fără explicații."""
+    global lowered
+    if (name, "cpu") in _loaded:
+        return name
+    m = memory()
+    if not m:
+        return name
+    if m[0] < SIZES[name] * GB and _loaded:
+        _model.cache_clear()  # întâi eliberăm modelele folosite mai devreme
+        _loaded.clear()
+        gc.collect()
+        m = memory() or m
+    best = next((x for x in sorted(SIZES, key=SIZES.get, reverse=True) if SIZES[x] <= SIZES[name] and SIZES[x] * GB <= m[0]), "base")
+    if best != name:
+        lowered = True
+        log.warning("memorie liberă %.1f GB: folosesc modelul %s în loc de %s", m[0] / GB, best, name)
+    return best
+
+
+def _on_disk(name: str) -> bool:
+    return any((MODELS / "whisper").glob(f"models--*faster-*whisper-{name}/snapshots/*/model.bin"))
+
+
 def _get(name: str):
+    """Modelul cerut, sau cel mai apropiat care poate fi folosit acum. Eroarea finală spune ce e de făcut."""
+    global _no_cuda
     with _load_lock:
-        return _model(name, device())
+        dev = device()
+        if dev == "cpu":
+            name = _fits(name)
+        try:
+            return _load(name, dev)
+        except Exception as e:
+            log.warning("modelul %s (%s): %s", name, dev, str(e)[:300])
+        if dev == "cuda":
+            _no_cuda, dev = True, "cpu"
+            name = _fits(name)
+            try:
+                return _load(name, dev)
+            except Exception as e:
+                log.warning("modelul %s (cpu): %s", name, str(e)[:300])
+        if _on_disk(name):  # e pe disc, dar nu se deschide: descărcare stricată
+            for d in (MODELS / "whisper").glob(f"models--*faster-*whisper-{name}"):
+                for f in d.glob("snapshots/*/*"):  # legături către fișierele propriu-zise, care pot sta în alt folder
+                    f.resolve().unlink(missing_ok=True)
+                shutil.rmtree(d, ignore_errors=True)
+            need_disk(MODELS, int(SIZES[name] * GB), "modelul de transcriere")
+            try:
+                return _load(name, dev)
+            except Exception as e:
+                log.warning("modelul %s, a doua oară: %s", name, str(e)[:300])
+        for other in sorted(SIZES, key=lambda x: abs(SIZES[x] - SIZES[name])):  # fără internet: ce avem deja
+            if other != name and SIZES[other] <= SIZES[name] and _on_disk(other):
+                try:
+                    m = _load(other, dev)
+                    log.warning("folosesc modelul %s, deja descărcat", other)
+                    return m
+                except Exception as e:
+                    log.warning("modelul %s: %s", other, str(e)[:300])
+        need_disk(MODELS, int(SIZES[name] * GB), "modelul de transcriere")
+        raise MediaError("Modelul de transcriere nu a putut fi descărcat. Verifică internetul (site-ul huggingface.co trebuie să fie accesibil), apoi apasă Reia.")
+
+
+def _load(name: str, dev: str):
+    m = _model(name, dev)
+    if dev == "cpu":
+        _loaded.add((name, dev))
+    return m
+
+
+def _gpu_failed(e: Exception) -> bool:
+    """Placa video a cedat la lucru: trecem pe procesor și o luăm de la capăt."""
+    global _no_cuda
+    if device() != "cuda" or isinstance(e, (Cancelled, MediaError)):
+        return False
+    log.warning("placa video nu poate transcrie, trec pe procesor: %s", str(e)[:300])
+    _no_cuda = True
+    _model.cache_clear()
+    return True
 
 
 def detect(wav: Path, duration: float) -> str:
@@ -82,17 +178,41 @@ def _run(name: str, audio: np.ndarray, language: str):
     return segs
 
 
-def full(wav: Path, duration: float, language: str, progress, cancel) -> tuple[str, list[list]]:
-    lang = detect(wav, duration) if language == "auto" else language
-    audio = read_wav(wav)
+def full(wav: Path, duration: float, language: str, progress, cancel, part: Path | None = None) -> tuple[str, list[list]]:
+    try:
+        return _full(wav, duration, language, progress, cancel, part)
+    except Exception as e:
+        if not _gpu_failed(e):
+            raise
+        return _full(wav, duration, language, progress, cancel, part)
+
+
+def _full(wav: Path, duration: float, language: str, progress, cancel, part: Path | None) -> tuple[str, list[list]]:
+    key = [language, load_settings().speech_quality, load_settings().vocabulary]
+    old = read_json(part) if part else None
+    if isinstance(old, dict) and old.get("key") == key and old.keys() >= {"lang", "t", "words"}:
+        lang, t, words = old["lang"], old["t"], old["words"]
+        log.info("transcrierea continuă de la minutul %d", t // 60)
+    else:
+        lang, t, words = detect(wav, duration) if language == "auto" else language, 0.0, []
     name = model_names(lang)[0]
-    _get(name)
-    words: list[list] = []
-    for s in _run(name, audio, lang):
+    while t < duration:
         if cancel.is_set():
             raise Cancelled()
-        words += _words(s, 0, lang)
-        progress(min(1.0, s.end / max(1, duration)))
+        end = t + BLOCK
+        # tăiem într-o pauză; o coadă scurtă rămâne la ultima bucată
+        end = quiet_point(wav, end, end - 15, end + 15) if end < duration - 300 else duration
+        audio = read_wav(wav, t, end)
+        if len(audio) < SR // 2:
+            break
+        for s in _run(name, audio, lang):
+            if cancel.is_set():
+                raise Cancelled()
+            words += _words(s, t, lang)
+            progress(min(1.0, (t + s.end) / max(1, duration)))
+        t = end
+        if part and t < duration:
+            write_json(part, dict(key=key, lang=lang, t=t, words=words))
     return lang, tidy(words)
 
 
@@ -106,7 +226,12 @@ def refine(wav: Path, start: float, end: float, language: str) -> list[list]:
     name = model_names(language)[1]
     _get(name)
     with _clip_lock:
-        out = [w for s in _run(name, audio, language) for w in _words(s, a, language)]
+        try:
+            out = [w for s in _run(name, audio, language) for w in _words(s, a, language)]
+        except Exception as e:
+            if not _gpu_failed(e):
+                raise
+            out = [w for s in _run(model_names(language)[1], audio, language) for w in _words(s, a, language)]
     # păstrăm doar cuvintele care încap în clip (centrul lor e înăuntru)
     return [w for w in tidy(out) if start - 0.15 <= (w[0] + w[1]) / 2 <= end + 0.15]
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import functools
+import hashlib
 import io
 import ipaddress
 import json
@@ -12,6 +13,8 @@ import os
 import platform
 import re
 import secrets
+import shutil
+import tempfile
 import time
 import uuid
 import zipfile
@@ -20,17 +23,19 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, Form, File
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import Headers
 
-from . import __version__, config, download, jobs, lexicon as lx, llm, media, presets, store, transcribe
+from . import __version__, config, download, jobs, lexicon as lx, llm, media, presets, report, store, transcribe
 from .captions import FONT_INFO
 from .models import Clip, Project, Recipe, Source, Word
 from .render import preview as frame_preview
+from .safe import FULL, explain, free_disk, need_disk, read_json, write_json
 
 log = logging.getLogger("clipper")
 VIDEO = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".ts", ".flv", ".wmv", ".mpg", ".mpeg", ".mts", ".3gp"}
@@ -61,8 +66,9 @@ def _broadcast(kind: str, p: Project | None, pid: str) -> None:
 
     def push():
         for q in list(_subs):
-            if q.qsize() < 500:
-                q.put_nowait(data)
+            if q.qsize() >= 500:  # pagină adormită: păstrăm ce e mai nou
+                q.get_nowait()
+            q.put_nowait(data)
     try:
         _loop.call_soon_threadsafe(push)
     except RuntimeError:
@@ -74,11 +80,16 @@ async def lifespan(_: FastAPI):
     global _loop
     _loop = asyncio.get_running_loop()
     media.require_ffmpeg()
-    store.load_all()
+    shutil.rmtree(config.TMP, ignore_errors=True)  # încărcări rămase la jumătate
+    config.TMP.mkdir(exist_ok=True)
+    before, tempfile.tempdir = tempfile.tempdir, str(config.TMP)
+    waiting = store.load_all()
     store.on_change(_broadcast)
+    jobs.resume(*waiting)
     jobs.resume_previews()
     lx.use_extra(config.load_settings().censor_words)
     yield
+    tempfile.tempdir = before
     jobs.shutdown()
 
 
@@ -111,14 +122,48 @@ def guard(request: Request, cred: HTTPBasicCredentials | None = Depends(_basic))
 app = FastAPI(title="Clipper 2027", version=__version__, lifespan=lifespan, dependencies=[Depends(guard)])
 
 
+class Fits:
+    """Un fișier care nu încape e refuzat înainte să fie trimis, nu după o oră de încărcare."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["method"] in ("POST", "PUT"):
+            size = Headers(scope=scope).get("content-length", "")
+            if size.isdigit() and int(size) > 2**20:
+                try:  # se scrie o copie temporară, apoi la locul lui
+                    need_disk(config.DATA, int(int(size) * 2.1) + 200 * 2**20, "acest fișier")
+                except media.MediaError as e:
+                    return await JSONResponse({"detail": str(e)}, 507, headers={"Connection": "close"})(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(Fits)
+
+
 @app.exception_handler(media.MediaError)
 async def _media_error(_, e):
     return JSONResponse({"detail": str(e)}, 400)
 
 
+@app.exception_handler(OSError)
+async def _disk_error(request: Request, e: OSError):
+    text = explain(e)
+    log.error("%s %s: %s", request.method, request.url.path, e, exc_info=None if text == FULL else e)
+    return JSONResponse({"detail": text}, 507 if text == FULL else 500)
+
+
 @app.exception_handler(KeyError)
 async def _missing(_, e):
     return JSONResponse({"detail": "Nu există (poate a fost șters)."}, 404)
+
+
+@app.exception_handler(Exception)
+async def _unknown(request: Request, e: Exception):
+    log.error("%s %s", request.method, request.url.path, exc_info=e)
+    text = explain(e)
+    return JSONResponse({"detail": text}, 507 if text == FULL else 500)
 
 
 @app.exception_handler(ValidationError)
@@ -139,12 +184,26 @@ def _public(s: config.Settings) -> dict:
     return d
 
 
+@functools.lru_cache(maxsize=1)
+def _build() -> str:
+    """Amprenta interfeței: o pagină rămasă deschisă peste o actualizare află că e veche."""
+    try:
+        return hashlib.sha256((config.STATIC / "index.html").read_bytes()).hexdigest()[:12]
+    except OSError:
+        return ""
+
+
 @app.get("/api/boot")
 def boot():
     s = config.load_settings()
-    return dict(version=__version__, settings=_public(s), defaults=Recipe().model_dump(), presets=presets.every(),
+    return dict(version=__version__, build=_build(), settings=_public(s), defaults=Recipe().model_dump(), presets=presets.every(),
                 fonts=[dict(name=n, file=f, line=k) for n, (f, k) in FONT_INFO.items()],
                 library=library(), ai=llm.enabled(s), projects=[summary(p) for p in store.all_projects()])
+
+
+@app.get("/api/health")
+async def health():
+    return dict(ok=True)
 
 
 @app.get("/api/system")
@@ -179,11 +238,15 @@ def _size(d: Path) -> int:
     return total
 
 
+@app.get("/api/report")
+def get_report():
+    return PlainTextResponse(report.text(versions(), transcribe.device()), headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/storage")
 def storage():
-    import shutil
     ps = sorted(({"id": p.id, "title": p.source.title or p.source.url, "bytes": _size(store.folder(p.id))} for p in store.all_projects()), key=lambda x: -x["bytes"])
-    return dict(projects=ps, models=_size(config.MODELS), library=_size(config.LIBRARY), free=shutil.disk_usage(config.DATA).free)
+    return dict(projects=ps, models=_size(config.MODELS), library=_size(config.LIBRARY), free=free_disk(config.DATA))
 
 
 class SettingsIn(BaseModel):
@@ -240,6 +303,12 @@ def del_cookies():
     return dict(ok=True)
 
 
+@app.post("/api/recipe")
+def check_recipe(raw: dict[str, Any]):
+    """Rețeta ținută minte de browser, adusă la forma versiunii de acum."""
+    return config.mend(raw).model_dump()
+
+
 class PresetIn(BaseModel):
     name: str
     recipe: Recipe
@@ -281,7 +350,7 @@ async def add_asset(file: UploadFile = File(...)):
     aid = uuid.uuid4().hex[:10]
     f = config.LIBRARY / f"{aid}{ext}"
     await _save(file, f, 200 * 2**20)
-    f.with_suffix(".json").write_text(json.dumps({"name": Path(file.filename or aid).name[:120]}), "utf-8")
+    write_json(f.with_suffix(".json"), {"name": Path(file.filename or aid).name[:120]})
     return dict(id=aid, library=library())
 
 
@@ -357,7 +426,6 @@ async def upload(file: UploadFile = File(...), recipe: str = Form("{}")):
         await _save(file, d / f"source{ext}", 60 * 2**30)
         await run_in_threadpool(media.probe, d / f"source{ext}")
     except BaseException:
-        import shutil
         shutil.rmtree(d, ignore_errors=True)
         raise
     store.add(p)
@@ -375,10 +443,7 @@ def project(pid: str):
     p = store.get(pid)
     d = store.folder(pid)
     out = p.model_dump()
-    try:
-        out["curve"] = json.loads((d / "curve.json").read_text())
-    except (OSError, ValueError):
-        out["curve"] = None
+    out["curve"] = read_json(d / "curve.json")
     return out
 
 
@@ -630,6 +695,7 @@ def zip_all(pid: str, ids: str = ""):
     rows = io.StringIO()
     w = csv.writer(rows)
     w.writerow(["fisier", "scor", "start_s", "final_s", "titlu", "descriere", "hashtaguri", "sursa"])
+    need_disk(d, sum(c.render.size or 0 for c in clips) + 50 * 2**20, "arhiva ZIP")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
         for i, c in enumerate(clips, 1):
             ex = c.recipe(p.recipe).export

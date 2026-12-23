@@ -7,7 +7,7 @@ import { ProjectPage } from "./project";
 import { SettingsPage } from "./settings";
 import "./style.css";
 import type { Boot, Summary } from "./types";
-import { Ctx, Icon, STAGE, type Store } from "./ui";
+import { Ctx, Guard, Icon, STAGE, type Store } from "./ui";
 
 const route = () => location.hash.slice(2).split("/").filter(Boolean);
 
@@ -19,9 +19,11 @@ function App() {
   const [live, setLive] = useState<Store["live"]>({});
   const [toasts, setToasts] = useState<{ id: number; m: string; bad?: boolean }[]>([]);
   const [menu, setMenu] = useState(false);
+  const [off, setOff] = useState(false), [epoch, setEpoch] = useState(0), [stale, setStale] = useState(false);
+  const build = useRef("");
   const seq = useRef(0), seen = useRef(new Map<string, boolean>());
 
-  const load = useCallback(() => get<Boot>("/api/boot").then((b) => { setBootRaw(b); setProjects(b.projects); setFail(""); }).catch((e) => setFail(e.message)), []);
+  const load = useCallback(() => get<Boot>("/api/boot").then((b) => { if (build.current && b.build !== build.current) setStale(true); build.current ||= b.build; setBootRaw(b); setProjects(b.projects); setFail(""); }).catch((e) => setFail(e.message)), []);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     let at = route();
@@ -52,10 +54,21 @@ function App() {
     }
   }, [boot?.version]);
   useEffect(() => {
-    const es = new EventSource("/api/events");
-    let first = true;
-    es.onopen = () => { if (!first) { setLive({}); load(); } first = false; /* după o repornire, progresul vechi nu mai e valabil */ };
-    es.onmessage = (e) => {
+    let es: EventSource, first = true, timer = 0, late = 0;
+    const open = () => {
+      es = new EventSource("/api/events");
+      es.onopen = () => {
+        clearTimeout(late); late = 0; setOff(false);
+        if (!first) { setLive({}); setEpoch((n) => n + 1); load(); } // după o repornire, progresul vechi nu mai e valabil
+        first = false;
+      };
+      es.onerror = () => {
+        late ||= window.setTimeout(() => setOff(true), 4000); // o clipire de rețea nu merită un anunț
+        if (es.readyState === EventSource.CLOSED) { clearTimeout(timer); timer = window.setTimeout(open, 2500); } // la 502 browserul renunță; noi nu
+      };
+      es.onmessage = heard;
+    };
+    const heard = (e: MessageEvent) => {
       const m = JSON.parse(e.data) as { kind: string; id: string; project?: Summary; renders?: any };
       if (m.kind === "deleted") return setProjects((ps) => ps.filter((p) => p.id !== m.id));
       const s = m.project!;
@@ -65,7 +78,8 @@ function App() {
       setProjects((ps) => (ps.some((p) => p.id === s.id) ? ps.map((p) => (p.id === s.id ? s : p)) : [s, ...ps]));
       setLive((l) => ({ ...l, [m.id]: { summary: s, renders: m.renders, n: (l[m.id]?.n ?? 0) + 1 } }));
     };
-    return () => es.close();
+    open();
+    return () => { clearTimeout(timer); clearTimeout(late); es.close(); };
   }, [load]);
 
   const toast = useCallback((m: string, bad?: boolean) => {
@@ -74,7 +88,7 @@ function App() {
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), bad ? 7000 : 3200);
   }, []);
   const setBoot = useCallback<Store["setBoot"]>((f) => setBootRaw((b) => b && f(b)), []);
-  const store = useMemo(() => boot && { boot, setBoot, projects, toast, live }, [boot, setBoot, projects, toast, live]);
+  const store = useMemo(() => boot && { boot, setBoot, projects, toast, live, epoch }, [boot, setBoot, projects, toast, live, epoch]);
 
   if (!store) return (
     <main className="solo">{fail ? <><h1>Clipper nu răspunde</h1><p>{fail}</p><button className="btn primary" onClick={load}>Încearcă din nou</button></> : <p className="dim">Se deschide</p>}</main>
@@ -106,7 +120,9 @@ function App() {
         </nav>
         {menu && <div className="scrim" onClick={() => setMenu(false)} />}
         <main>
-          {page === "p" && id ? <ProjectPage key={id} id={id} clip={cid} /> : page === "setari" ? <SettingsPage at={id} /> : <Home />}
+          {off && <div className="notice bad" role="alert"><p>Nu mai am legătură cu aplicația. Mă reconectez singur; ce era în lucru continuă pe server.</p></div>}
+          {stale && !off && <div className="notice" role="status"><p>Aplicația a fost actualizată.</p><button type="button" className="btn primary" onClick={() => location.reload()}>Reîncarcă pagina</button></div>}
+          <Guard key={path.join("/")}>{page === "p" && id ? <ProjectPage key={id} id={id} clip={cid} /> : page === "setari" ? <SettingsPage at={id} /> : <Home />}</Guard>
         </main>
       </div>
       <div className="toasts" role="status">{toasts.map((t) => <div key={t.id} className={t.bad ? "bad" : ""}>{t.m}</div>)}</div>
@@ -124,4 +140,4 @@ function status(p: Summary) {
   return p.clips === 1 ? "1 clip" : `${p.clips} clipuri`;
 }
 
-createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);
+createRoot(document.getElementById("root")!).render(<StrictMode><Guard><App /></Guard></StrictMode>);

@@ -5,8 +5,9 @@ import json
 import re
 import uuid
 
-from .config import DATA, swap
+from .config import DATA, mend
 from .models import Recipe
+from .safe import write_text
 
 _FILE = DATA / "presets.json"
 
@@ -42,8 +43,9 @@ BUILTIN = [
 
 def _user() -> list[dict]:
     try:
-        return json.loads(_FILE.read_text("utf-8"))
-    except (OSError, ValueError):
+        items = json.loads(_FILE.read_text("utf-8"))
+        return [u for u in items if isinstance(u, dict) and isinstance(u.get("name"), str) and u.get("id")]
+    except (OSError, ValueError, TypeError):
         return []
 
 
@@ -52,7 +54,7 @@ def every() -> list[dict]:
     for u in _user():
         try:
             out.append(dict(id=u["id"], name=u["name"], builtin=False,
-                            recipe=Recipe.model_validate(u["recipe"]).model_dump()))
+                            recipe=mend(u["recipe"]).model_dump()))
         except (ValueError, KeyError):
             continue
     return out
@@ -74,6 +76,4 @@ def delete(pid: str) -> None:
 
 
 def _write(items: list[dict]) -> None:
-    tmp = _FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(items, ensure_ascii=False, indent=1), "utf-8")
-    swap(tmp, _FILE)
+    write_text(_FILE, json.dumps(items, ensure_ascii=False, indent=1))

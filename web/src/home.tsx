@@ -7,12 +7,14 @@ import { Danger, Icon, Toggle, useStore } from "./ui";
 
 const KEY = "clipper.recipe";
 
+const kind = (v: unknown) => (Array.isArray(v) ? "list" : v === null ? "null" : typeof v);
 /** Completează rețeta salvată cu valorile noi apărute între versiuni. */
 function merge(base: Recipe, saved: any): Recipe {
   const out = structuredClone(base) as any;
   for (const k of Object.keys(out)) {
     if (saved?.[k] === undefined) continue;
-    out[k] = typeof out[k] === "object" ? { ...out[k], ...saved[k] } : saved[k];
+    if (kind(out[k]) !== kind(saved[k])) continue;
+    out[k] = kind(out[k]) === "object" ? { ...out[k], ...Object.fromEntries(Object.entries(saved[k]).filter(([x, v]) => kind(out[k][x]) === kind(v))) } : saved[k];
   }
   return out;
 }
@@ -71,8 +73,11 @@ export function Home() {
   const pick = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const { range_start: _a, range_end: _b, query: _c, ...find } = r.find;
-    localStorage.setItem(KEY, JSON.stringify({ ...r, find }));
+    try { localStorage.setItem(KEY, JSON.stringify({ ...r, find })); } catch { /* fără spațiu sau navigare privată */ }
   }, [r]);
+  useEffect(() => { // valori rămase de la o versiune mai veche: serverul le aduce la zi, altfel ar refuza videoul
+    post<Recipe>("/api/recipe", r).then((x) => JSON.stringify(x) !== JSON.stringify(r) && setR(x)).catch(() => {});
+  }, []);
   const urls = links.split(/[\s,]+/).filter(Boolean);
   const n = urls.length + files.length;
 

@@ -243,3 +243,4 @@ class Project(BaseModel):
     source: Source
     recipe: Recipe = Recipe()
     clips: list[Clip] = []
+    tries: int = 0  # de câte ori a fost reluat singur după o oprire bruscă

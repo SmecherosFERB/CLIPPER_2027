@@ -1,15 +1,24 @@
 """Aduce video + metadate + subtitrări + graficul „most replayed” cu yt-dlp."""
 from __future__ import annotations
 
+import importlib
 import json
+import logging
+import os
 import re
 import shutil
+import subprocess
+import sys
 import threading
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
 from .config import COOKIES, load_settings
 from .media import Cancelled, MediaError
+from .safe import FULL, explain, need_disk, write_json
+
+log = logging.getLogger("clipper")
 
 
 def check_url(url: str) -> str:
@@ -20,6 +29,103 @@ def check_url(url: str) -> str:
     if u.scheme not in ("http", "https") or not u.hostname:
         raise MediaError(f"„{url[:80]}” nu este un link valid.")
     return url
+
+
+# -- yt-dlp la zi ------------------------------------------------------------
+
+_busy = threading.Lock()  # ținut cât timp se descarcă sau se actualizează: fișierele yt-dlp nu se schimbă sub noi
+_stale = False  # pe disc e o versiune mai nouă decât cea încărcată
+_MARK = Path(sys.prefix) / ".yt-dlp"  # lângă pachete, nu în date: o imagine Docker nouă pornește cu propria versiune
+
+
+def can_update() -> bool:
+    """Doar în mediul nostru (Docker, start.sh, start.bat), nu în Python-ul sistemului."""
+    return bool(os.environ.get("CLIPPER_AUTO_UPDATE")) and sys.prefix != sys.base_prefix
+
+
+def _age() -> float:
+    try:
+        return time.time() - _MARK.stat().st_mtime
+    except OSError:
+        return 1e9
+
+
+def _installed() -> str:
+    """Versiunea de pe disc, verificată într-un proces separat. Gol = nu pornește."""
+    try:
+        r = subprocess.run([sys.executable, "-c", "import yt_dlp; print(yt_dlp.version.__version__)"], capture_output=True, text=True, timeout=60)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def _pip(*args: str) -> bool:
+    try:
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-input", *args],
+                           timeout=240, capture_output=True, text=True)
+        if r.returncode:
+            log.warning("yt-dlp nu s-a actualizat: %s", r.stderr.strip()[-300:])
+        return r.returncode == 0
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log.warning("yt-dlp nu s-a actualizat: %s", e)
+        return False
+
+
+def _update() -> bool:
+    """Ultima versiune yt-dlp. True dacă s-a schimbat ceva. Se cheamă cu _busy ținut."""
+    global _stale
+    before = _installed()
+    ok = _pip("-U", "yt-dlp[default]")
+    now = _installed()
+    if not now:  # actualizare întreruptă la mijloc: refacem pachetul
+        _pip("--force-reinstall", "yt-dlp[default]" if ok or not before else f"yt-dlp[default]=={before}")
+        now = _installed()
+    if ok:
+        try:
+            _MARK.touch()
+        except OSError:
+            pass
+    if now and now != before:
+        log.info("yt-dlp actualizat: %s -> %s", before or "stricat", now)
+        _stale = True
+        return True
+    return False
+
+
+def keep_fresh() -> None:
+    """Rulează în fundal cât e pornită aplicația: site-urile video se schimbă des, iar serverele nu se repornesc cu lunile."""
+    if not can_update():
+        return
+
+    def loop():
+        while True:
+            if _age() > 86400 and _busy.acquire(blocking=False):
+                try:
+                    _update()
+                except Exception:
+                    log.exception("actualizarea yt-dlp")
+                finally:
+                    _busy.release()
+            time.sleep(3600)
+    threading.Thread(target=loop, daemon=True, name="yt-dlp").start()
+
+
+def _ytdlp():
+    global _stale
+    if _stale:
+        for m in [m for m in sys.modules if m.split(".")[0] in ("yt_dlp", "yt_dlp_ejs")]:
+            del sys.modules[m]
+        importlib.invalidate_caches()
+        _stale = False
+    try:
+        import yt_dlp
+    except ImportError:
+        if not can_update():
+            raise MediaError("Lipsește yt-dlp, programul care descarcă videouri. Reinstalează aplicația.") from None
+        _update()
+        importlib.invalidate_caches()
+        import yt_dlp
+    return yt_dlp
 
 
 def _base_opts() -> dict:
@@ -44,15 +150,33 @@ def _base_opts() -> dict:
     return o
 
 
+def _network(low: str) -> bool:
+    return any(x in low for x in ("timed out", "timeout", "name resolution", "getaddrinfo", "name or service", "connection reset", "connection refused",
+                                  "connection aborted", "remote end closed", "network is unreachable", "incompleteread", "incomplete read", "bytes read",
+                                  "ssl: unexpected_eof", "http error 500", "http error 502", "http error 503", "http error 504", "temporary failure"))
+
+
+def _outdated(low: str) -> bool:
+    """Semne că site-ul s-a schimbat, iar yt-dlp nu știe încă."""
+    return any(x in low for x in ("http error 403", "http error 400", "unable to extract", "nsig", "signature", "player response", "failed to parse", "please report this issue",
+                                  "only images are available", "requested format is not available", "failed to extract"))
+
+
 def _explain(e: Exception) -> str:
     m = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "")
     low = m.lower()
     if "not a bot" in low or "http error 429" in low:
         return ("YouTube cere confirmarea că nu ești robot. În Setări, alege browserul în care ești logat pe YouTube "
                 "sau încarcă un fișier cookies.txt, apoi apasă Reia.")
+    if "no space left" in low:
+        return FULL
     if "403" in low:
-        return ("Site-ul a refuzat descărcarea (403). Repornește aplicația, ca să ia ultima versiune de yt-dlp, "
-                "sau alege în Setări browserul în care ești logat, apoi apasă Reia.")
+        return ("Site-ul a refuzat descărcarea (403), chiar și cu ultima versiune de yt-dlp. Alege în Setări browserul în care "
+                "ești logat sau încarcă un cookies.txt, apoi apasă Reia.")
+    if "cookies" in low and ("could not" in low or "failed" in low or "unsupported" in low or "permission" in low):
+        return "Nu pot citi cookies din browserul ales. Închide browserul sau încarcă în Setări un fișier cookies.txt, apoi apasă Reia."
+    if _network(low):
+        return "Nu pot ajunge la site: conexiunea la internet a picat sau e foarte lentă. Verifică internetul, apoi apasă Reia."
     if "private" in low:
         return "Videoul este privat. Adaugă în Setări cookies de la un cont care are acces."
     if "unsupported url" in low:
@@ -63,9 +187,44 @@ def _explain(e: Exception) -> str:
 
 
 def fetch(url: str, dest: Path, progress, cancel: threading.Event) -> dict:
-    """Descarcă în dest/source.* și întoarce metadatele utile (scrise și în meta.json)."""
-    import yt_dlp
+    """Descarcă în dest/source.* și întoarce metadatele utile (scrise și în meta.json).
+    Reîncearcă singur la probleme de rețea și cu un yt-dlp nou dacă site-ul s-a schimbat."""
+    need_disk(dest, 2**30, "descărcare")
+    while not _busy.acquire(timeout=.5):  # se termină actualizarea
+        if cancel.is_set():
+            raise Cancelled()
+    try:
+        if can_update() and _age() > 3 * 86400:
+            _update()
+        waits, refreshed = [3, 10, 30], False
+        while True:
+            y = _ytdlp()
+            try:
+                return _fetch(y, url, dest, progress, cancel)
+            except (Cancelled, MediaError):
+                raise
+            except Exception as e:
+                if cancel.is_set():
+                    raise Cancelled() from None
+                low = str(e).lower()
+                log.warning("descărcare %s: %s: %s", url, type(e).__name__, str(e)[:400])
+                known = isinstance(e, y.utils.YoutubeDLError)
+                if _network(low) and waits:
+                    if cancel.wait(waits.pop(0)):
+                        raise Cancelled() from None
+                    continue
+                if (_outdated(low) or not known) and not refreshed and can_update():
+                    refreshed = True
+                    if _age() > 3600 and _update():
+                        continue
+                if isinstance(e, OSError) and not known:
+                    raise MediaError(explain(e)) from None
+                raise MediaError(_explain(e)) from None
+    finally:
+        _busy.release()
 
+
+def _fetch(yt_dlp, url: str, dest: Path, progress, cancel: threading.Event) -> dict:
     height = load_settings().download_height
 
     def hook(d):
@@ -86,39 +245,37 @@ def fetch(url: str, dest: Path, progress, cancel: threading.Event) -> dict:
         "outtmpl": str(dest / "source.%(ext)s"),
         "progress_hooks": [hook],
     }
-    try:
-        with yt_dlp.YoutubeDL(opts) as y:
-            info = y.extract_info(url, download=False)
-            if info.get("entries") is not None:
-                entries = [e for e in info["entries"] if e]
-                if not entries:
-                    raise MediaError("Nu am găsit niciun video la acest link.")
-                info = entries[0]
-            if info.get("is_live"):
-                raise MediaError("Transmisiunea este încă live. Încearcă după ce se termină.")
-            meta = _meta(info)
-            (dest / "meta.json").write_text(json.dumps(meta), "utf-8")
-            meta["captions_file"] = _captions(y, info, dest)
-            y.process_ie_result(info, download=True)
-    except (Cancelled, MediaError):
-        raise
-    except yt_dlp.utils.DownloadError as e:
-        if cancel.is_set():
-            raise Cancelled() from None
-        raise MediaError(_explain(e)) from None
-    files = [f for f in dest.glob("source.*") if f.suffix not in (".part", ".ytdl", ".json")]
+    with yt_dlp.YoutubeDL(opts) as y:
+        info = y.extract_info(url, download=False)
+        if not info:
+            raise MediaError("Nu am găsit niciun video la acest link.")
+        if info.get("entries") is not None:
+            entries = [e for e in info["entries"] if e]
+            if not entries:
+                raise MediaError("Nu am găsit niciun video la acest link.")
+            info = entries[0]
+        if info.get("is_live"):
+            raise MediaError("Transmisiunea este încă live. Încearcă după ce se termină.")
+        size = sum(f.get("filesize") or f.get("filesize_approx") or 0 for f in info.get("requested_formats") or [info])
+        if size:
+            need_disk(dest, int(size * 2.1) + 2**29, "acest video")  # sunetul și imaginea se unesc într-un al doilea fișier
+        meta = _meta(info)
+        meta["captions_file"] = _captions(y, info, dest)
+        y.process_ie_result(info, download=True)
+    files = [f for f in dest.glob("source.*") if f.suffix not in (".part", ".ytdl", ".json") and ".part" not in f.name]
+    files = [f for f in files if f.name.count(".") == 1] or files  # fluxuri separate rămase de la o încercare întreruptă
     if not files:
         raise MediaError("Descărcarea s-a terminat fără fișier video.")
     meta["file"] = max(files, key=lambda f: f.stat().st_size).name
-    (dest / "meta.json").write_text(json.dumps(meta), "utf-8")
+    write_json(dest / "meta.json", meta)
     return meta
 
 
 def _meta(i: dict) -> dict:
     return dict(title=i.get("title") or "", channel=i.get("channel") or i.get("uploader") or "",
                 duration=i.get("duration") or 0, language=(i.get("language") or "").split("-")[0],
-                heatmap=[[h["start_time"], h["end_time"], h["value"]] for h in i.get("heatmap") or []],
-                chapters=[[c["start_time"], c.get("end_time") or 0, c.get("title") or ""] for c in i.get("chapters") or []],
+                heatmap=[[h["start_time"], h["end_time"], h["value"]] for h in i.get("heatmap") or [] if {"start_time", "end_time", "value"} <= h.keys()],
+                chapters=[[c["start_time"], c.get("end_time") or 0, c.get("title") or ""] for c in i.get("chapters") or [] if c.get("start_time") is not None],
                 tags=(i.get("tags") or [])[:20])
 
 
@@ -137,7 +294,7 @@ def _captions(y, info: dict, dest: Path) -> str:
         except Exception:
             return ""  # opțional: fără subtitrări, transcriem noi
         if len(words) > 20:
-            (dest / "captions.json").write_text(json.dumps({"lang": k.split("-")[0], "words": words}), "utf-8")
+            write_json(dest / "captions.json", {"lang": k.split("-")[0], "words": words})
             return "captions.json"
     return ""
 

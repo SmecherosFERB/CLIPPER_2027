@@ -1,30 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import logging
 import os
-import subprocess
+import socket
 import sys
 import threading
-import time
 import webbrowser
-
-
-def update_ytdlp() -> None:
-    """Site-urile video se schimbă des: la 3 zile luăm ultima versiune yt-dlp. Doar în mediul creat de start.sh / start.bat."""
-    if not os.environ.get("CLIPPER_AUTO_UPDATE") or sys.prefix == sys.base_prefix:
-        return
-    from .config import DATA
-    mark = DATA / ".yt-dlp"
-    if mark.exists() and time.time() - mark.stat().st_mtime < 3 * 86400:
-        return
-    try:
-        r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "-U", "yt-dlp[default]"],
-                           timeout=90, capture_output=True)
-        if r.returncode == 0:
-            mark.touch()
-    except (OSError, subprocess.TimeoutExpired):
-        pass  # fără internet mergem mai departe cu ce avem
 
 
 def main() -> None:
@@ -36,15 +19,33 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8027)
     ap.add_argument("--no-browser", action="store_true", help="nu deschide browserul la pornire")
     ap.add_argument("--fetch-models", action="store_true", help="descarcă modelele acum și ieși")
+    ap.add_argument("--check", nargs="?", const="tot", default="", help="verifică instalarea și ieși")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     for n in ("httpx", "httpx2", "faster_whisper", "huggingface_hub"):
         logging.getLogger(n).setLevel(logging.ERROR)
-    from . import media
+    try:
+        from . import config, download, media, report
+    except OSError as e:
+        sys.exit(f"Folderul de date {os.environ.get('CLIPPER_DATA', 'data')} nu poate fi folosit: {e.strerror}. Aplicația are nevoie să scrie în el.\n"
+                 f"În Docker, pentru un folder legat din afară: sudo chown -R {getattr(os, 'getuid', lambda: 1000)()} <folderul>")
+    probe = config.DATA / ".scriere"
+    try:
+        probe.write_text("ok")
+        probe.unlink()
+    except OSError as e:
+        if e.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):  # disc plin: pornim, ca omul să poată șterge videouri
+            logging.warning("scriere de probă: %s", e)
+        else:
+            sys.exit(f"Nu pot scrie în {config.DATA}: {e.strerror}. Verifică permisiunile folderului și spațiul liber.")
+    report.begin()
     try:
         media.require_ffmpeg()
     except media.MediaError as e:
         sys.exit(str(e))
+    if a.check:
+        from . import check
+        sys.exit(check.run(a.check))
     if a.fetch_models:
         from . import signals, transcribe
         signals._yamnet()
@@ -52,7 +53,13 @@ def main() -> None:
             transcribe._get(n)
         print("Modelele sunt pregătite.")
         return
-    update_ytdlp()
+    where = "127.0.0.1" if a.host in ("0.0.0.0", "::") else a.host
+    try:
+        socket.create_connection((where, a.port), 1).close()
+        sys.exit(f"Portul {a.port} e deja folosit: poate Clipper rulează deja (http://localhost:{a.port}). Închide-l sau pornește cu --port {a.port + 1}.")
+    except OSError:
+        pass
+    download.keep_fresh()
     import uvicorn
     from .server import PASSWORD, app
     url = f"http://{'localhost' if a.host in ('127.0.0.1', '0.0.0.0') else a.host}:{a.port}"

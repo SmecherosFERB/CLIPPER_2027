@@ -3,17 +3,18 @@
 set -e
 cd "$(dirname "$0")"
 command -v ffmpeg >/dev/null || { echo "Lipsește ffmpeg. macOS: brew install ffmpeg   Ubuntu/Debian: sudo apt install ffmpeg"; exit 1; }
-PY=""
-for p in python3.14 python3.13 python3.12 python3; do
-  if command -v "$p" >/dev/null && "$p" -c 'import sys; sys.exit(not (3, 12) <= sys.version_info[:2] <= (3, 14))'; then PY=$p; break; fi
-done
-[ -n "$PY" ] || { echo "Ai nevoie de Python 3.12 - 3.14: https://www.python.org/downloads/"; exit 1; }
-[ -x .venv/bin/python ] || "$PY" -m venv .venv
-if [ ! -f .venv/gata ] || [ pyproject.toml -nt .venv/gata ]; then
+if ! .venv/bin/python -c "" 2>/dev/null; then  # lipsește sau a rămas de la un Python scos din sistem
+  PY=""
+  for p in python3.14 python3.13 python3.12 python3; do
+    if command -v "$p" >/dev/null && "$p" -c 'import sys; sys.exit(not (3, 12) <= sys.version_info[:2] <= (3, 14))'; then PY=$p; break; fi
+  done
+  [ -n "$PY" ] || { echo "Ai nevoie de Python 3.12 - 3.14: https://www.python.org/downloads/"; exit 1; }
+  "$PY" -m venv --clear .venv || { echo "Nu pot crea mediul Python. Ubuntu/Debian: sudo apt install python3-venv"; exit 1; }
+fi
+if ! cmp -s requirements.lock .venv/gata; then
   echo "Instalez dependențele (o singură dată, câteva minute)..."
-  .venv/bin/python -m pip install -q --upgrade pip
-  .venv/bin/python -m pip install -q -e .
-  touch .venv/gata
+  .venv/bin/python -m pip install -q --disable-pip-version-check --retries 10 -r requirements.lock || { echo "Instalarea nu a reușit. Verifică internetul și pornește din nou."; exit 1; }
+  cp requirements.lock .venv/gata
 fi
 export CLIPPER_AUTO_UPDATE=1
 exec .venv/bin/python -m clipper "$@"

@@ -4,11 +4,11 @@ import { ACCENTS, canNotify, chime, setPrefs, usePrefs } from "./prefs";
 import type { Preset, Recipe, Settings } from "./types";
 import { Danger, Group, Icon, type NavItem, Pick, Sections, Seg, Slider, Text, Toggle, useStore } from "./ui";
 
-type Id = "aspect" | "ai" | "youtube" | "transcriere" | "dictionar" | "performanta" | "retete" | "spatiu" | "comenzi" | "despre";
+type Id = "aspect" | "ai" | "youtube" | "transcriere" | "dictionar" | "performanta" | "retete" | "spatiu" | "comenzi" | "despre" | "diagnostic";
 const NAV: NavItem<Id>[] = [
   { id: "aspect", name: "Aplicația", icon: "brush" }, { id: "ai", name: "Inteligență artificială", icon: "spark" }, { id: "youtube", name: "YouTube", icon: "tube" },
   { id: "transcriere", name: "Transcriere", icon: "mic" }, { id: "dictionar", name: "Dicționar", icon: "book" }, { id: "performanta", name: "Performanță", icon: "chip" },
-  { id: "retete", name: "Rețete", icon: "frame" }, { id: "spatiu", name: "Spațiu pe disc", icon: "disk" }, { id: "comenzi", name: "Comenzi rapide", icon: "keys" }, { id: "despre", name: "Versiuni", icon: "info" },
+  { id: "retete", name: "Rețete", icon: "frame" }, { id: "spatiu", name: "Spațiu pe disc", icon: "disk" }, { id: "comenzi", name: "Comenzi rapide", icon: "keys" }, { id: "despre", name: "Versiuni", icon: "info" }, { id: "diagnostic", name: "Diagnostic", icon: "pulse" },
 ];
 const SERVER: Id[] = ["ai", "youtube", "transcriere", "dictionar", "performanta"]; // au buton de salvare; restul se aplică pe loc
 const plan = ([a, b]: [string, string]) => (a === b ? a : `${a} apoi ${b}`);
@@ -46,6 +46,7 @@ export function SettingsPage({ at }: { at?: string }) {
         {tab === "spatiu" && <DiskPart />}
         {tab === "comenzi" && <KeysPart />}
         {tab === "despre" && <AboutPart sys={sys} />}
+        {tab === "diagnostic" && <ReportPart />}
       </Sections>
       {(SERVER.includes(tab) || dirty) && <div className={`savebar ${dirty ? "on" : ""}`}>
         <button className="btn primary" disabled={!dirty}>Salvează</button>
@@ -121,7 +122,7 @@ function TubePart({ s, up }: Part) {
             const f = e.target.files?.[0]; e.target.value = "";
             if (!f) return;
             const d = new FormData(); d.append("file", f);
-            try { const r = await fetch("/api/cookies", { method: "PUT", body: d }); if (!r.ok) throw new Error((await r.json()).detail); cookies(true); toast("Cookies salvate"); } catch (x) { toast((x as Error).message, true); }
+            try { await put("/api/cookies", d); cookies(true); toast("Cookies salvate"); } catch (x) { toast((x as Error).message, true); }
           }} />
         </div>
       </Group>
@@ -225,6 +226,33 @@ function AboutPart({ sys }: { sys: Sys | null }) {
       {old && <div className="notice"><p>Folosești ffmpeg {sys.versions.ffmpeg}, o versiune veche. {"În Docker, apasă Deploy în Dockge ca să se construiască imaginea nouă. Instalat direct, actualizează ffmpeg din sistem."}</p></div>}
       <Facts rows={Object.entries(sys.versions)} />
       <p className="hint">Datele tale sunt în <code>{sys.data}</code>.</p>
+    </>
+  );
+}
+function ReportPart() {
+  const { toast } = useStore();
+  const [t, setT] = useState("");
+  const box = useRef<HTMLPreElement>(null);
+  const load = async () => {
+    try { const r = await fetch("/api/report"); if (!r.ok) throw 0; setT(await r.text()); } catch { toast("Raportul nu poate fi citit acum.", true); }
+  };
+  useEffect(() => { load(); }, []);
+  useEffect(() => { box.current?.scrollTo(0, 1e9); }, [t]);
+  const save = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([t], { type: "text/plain" }));
+    a.download = "clipper_raport.txt";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(t); toast("Raport copiat"); } catch { save(); } // fără https, browserul nu lasă copierea
+  };
+  return (
+    <>
+      <p className="dim">Dacă ceva nu merge, aici scrie ce s-a întâmplat. Raportul nu conține chei sau parole, dar apar linkurile videourilor prelucrate.</p>
+      <div className="actions"><button type="button" className="btn primary" disabled={!t} onClick={copy}>Copiază raportul</button><button type="button" className="btn" disabled={!t} onClick={save}><Icon n="down" />Salvează</button><button type="button" className="btn quiet" onClick={load}><Icon n="redo" />Actualizează</button></div>
+      <pre className="report" ref={box} tabIndex={0} aria-label="Raport">{t || "Se citește"}</pre>
     </>
   );
 }

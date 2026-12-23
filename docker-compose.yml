@@ -10,6 +10,10 @@ services:
     volumes:
       - clipper-data:/data
     restart: unless-stopped
+    init: true
+    stop_grace_period: 30s  # ce e în lucru se notează și continuă la pornire
+    logging:
+      options: { max-size: 10m, max-file: "3" }
 
 volumes:
   clipper-data:

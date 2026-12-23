@@ -1,0 +1,473 @@
+"""Ce poate merge prost: fișiere stricate, disc plin, memorie puțină, ffmpeg blocat, reporniri, rețea picată."""
+import errno
+import json
+import os
+import stat
+import subprocess
+import sys
+import threading
+import time
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from clipper import config, download, jobs, media, report, safe, server, signals, store, transcribe
+from clipper.models import Clip, Project, Recipe, Source
+
+GB = 2**30
+
+
+@pytest.fixture
+def client():
+    with TestClient(server.app, base_url="http://localhost", raise_server_exceptions=False) as c:
+        yield c
+
+
+@pytest.fixture
+def fake_ffmpeg(tmp_path, monkeypatch):
+    """Pune în PATH un ffmpeg care face ce spune testul."""
+    def make(script, name="ffmpeg"):
+        d = tmp_path / "bin"
+        d.mkdir(exist_ok=True)
+        f = d / name
+        f.write_text("#!/bin/sh\n" + script)
+        f.chmod(f.stat().st_mode | stat.S_IEXEC)
+        monkeypatch.setenv("PATH", f"{d}{os.pathsep}{os.environ['PATH']}")
+    return make
+
+
+def put(status="ready", clips=(), **kw):
+    p = Project(source=Source(kind="file", file="source.mp4", title="t", duration=60, width=640, height=360, fps=30), status=status, clips=list(clips), **kw)
+    store.add(p)
+    return p.id
+
+
+def restart():
+    store._cache.clear()
+    return store.load_all()
+
+
+# -- setări și proiecte pe disc ----------------------------------------------
+
+
+@pytest.mark.parametrize("raw", ["", "{", "[]", "null", '{"render_workers": 99, "vocabulary": "Cluj"}', '{"encoder": 5, "device": null, "vocabulary": "Cluj"}'])
+def test_bad_settings_fall_back(raw):
+    config._FILE.write_text(raw)
+    try:
+        s = config.load_settings()
+        assert 1 <= s.render_workers <= 8 and s.encoder == "auto"
+        assert s.vocabulary == ("Cluj" if "Cluj" in raw else "")
+    finally:
+        config._FILE.unlink()
+
+
+@pytest.mark.parametrize("raw", ["{}", "null", "[1, 2]", '[{"name": 5}, {"id": "x"}, 7]', "\x00\x00"])
+def test_bad_presets_do_not_break_the_app(client, raw):
+    from clipper import presets
+    presets._FILE.write_text(raw)
+    try:
+        assert client.get("/api/boot").status_code == 200
+        assert client.post("/api/presets", json={"name": "a mea", "recipe": {}}).status_code == 200
+    finally:
+        presets._FILE.unlink()
+
+
+def test_damaged_project_is_recovered():
+    pid = put(clips=[Clip(start=1, end=9, title="bun"), Clip(start=10, end=20)])
+    f = store.folder(pid) / "project.json"
+    d = json.loads(f.read_text())
+    d["recipe"]["captions"]["size"] = "uriaș"
+    d["recipe"]["audio"]["loudness"] = -16
+    d["clips"][1]["start"] = "x"
+    f.write_text(json.dumps(d))
+    restart()
+    p = store.get(pid)
+    assert p.status == "ready" and [c.title for c in p.clips] == ["bun"] and "deteriorate" in p.notes[0]
+    assert p.recipe.audio.loudness == -16 and p.recipe.captions == Recipe().captions  # mărimea greșită revine la cea implicită
+    assert (f.parent / "project.stricat.json").exists()
+
+
+def test_old_recipe_keeps_what_is_still_valid(client):
+    raw = {"captions": {"size": 5, "animation": "nu mai există"}, "find": {"min_len": 50, "max_len": 10}, "frame": 7, "ceva": 1, "auto_render": False}
+    r = client.post("/api/recipe", json=raw).json()
+    d = Recipe().model_dump()
+    assert r["captions"] == d["captions"] | {"size": 5} and r["frame"] == d["frame"] and r["auto_render"] is False
+    Recipe.model_validate(r)
+
+
+@pytest.mark.parametrize("raw", ["", '{"id": "abc', "null", "[]"])
+def test_truncated_project_with_video_can_be_resumed(raw):
+    pid = put()
+    d = store.folder(pid)
+    (d / "source.mp4").write_bytes(b"video")
+    (d / "project.json").write_text(raw)
+    restart()
+    p = store.get(pid)
+    assert p.status == "error" and "Reia" in p.error and p.source.file == "source.mp4"
+
+
+def test_interrupted_work_continues_but_never_loops():
+    a, b = put("running"), put("ready", [Clip(start=1, end=9)])
+    with store.edit(b) as p:
+        p.clips[0].render.status = "running"
+    cid = store.get(b).clips[0].id
+    for _ in range(2):
+        todo, renders = restart()
+        assert a in todo and (b, [cid]) in renders
+        for x in (a, b):  # programul cade iar, în același loc
+            with store.edit(x) as p:
+                p.status = "running" if x == a else "ready"
+                for c in p.clips:
+                    c.render.status = "running"
+    todo, renders = restart()
+    assert a not in todo and not any(x == b for x, _ in renders)
+    assert "de mai multe ori" in store.get(a).error and "de mai multe ori" in store.get(b).notes[-1]
+    store.delete(a), store.delete(b)
+
+
+def test_clean_stop_leaves_work_queued(monkeypatch):
+    pid = put("ready", [Clip(start=1, end=9)])
+    cid = store.get(pid).clips[0].id
+    began = threading.Event()
+
+    def slow(folder, src, clip, r, genre, progress, cancel, plain=False):
+        began.set()
+        cancel.wait(20)
+        raise media.Cancelled()
+    monkeypatch.setattr(jobs, "render", slow)
+    monkeypatch.setattr(jobs, "_closing", False)
+    jobs.queue_render(pid, [cid])
+    assert began.wait(5)
+    jobs.shutdown()
+    time.sleep(.5)
+    _, renders = restart()
+    assert (pid, [cid]) in renders
+    store.delete(pid)
+
+
+# -- disc și memorie ---------------------------------------------------------
+
+
+def full(*a, **k):
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def test_full_disk_is_explained(client, monkeypatch):
+    pid = put()
+    monkeypatch.setattr(store, "write_text", full)
+    r = client.patch(f"/api/projects/{pid}/clips/nu", json={})
+    assert r.status_code == 404
+    r = client.put(f"/api/projects/{pid}/recipe", json=Recipe().model_dump())
+    assert r.status_code == 507 and r.json()["detail"] == safe.FULL
+    jobs._finish(pid, "error", safe.FULL)  # starea ajunge la om chiar dacă nu se poate salva
+    assert store.get(pid).error == safe.FULL
+    assert client.delete(f"/api/projects/{pid}").status_code == 200  # ștergerea merge și cu discul plin
+
+
+def test_big_upload_refused_before_it_starts(client, monkeypatch):
+    monkeypatch.setattr(safe, "free_disk", lambda p: GB)
+    r = client.post("/api/uploads", files={"file": ("a.mp4", b"0" * 2 * 2**20)})
+    assert r.status_code != 507
+    monkeypatch.setattr(safe, "free_disk", lambda p: 10 * 2**20)
+    r = client.post("/api/uploads", files={"file": ("a.mp4", b"0" * 2 * 2**20)})
+    assert r.status_code == 507 and "Nu e loc pe disc" in r.json()["detail"]
+
+
+def test_atomic_write_keeps_the_old_file(tmp_path, monkeypatch):
+    f = tmp_path / "a.json"
+    safe.write_json(f, [1])
+    monkeypatch.setattr(os, "fsync", full)
+    with pytest.raises(OSError):
+        safe.write_json(f, [2])
+    assert safe.read_json(f) == [1] and list(tmp_path.iterdir()) == [f]
+
+
+@pytest.mark.parametrize("free, model", [(8, "large-v3-turbo"), (2, "small"), (.9, "base"), (.1, "base")])
+def test_model_fits_in_memory(monkeypatch, free, model):
+    monkeypatch.setattr(transcribe, "memory", lambda: (int(free * GB), 16 * GB))
+    monkeypatch.setattr(transcribe, "_loaded", set())
+    monkeypatch.setattr(transcribe, "lowered", False)
+    assert transcribe._fits("large-v3-turbo") == model and transcribe.lowered == (model != "large-v3-turbo")
+
+
+def test_renders_wait_for_memory(monkeypatch):
+    left = [int(.2 * GB)]
+    monkeypatch.setattr(jobs, "memory", lambda: (left[0], 4 * GB))
+    ev, order = threading.Event(), []
+
+    def one(name, hold):
+        with jobs._room(ev):
+            order.append(name)
+            hold.wait(5)
+    a, b = threading.Event(), threading.Event()
+    b.set()
+    x = threading.Thread(target=one, args=("a", a))
+    x.start()
+    time.sleep(.1)
+    y = threading.Thread(target=one, args=("b", b))
+    y.start()
+    time.sleep(.3)
+    assert order == ["a"]  # prima pornește oricum, a doua așteaptă
+    a.set()
+    x.join()
+    y.join(5)
+    assert order == ["a", "b"] and jobs._going == 0
+
+
+# -- ffmpeg ------------------------------------------------------------------
+
+
+def test_stuck_ffmpeg_is_stopped(fake_ffmpeg, tmp_path):
+    fake_ffmpeg("exec sleep 60\n")
+    t = time.time()
+    with pytest.raises(media.MediaError, match="nu a mai înaintat"):
+        media.run(["-i", "x", tmp_path / "y.mp4"], idle=1)
+    assert time.time() - t < 6
+
+
+def test_stuck_ffmpeg_can_be_cancelled(fake_ffmpeg, tmp_path):
+    fake_ffmpeg("exec sleep 60\n")
+    ev = threading.Event()
+    threading.Timer(.3, ev.set).start()
+    t = time.time()
+    with pytest.raises(media.Cancelled):  # citim din el, deci numai paza îl poate opri
+        signals.visual(tmp_path / "x.mp4", 30, lambda x: None, ev)
+    assert time.time() - t < 6
+
+
+@pytest.mark.parametrize("script, text", [("kill -9 $$\n", "memorie"), ("kill -11 $$\n", "semnal 11"), ("echo 'av: No space left on device' >&2; exit 1\n", "Discul este plin")])
+def test_killed_ffmpeg_is_explained(fake_ffmpeg, tmp_path, script, text):
+    fake_ffmpeg(script)
+    with pytest.raises(media.MediaError, match=text):
+        media.run(["-i", "x", tmp_path / "y.mp4"])
+
+
+@pytest.mark.parametrize("out", ["", "{}", "[]", '{"streams": [{"codec_type": "video"}]}', '{"streams": [{"codec_type": "video", "width": 0, "height": 0}]}', "nu e json"])
+def test_strange_ffprobe_answers(fake_ffmpeg, tmp_path, out):
+    fake_ffmpeg(f"cat <<'X'\n{out}\nX\n", "ffprobe")
+    with pytest.raises(media.MediaError):
+        media.probe(tmp_path / "x.mp4")
+
+
+def test_broken_audio_track_does_not_stop_the_video(tmp_path):
+    f = tmp_path / "a.wav"
+    assert not media.wav_ok(f)
+    f.write_bytes(b"RIFF\x00\x00")
+    assert not media.wav_ok(f)
+    import wave
+    with wave.open(str(f), "w") as w:
+        w.setparams((1, 2, 16000, 0, "NONE", ""))
+        w.writeframes(b"\0\0" * 16000)
+    assert media.wav_ok(f)
+    f.write_bytes(f.read_bytes()[:9000])  # scris pe jumătate
+    assert not media.wav_ok(f)
+
+
+def test_failed_render_is_retried_on_cpu(monkeypatch):
+    pid = put("ready", [Clip(start=1, end=9)])
+    cid = store.get(pid).clips[0].id
+    tries = []
+
+    def flaky(folder, src, clip, r, genre, progress, cancel, plain=False):
+        tries.append(plain)
+        if not plain:
+            raise media.MediaError("nvenc: out of memory")
+        return dict(file="x.mp4", size=1, duration=8, took=1, at=1)
+    monkeypatch.setattr(jobs, "render", flaky)
+    monkeypatch.setattr(jobs, "_closing", False)
+    jobs.queue_render(pid, [cid])
+    end = time.time() + 10
+    while time.time() < end and store.get(pid).clips[0].render.status != "done":
+        time.sleep(.05)
+    assert tries == [False, True] and store.get(pid).clips[0].render.status == "done"
+    store.delete(pid)
+
+
+# -- modele ------------------------------------------------------------------
+
+
+@pytest.fixture
+def models(monkeypatch, tmp_path):
+    monkeypatch.setattr(transcribe, "MODELS", tmp_path)
+    monkeypatch.setattr(transcribe, "memory", lambda: (16 * GB, 16 * GB))
+    monkeypatch.setattr(transcribe, "_loaded", set())
+    monkeypatch.setattr(transcribe, "_no_cuda", False)
+
+    def have(name):
+        d = tmp_path / "whisper" / f"models--Systran--faster-whisper-{name}" / "snapshots" / "a"
+        d.mkdir(parents=True)
+        (d / "model.bin").write_bytes(b"x")
+        return d
+    return have
+
+
+def test_corrupt_model_is_downloaded_again(models, monkeypatch):
+    d = models("small")
+
+    def load(name, dev):
+        if d.exists():
+            raise RuntimeError("Unable to open file 'model.bin'")
+        return "model"
+    monkeypatch.setattr(transcribe, "_model", load)
+    monkeypatch.setattr(transcribe, "device", lambda: "cpu")
+    assert transcribe._get("small") == "model"
+
+
+def test_offline_uses_a_model_already_there(models, monkeypatch):
+    models("base")
+
+    def load(name, dev):
+        if name != "base":
+            raise ConnectionError("offline")
+        return "base"
+    monkeypatch.setattr(transcribe, "_model", load)
+    monkeypatch.setattr(transcribe, "device", lambda: "cpu")
+    assert transcribe._get("large-v3-turbo") == "base"
+
+
+def test_offline_without_models_says_what_to_do(models, monkeypatch):
+    def load(name, dev):
+        raise ConnectionError("offline")
+    monkeypatch.setattr(transcribe, "_model", load)
+    monkeypatch.setattr(transcribe, "device", lambda: "cpu")
+    with pytest.raises(media.MediaError, match="internetul"):
+        transcribe._get("small")
+
+
+def test_broken_gpu_falls_back_to_cpu(models, monkeypatch):
+    def load(name, dev):
+        if dev == "cuda":
+            raise RuntimeError("Library libcublas.so.12 is not found")
+        return dev
+    monkeypatch.setattr(transcribe, "_model", load)
+    monkeypatch.setattr(transcribe, "_has_cuda", lambda: True)
+    assert transcribe._get("small") == "cpu" and transcribe.device() == "cpu"
+
+
+def test_long_transcription_resumes(tmp_path, monkeypatch):
+    import wave
+    wav, part = tmp_path / "a.wav", tmp_path / "p.json"
+    with wave.open(str(wav), "w") as w:
+        w.setparams((1, 2, 16000, 0, "NONE", ""))
+        w.writeframes(np.zeros(16000 * 1000, np.int16).tobytes())
+    monkeypatch.setattr(transcribe, "BLOCK", 300.0)
+    seen, crash = [], [True]
+
+    class W:
+        def __init__(self, a): self.start, self.end, self.word = a, a + .4, " cuvânt"
+
+    class Seg:
+        end = 5
+        words = [W(1), W(2)]
+
+    def run(name, audio, lang):
+        seen.append(round(len(audio) / 16000))
+        if len(seen) == 3 and crash.pop():
+            raise RuntimeError("cade")
+        return [Seg()]
+    monkeypatch.setattr(transcribe, "_run", run)
+    go = lambda: transcribe.full(wav, 1000, "ro", lambda x: None, threading.Event(), part)
+    with pytest.raises(RuntimeError):
+        go()
+    lang, words = go()
+    assert lang == "ro" and seen == [300, 300, 400, 400] and [w[0] for w in words] == [1, 2, 301, 302, 601, 602]
+
+
+# -- descărcare --------------------------------------------------------------
+
+
+@pytest.fixture
+def site(monkeypatch, tmp_path):
+    import yt_dlp
+    monkeypatch.setattr(download, "can_update", lambda: False)
+    calls = []
+
+    def play(*steps):
+        it = iter(steps)
+
+        def one(y, url, dest, progress, cancel):
+            calls.append(1)
+            x = next(it)
+            if isinstance(x, Exception):
+                raise x
+            return x
+        monkeypatch.setattr(download, "_fetch", one)
+
+        class Fast(threading.Event):
+            def wait(self, t=None): return False
+        return lambda: download.fetch("https://youtu.be/x", tmp_path, lambda x: None, Fast())
+    play.calls, play.err = calls, yt_dlp.utils.DownloadError
+    return play
+
+
+def test_network_trouble_is_retried(site):
+    go = site(site.err("Read timed out."), site.err("HTTP Error 503"), {"file": "source.mp4"})
+    assert go()["file"] == "source.mp4" and len(site.calls) == 3
+
+
+def test_network_down_is_explained(site):
+    with pytest.raises(media.MediaError, match="internet"):
+        site(*[site.err("Failed to resolve: Temporary failure in name resolution")] * 4)()
+
+
+@pytest.mark.parametrize("e", [KeyError("formats"), TypeError("NoneType"), OSError(errno.ENOSPC, "No space left on device"), PermissionError(13, "denied", "/x")])
+def test_any_other_download_error_is_a_sentence(site, e):
+    with pytest.raises(media.MediaError) as x:
+        site(e)()
+    assert len(str(x.value)) > 20
+    assert not download._busy.locked()
+
+
+def test_changed_site_updates_ytdlp_once(site, monkeypatch):
+    done = []
+    monkeypatch.setattr(download, "can_update", lambda: True)
+    monkeypatch.setattr(download, "_age", lambda: 7200)
+    monkeypatch.setattr(download, "_update", lambda: done.append(1) or True)
+    assert site(site.err("HTTP Error 403: Forbidden"), {"file": "a"})()["file"] == "a" and done == [1]
+    with pytest.raises(media.MediaError, match="403"):
+        site(*[site.err("HTTP Error 403: Forbidden")] * 2)()
+
+
+def test_interrupted_update_is_repaired(monkeypatch):
+    state, calls = ["2026.12.1"], []
+
+    def pip(*a):
+        calls.append(a)
+        state[0] = "" if len(calls) == 1 else "2026.12.1"
+        return len(calls) > 1
+    monkeypatch.setattr(download, "_installed", lambda: state[0])
+    monkeypatch.setattr(download, "_pip", pip)
+    assert download._update() is False and state[0] and calls[1][0] == "--force-reinstall" and "2026.12.1" in calls[1][1]
+
+
+# -- server ------------------------------------------------------------------
+
+
+def test_unknown_error_is_a_sentence(client, monkeypatch):
+    monkeypatch.setattr(server, "library", lambda: 1 / 0)
+    r = client.get("/api/boot")
+    assert r.status_code == 500 and "Diagnostic" in r.json()["detail"]
+
+
+def test_report_has_no_secrets(client):
+    client.put("/api/settings", json={"values": {"llm_provider": "openai", "llm_api_key": "sk-SECRET", "llm_base_url": "http://om:parola@local/v1"}})
+    put()
+    t = client.get("/api/report").text
+    assert "ffmpeg" in t and "Memorie" in t and "Jurnal" in t and "SECRET" not in t and "parola" not in t
+    config._FILE.unlink()
+
+
+def test_dead_process_leaves_a_trace(tmp_path):
+    env = os.environ | {"CLIPPER_DATA": str(tmp_path)}
+    run = lambda code: subprocess.run([sys.executable, "-c", "from clipper import report; report.begin(); " + code], env=env, capture_output=True, text=True)
+    assert run("import faulthandler; faulthandler._sigsegv()").returncode < 0
+    r = run("print(report.last_crash)")
+    assert "Segmentation fault" in r.stdout
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="root poate scrie oriunde")
+def test_readonly_data_folder_is_explained(tmp_path):
+    tmp_path.chmod(0o500)
+    r = subprocess.run([sys.executable, "-m", "clipper", "--no-browser", "--port", "8999"], env=os.environ | {"CLIPPER_DATA": str(tmp_path / "x")}, capture_output=True, text=True, timeout=60)
+    assert r.returncode and "Traceback" not in r.stderr and "folder" in r.stderr.lower()

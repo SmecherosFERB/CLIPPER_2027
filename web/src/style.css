@@ -207,6 +207,8 @@ fieldset { border: 0; display: grid; gap: 10px; min-width: 0; } legend { margin-
 .head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 24px; } .head > div:first-child { flex: 1 1 340px; min-width: 0; } .head h1 { font-size: clamp(21px, 2.3vw, 28px); overflow-wrap: anywhere; } .head p { margin-top: 5px; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 13px 16px; border-radius: var(--r-s); background: var(--panel); border-left: 3px solid var(--warn); } .notice p { flex: 1 1 300px; } .notice.bad { border-color: var(--bad); color: var(--ink); }
+main > .notice { margin-bottom: 18px; }
+.report { max-height: 52vh; overflow: auto; padding: 14px 16px; border-radius: var(--r-s); background: var(--well); font: 12.5px/1.55 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .working { display: grid; gap: 18px; padding: 26px; border-radius: var(--r); background: var(--panel); }
 .big-progress { height: 12px; border-radius: 6px; background: var(--well); overflow: hidden; } .big-progress i { display: block; height: 100%; border-radius: 6px; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .45), transparent) 0/40% 100% no-repeat var(--accent); transition: width .4s; animation: shine 1.9s linear infinite; } @keyframes shine { from { background-position: -70% 0; } to { background-position: 170% 0; } }
 .working ol { display: flex; flex-wrap: wrap; gap: 6px 26px; color: var(--dim); } .working li { display: flex; align-items: center; gap: 6px; } .working .now { color: var(--ink); font-weight: 640; } .working .icon { width: 15px; }

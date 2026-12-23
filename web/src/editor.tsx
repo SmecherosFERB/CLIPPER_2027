@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { clock, get, patch, post } from "./api";
+import { clock, get, passing, patch, post } from "./api";
 import { GuideButton, LivePlayer, type PlayerApi } from "./preview";
 import { mergeRecipe, topSignal } from "./project";
 import { type Change, RecipeEditor } from "./recipe";
@@ -15,7 +15,7 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
   const [saving, setSaving] = useState(false);
   const api = useRef<PlayerApi | null>(null);
   const url = `/api/projects/${p.id}/clips/${c.id}`;
-  const pending = useRef<Partial<Clip>>({}), timer = useRef(0), seq = useRef(0), chain = useRef<Promise<unknown>>(Promise.resolve());
+  const pending = useRef<Partial<Clip>>({}), timer = useRef(0), seq = useRef(0), chain = useRef<Promise<unknown>>(Promise.resolve()), lost = useRef(0);
   const r = mergeRecipe(p.recipe, c);
   const state = initial.render; // vine live din proiect
   const waiting = state.status === "queued" || state.status === "running";
@@ -38,7 +38,18 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
         setC((old) => ({ ...x, ...pending.current, render: old.render }) as Clip);
         onChange(x);
         if (body.start !== undefined || body.end !== undefined || body.words || body.overrides) refresh(); // fără await: previzualizarea poate dura, salvarea nu o așteaptă
-      } catch (e) { toast((e as Error).message, true); }
+        lost.current = 0;
+      } catch (e) {
+        if (passing(e) && lost.current < 40) { // modificarea nu se pierde: o trimitem când revine serverul
+          pending.current = { ...body, ...pending.current };
+          if (!lost.current++) toast("Nu pot salva acum. Încerc din nou singur; nu închide pagina.", true);
+          clearTimeout(timer.current);
+          timer.current = window.setTimeout(() => flushRef.current(), 3000);
+        } else {
+          toast((e as Error).message, true);
+          if (!Object.keys(pending.current).length) get<Project>(`/api/projects/${p.id}`).then((x) => { const y = x.clips.find((k) => k.id === c.id); if (y) { setC(y); onChange(y); setTick((n) => n + 1); } }).catch(() => {}); // arătăm ce e salvat de fapt
+        }
+      }
       if (!Object.keys(pending.current).length) setSaving(false);
     });
     return chain.current;
@@ -46,6 +57,11 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
   const flushRef = useRef(flush);
   flushRef.current = flush;
   useEffect(() => () => { flushRef.current(); }, []);
+  useEffect(() => {
+    const f = (e: BeforeUnloadEvent) => { if (Object.keys(pending.current).length) { flushRef.current(); e.preventDefault(); } };
+    addEventListener("beforeunload", f);
+    return () => removeEventListener("beforeunload", f);
+  }, []);
 
   const past = useRef<{ v: Partial<Clip>; key: string; at: number }[]>([]);
   const [undos, setUndos] = useState(0), [tick, setTick] = useState(0);

@@ -1,13 +1,29 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Component, createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { Boot, Signal, Summary } from "./types";
 
 export interface Store {
   boot: Boot; setBoot: (f: (b: Boot) => Boot) => void; projects: Summary[]; toast: (m: string, bad?: boolean) => void;
+  /** crește la fiecare reconectare: ce e pe ecran trebuie citit din nou */
+  epoch: number;
   /** se schimbă la fiecare eveniment al proiectului respectiv */
   live: Record<string, { summary?: Summary; renders?: Record<string, import("./types").RenderState & { dirty: boolean }>; n: number }>;
 }
 export const Ctx = createContext<Store>(null!);
 export const useStore = () => useContext(Ctx);
+
+/** O greșeală într-o parte a paginii nu mai lasă ecranul alb. */
+export class Guard extends Component<{ children: ReactNode }, { e: Error | null }> {
+  state = { e: null as Error | null };
+  static getDerivedStateFromError(e: Error) { return { e }; }
+  render() {
+    if (!this.state.e) return this.props.children;
+    return (
+      <div className="solo"><h1>Pagina s-a oprit</h1><p>Videourile și clipurile sunt neatinse. Reîncarcă pagina; dacă se repetă, trimite raportul din Setări, Diagnostic.</p>
+        <p className="dim">{String(this.state.e.message ?? this.state.e).slice(0, 200)}</p>
+        <div className="actions"><button type="button" className="btn primary" onClick={() => location.reload()}>Reîncarcă</button><a className="btn" href="#/setari/diagnostic" onClick={() => this.setState({ e: null })}>Diagnostic</a></div></div>
+    );
+  }
+}
 
 export const SIGNALS: { id: Signal; name: string; tip: string }[] = [
   { id: "hook", name: "Cârlig", tip: "Cât de repede prind primele secunde: întrebări, cifre, afirmații tari." },
@@ -31,7 +47,7 @@ const D: P = {
   title: <path d="M5 7V5h14v2M12 5v14M9 19h6" />, sound: <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3" />, badge: <path d="M12 3l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.4 6.8 19.200l1-5.900L3.500 9.200l5.900-.800z" />,
   box: <path d="M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8" />, spark: <path d="M12 3l1.800 5.200L19 10l-5.200 1.800L12 17l-1.800-5.200L5 10l5.200-1.800zM19 16v4M17 18h4" />, tube: <><rect x="3" y="6" width="18" height="12" rx="3.500" /><path d="M10.500 9.500l4 2.500-4 2.500z" /></>,
   book: <path d="M5 5a2 2 0 0 1 2-2h12v15H7a2 2 0 0 0-2 2zM5 20a2 2 0 0 0 2 1h12M9 7h6M9 11h4" />, chip: <><rect x="7" y="7" width="10" height="10" rx="1.500" /><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4" /></>,
-  disk: <><ellipse cx="12" cy="6" rx="7" ry="3" /><path d="M5 6v12c0 1.700 3.100 3 7 3s7-1.300 7-3V6M5 12c0 1.700 3.100 3 7 3s7-1.300 7-3" /></>, grid: <><rect x="4" y="4" width="7" height="7" rx="1.500" /><rect x="13" y="4" width="7" height="7" rx="1.500" /><rect x="4" y="13" width="7" height="7" rx="1.500" /><rect x="13" y="13" width="7" height="7" rx="1.500" /></>, phone: <><rect x="7" y="2.500" width="10" height="19" rx="2.500" /><path d="M11 18.500h2" /></>, info: <><circle cx="12" cy="12" r="8.500" /><path d="M12 11v5M12 7.800v.2" /></>, keys: <><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8" /></>, mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>, check: <path d="M5 13l4 4L19 7" />,
+  pulse: <path d="M3 12h4l3-7 4 14 3-7h4" />, disk: <><ellipse cx="12" cy="6" rx="7" ry="3" /><path d="M5 6v12c0 1.700 3.100 3 7 3s7-1.300 7-3V6M5 12c0 1.700 3.100 3 7 3s7-1.300 7-3" /></>, grid: <><rect x="4" y="4" width="7" height="7" rx="1.500" /><rect x="13" y="4" width="7" height="7" rx="1.500" /><rect x="4" y="13" width="7" height="7" rx="1.500" /><rect x="13" y="13" width="7" height="7" rx="1.500" /></>, phone: <><rect x="7" y="2.500" width="10" height="19" rx="2.500" /><path d="M11 18.500h2" /></>, info: <><circle cx="12" cy="12" r="8.500" /><path d="M12 11v5M12 7.800v.2" /></>, keys: <><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8" /></>, mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>, check: <path d="M5 13l4 4L19 7" />,
 };
 export const Icon = ({ n }: { n: keyof typeof D & string }) => (
   <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{D[n]}</svg>

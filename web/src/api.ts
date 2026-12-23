@@ -1,4 +1,21 @@
-async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
+/** status 0 = serverul nu a răspuns deloc */
+export class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
+/** Merită încercat din nou singur: serverul repornește sau rețeaua a clipit. */
+export const passing = (e: unknown) => e instanceof ApiError && (e.status === 0 || (e.status >= 502 && e.status <= 504));
+const DOWN: Record<number, string> = { 401: "Trebuie să te autentifici din nou. Reîncarcă pagina.", 413: "Fișierul este prea mare pentru serverul din față (proxy). Mărește limita lui sau deschide aplicația direct.", 502: "Aplicația repornește. Încearcă din nou în câteva secunde.", 503: "Aplicația repornește. Încearcă din nou în câteva secunde.", 504: "Aplicația răspunde prea greu. Încearcă din nou." };
+const problem = (status: number, body: string) => {
+  try {
+    const d = JSON.parse(body).detail;
+    const m = typeof d === "string" ? d : d?.[0]?.msg;
+    if (m) return new ApiError(m, status);
+  } catch { /* răspuns fără JSON */ }
+  return new ApiError(DOWN[status] ?? `Serverul a răspuns cu eroarea ${status}.`, status);
+};
+const pause = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+
+async function once<T>(method: string, url: string, body?: unknown): Promise<T> {
   const form = body instanceof FormData;
   let r: Response;
   try {
@@ -8,17 +25,20 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
       body: form ? body : body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new Error("Aplicația nu răspunde. Verifică dacă Clipper mai rulează.");
+    throw new ApiError("Aplicația nu răspunde. Verifică dacă Clipper mai rulează.", 0);
   }
-  if (!r.ok) {
-    let msg = `Eroare ${r.status}`;
-    try {
-      const d = (await r.json()).detail;
-      msg = typeof d === "string" ? d : (d?.[0]?.msg ?? msg);
-    } catch { /* răspuns fără JSON */ }
-    throw new Error(msg);
+  const text = await r.text().catch(() => "");
+  if (!r.ok) throw problem(r.status, text);
+  try { return JSON.parse(text); } catch { throw new ApiError("Răspunsul s-a pierdut pe drum. Încearcă din nou.", 0); }
+}
+
+/** Citirile se reiau singure peste o repornire scurtă; comenzile nu, ca să nu se facă de două ori. */
+async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
+  for (const wait of method === "GET" ? [400, 1200, 2500] : []) {
+    try { return await once<T>(method, url, body); } catch (e) { if (!passing(e)) throw e; }
+    await pause(wait);
   }
-  return r.json();
+  return once<T>(method, url, body);
 }
 export const get = <T,>(u: string) => call<T>("GET", u);
 export const post = <T,>(u: string, b: unknown = {}) => call<T>("POST", u, b);
@@ -34,12 +54,11 @@ export function upload<T>(url: string, form: FormData, onProgress: (x: number) =
     x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     x.onload = () => {
       try {
-        const d = JSON.parse(x.responseText);
-        if (x.status < 300) ok(d);
-        else fail(new Error(typeof d.detail === "string" ? d.detail : `Eroare ${x.status}`));
-      } catch { fail(new Error(`Eroare ${x.status}`)); }
+        if (x.status < 300) ok(JSON.parse(x.responseText));
+        else fail(problem(x.status, x.responseText));
+      } catch { fail(problem(x.status, "")); }
     };
-    x.onerror = () => fail(new Error("Încărcarea s-a întrerupt."));
+    x.onerror = () => fail(new ApiError("Încărcarea s-a întrerupt. Verifică legătura cu serverul, apoi apasă din nou.", 0));
     x.send(form);
   });
 }
