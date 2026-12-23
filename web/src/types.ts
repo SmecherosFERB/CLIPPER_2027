@@ -36,7 +36,7 @@ export interface RenderState {
 export interface Clip {
   id: string; start: number; end: number; score: number; parts: Partial<Record<Signal, number>>; reasons: string[]; title: string;
   description: string; hashtags: string[]; words: Word[]; refined: boolean; manual: boolean; ai: boolean;
-  overrides: Partial<Record<Section, Record<string, unknown>>>; dirty: boolean; render: RenderState;
+  overrides: Partial<Record<Section, Record<string, unknown>>>; dirty: boolean; rev: number; render: RenderState;
 }
 export interface Summary {
   id: string; created: number; status: "queued" | "running" | "ready" | "error" | "cancelled"; stage: string; progress: number;

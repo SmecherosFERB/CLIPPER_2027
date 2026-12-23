@@ -196,6 +196,7 @@ class Clip(BaseModel):
     ai: bool = False
     overrides: dict[str, dict[str, Any]] = {}  # secțiuni din rețetă, doar pentru clipul acesta
     dirty: bool = False  # modificat după ultima randare
+    rev: int = 0  # crește când aplicația schimbă singură textul, ca editorul deschis să îl ceară din nou
     render: Render = Render()
 
     @field_validator("end")

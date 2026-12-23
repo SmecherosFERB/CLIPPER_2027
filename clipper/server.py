@@ -61,7 +61,7 @@ def _broadcast(kind: str, p: Project | None, pid: str) -> None:
     msg: dict[str, Any] = {"kind": kind, "id": pid}
     if p:
         msg["project"] = summary(p)
-        msg["renders"] = {c.id: dict(c.render.model_dump(), dirty=c.dirty) for c in p.clips}
+        msg["renders"] = {c.id: dict(c.render.model_dump(), dirty=c.dirty, rev=c.rev) for c in p.clips}
     data = json.dumps(msg)
 
     def push():

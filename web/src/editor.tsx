@@ -63,6 +63,12 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
     return () => removeEventListener("beforeunload", f);
   }, []);
 
+  useEffect(() => {
+    if (initial.rev <= c.rev) return;
+    setC((old) => ({ ...initial, ...pending.current, render: old.render }) as Clip); // ce scrie omul chiar acum rămâne
+    refresh();
+  }, [initial.rev]);
+
   const past = useRef<{ v: Partial<Clip>; key: string; at: number }[]>([]);
   const [undos, setUndos] = useState(0), [tick, setTick] = useState(0);
   const undo = () => {

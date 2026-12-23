@@ -24,11 +24,13 @@ export function ProjectPage({ id, clip }: { id: string; clip?: string }) {
   const load = useCallback(() => get<Project>(`/api/projects/${id}`).then((x) => { setP(x); setGone(""); }).catch((e) => (e.status === 404 ? setGone("missing") : setP((old) => { if (!old) setGone(e.message); return old; }))), [id]);
   const ev = live[id];
   useEffect(() => { load(); }, [load, ev?.summary?.status, ev?.summary?.clips, ev?.summary?.preview, epoch]);
+  const newer = !!p?.clips.some((c) => (ev?.renders?.[c.id]?.rev ?? 0) > c.rev); // textul precis a venit între timp
+  useEffect(() => { if (newer) load(); }, [newer, load]);
   // progresul vine prin evenimente; restul datelor rămân cele încărcate
   const view = useMemo(() => {
     if (!p || !ev?.summary) return p;
     return { ...p, status: ev.summary.status, stage: ev.summary.stage, progress: ev.summary.progress, error: ev.summary.error,
-      clips: p.clips.map((c) => { const x = ev.renders?.[c.id]; if (!x) return c; const { dirty, ...render } = x; return { ...c, dirty, render }; }) };
+      clips: p.clips.map((c) => { const x = ev.renders?.[c.id]; if (!x) return c; const { dirty, rev: _, ...render } = x; return { ...c, dirty, render }; }) };
   }, [p, ev]);
   const picked = new Set(view?.clips.filter((c) => ticked.has(c.id)).map((c) => c.id)); // fără clipurile înlocuite între timp
   if (gone) return <div className="solo"><h1>{gone === "missing" ? "Proiectul nu mai există" : "Nu pot deschide proiectul"}</h1><p>{gone === "missing" ? "Poate a fost șters." : gone}</p>{gone === "missing" ? <a className="btn" href="#/">Video nou</a> : <button type="button" className="btn primary" onClick={load}>Încearcă din nou</button>}</div>;

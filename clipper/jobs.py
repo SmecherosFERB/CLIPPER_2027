@@ -581,21 +581,23 @@ def _precise(pid: str, cid: str, start: float, end: float) -> None:
     got = _rough(store.folder(pid), start, end)
     if b - a < .15 or not got:
         return
-    inside = lambda q: [w for w in q.words if a <= _mid(w) <= b]
-    old = inside(c)
-    if not old or any(w not in got[0] for w in old):
+    old = [w for w in c.words if w in got[0] and a <= _mid(w) <= b]
+    # un cuvânt străin înăuntru = corectat de om sau deja precis; la margini poate fi cel dinainte, care trece puțin peste
+    theirs = lambda q: [w for w in q.words if w not in old and a + .3 < _mid(w) < b - .3]
+    if not old or theirs(c):
         return
     better = _refine(store.folder(pid), a, b, got[1], [])
     if not better or len(better) < .5 * len(old):
         return
     with store.edit(pid) as p:
         q = next(x for x in p.clips if x.id == cid)
-        if inside(q) != old or q.start > a + .01 or q.end < b - .01:
+        if any(w not in q.words for w in old) or theirs(q) or q.start > a + .01 or q.end < b - .01:
             return
         rest = [w for w in q.words if w not in old]
         new = [w for w in (Word(s=x, e=y, t=t) for x, y, t in better) if a <= _mid(w) <= b and not any(k.s < _mid(w) < k.e for k in rest)]
         q.words = sorted(rest + new, key=lambda w: w.s)
         q.refined = q.refined or not rest
+        q.rev += 1
         q.dirty = q.dirty or q.render.status != "none"
 
 

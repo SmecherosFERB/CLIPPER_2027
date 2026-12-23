@@ -6,7 +6,7 @@ export interface Store {
   /** crește la fiecare reconectare: ce e pe ecran trebuie citit din nou */
   epoch: number;
   /** se schimbă la fiecare eveniment al proiectului respectiv */
-  live: Record<string, { summary?: Summary; renders?: Record<string, import("./types").RenderState & { dirty: boolean }>; n: number }>;
+  live: Record<string, { summary?: Summary; renders?: Record<string, import("./types").RenderState & { dirty: boolean; rev: number }>; n: number }>;
 }
 export const Ctx = createContext<Store>(null!);
 export const useStore = () => useContext(Ctx);

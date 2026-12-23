@@ -804,8 +804,8 @@ def _spoken(clips=()):
 
 
 def test_trimming_answers_fast_and_text_improves_later(client, monkeypatch):
-    words = [{"s": i, "e": i + .5, "t": f"corectat{i}"} for i in range(20, 30)]
-    pid = _spoken([Clip(start=20, end=30, words=words)])
+    words = [{"s": i, "e": i + (.5 if i < 29 else 1.1), "t": f"corectat{i}"} for i in range(20, 30)]  # ultimul trece puțin peste capăt
+    pid = _spoken([Clip(start=20, end=29.5, words=words)])
     cid = store.get(pid).clips[0].id
     _slow_text(monkeypatch, 1)
     t = time.time()
@@ -814,6 +814,7 @@ def test_trimming_answers_fast_and_text_improves_later(client, monkeypatch):
     assert [w["t"] for w in r.json()["words"]] == [f"w{i}" for i in range(15, 20)] + [f"corectat{i}" for i in range(20, 30)] + [f"w{i}" for i in range(30, 35)]
     want = [f"W{i}" for i in range(15, 20)] + [f"corectat{i}" for i in range(20, 30)] + [f"W{i}" for i in range(30, 35)]
     _until(lambda: [w.t for w in store.get(pid).clips[0].words] == want)
+    assert store.get(pid).clips[0].rev  # editorul deschis află că s-a schimbat
     _until(lambda: not jobs._later)
 
 
@@ -827,6 +828,7 @@ def test_late_text_never_overwrites_corrections(client, monkeypatch):
     assert client.patch(f"/api/projects/{pid}/clips/{cid}", json={"words": mine}).status_code == 200
     _until(lambda: not jobs._later)
     assert {w.t for w in store.get(pid).clips[0].words} == {"al meu"} and calls
+    assert store.get(pid).clips[0].rev == 0
 
 
 def test_many_trims_do_not_pile_up(client, monkeypatch):
