@@ -694,8 +694,8 @@ def _shorten(text: str, limit: int) -> str:
     ws = [w for w in t.split() if not lx.is_filler(w)]
     if len(ws) > limit:
         cut = next((k + 1 for k in range(limit - 1, 3, -1) if ws[k][-1:] in ",;:"), limit)
-        while cut > 3 and ws[cut - 1].lower().strip(",;:") in lx.STOP:
-            cut -= 1
+        while cut > 3 and (ws[cut - 1].lower().strip(",;:") in lx.STOP or (ws[cut - 1][-1:].isalnum() and ws[cut - 1].istitle() and ws[cut].istitle())):
+            cut -= 1  # not after "in", nor in the middle of a name: "New…"
         ws = ws[:cut]
         ws[-1] = ws[-1].rstrip(",;:.") + "…"
     t = " ".join(ws).rstrip(".,;:")

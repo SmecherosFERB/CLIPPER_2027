@@ -214,6 +214,13 @@ def test_voice_detector_ignores_tones_and_bad_files(tmp_path):
     assert voice(tmp_path / "stricat.wav", 0, 3) == ()
 
 
+def test_titles_do_not_cut_a_name_in_half():
+    from clipper.finder import _shorten
+    assert _shorten("Came out of my experience actually working in New Orleans for a while", 9) == "Came out of my experience actually working…"
+    assert _shorten("THIS IS HOW WE BUILT THE WHOLE THING IN ONE DAY", 9).count(" ") >= 6
+    assert _shorten("We went to New York with friends and stayed there", 9) == "We went to New York with friends and stayed…"
+
+
 def test_more_titles_to_choose_from():
     from clipper.finder import make_titles
     words, t = [], 0.0
