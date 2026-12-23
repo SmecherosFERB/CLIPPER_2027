@@ -20,6 +20,7 @@ log = logging.getLogger("clipper")
 _analysis = ThreadPoolExecutor(1, "analysis")
 _renders = ThreadPoolExecutor(load_settings().render_workers, "render")
 _cancel: dict[str, threading.Event] = {}
+_runs: dict[str, threading.Event] = {}  # ultima analiză pornită / ultima randare cerută: doar ea are voie să scrie „oprit”
 _guard = threading.Lock()
 
 
@@ -96,7 +97,7 @@ class Progress:
 
 
 def start(pid: str) -> None:
-    ev = _event(pid, fresh=True)
+    ev = _runs[pid] = _event(pid, fresh=True)
     with store.edit(pid) as p:
         p.status, p.stage, p.progress, p.error, p.notes = "queued", "queued", 0, "", []
     _analysis.submit(_run, pid, ev)
@@ -112,7 +113,7 @@ def _run(pid: str, ev: threading.Event) -> None:
         analyze(pid, ev)
         log.info("analiză %s gata în %.1fs", pid, time.time() - t)
     except media.Cancelled:
-        if _event(pid) is ev:  # altfel a fost deja repornit
+        if _runs.get(pid) is ev:  # altfel a fost deja repornit
             _finish(pid, "cancelled")
     except KeyError:
         pass  # proiect șters în timpul lucrului
@@ -411,6 +412,7 @@ def queue_render(pid: str, ids: list[str]) -> None:
             if c.id in ids and c.render.status not in ("queued", "running"):
                 c.render.status, c.render.progress, c.render.error = "queued", 0, ""
                 todo.append(c.id)
+                _runs[c.id] = ev
     for cid in todo:
         _renders.submit(_render, pid, cid, ev)
 
@@ -451,7 +453,7 @@ def _render(pid: str, cid: str, ev: threading.Event) -> None:
             pass
         _set(pid, cid, status="done", progress=1, error="", **res)
     except media.Cancelled:
-        if _event(pid) is ev:
+        if _runs.get(cid) is ev:
             _set(pid, cid, status="none", progress=0)
     except KeyError:
         pass

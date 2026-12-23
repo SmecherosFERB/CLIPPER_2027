@@ -125,6 +125,35 @@ def test_preview_survives_cancelling_renders(client, project, video, tmp_path):
     client.delete(f"/api/projects/{pid}")
 
 
+def test_render_request_while_analysis_stops(client, project, video, monkeypatch):
+    """O randare cerută exact când analiza se oprește nu are voie să lase proiectul „în lucru” pentru totdeauna."""
+    import threading
+
+    from clipper import jobs, media
+    inside, go = threading.Event(), threading.Event()
+
+    def slow(pid, ev):
+        inside.set()
+        go.wait(10)
+        if ev.is_set():
+            raise media.Cancelled()
+    monkeypatch.setattr(jobs, "analyze", slow)
+    pid = project["id"]
+    client.post(f"/api/projects/{pid}/start", json={})
+    assert inside.wait(10)
+    client.post(f"/api/projects/{pid}/cancel")
+    client.post(f"/api/projects/{pid}/render", json={"ids": [project["clips"][0]["id"]]})
+    go.set()
+    assert wait(client, pid, 20)["status"] == "cancelled"
+    monkeypatch.undo()
+    end = time.time() + 30
+    while client.post(f"/api/projects/{pid}/start", json={}).status_code == 409 and time.time() < end:  # randarea cerută încă lucrează
+        time.sleep(.2)
+    p = wait(client, pid)
+    assert p["status"] == "ready"
+    project.update(p)
+
+
 def test_manual_clip_zip_and_delete(client, project):
     pid = project["id"]
     c = client.post(f"/api/projects/{pid}/clips", json={"start": 1, "end": 4}).json()
