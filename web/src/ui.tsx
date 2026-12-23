@@ -1,5 +1,5 @@
 import { Component, createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { Boot, Signal, Summary } from "./types";
+import type { Boot, Font, Signal, Summary } from "./types";
 
 export interface Store {
   boot: Boot; setBoot: (f: (b: Boot) => Boot) => void; projects: Summary[]; toast: (m: string, bad?: boolean) => void;
@@ -33,11 +33,19 @@ export const SIGNALS: { id: Signal; name: string; tip: string }[] = [
   { id: "audience", name: "Audience", tip: "The most replayed parts on YouTube. Only available for videos with enough views." },
 ];
 
+/** Makes a font usable in the page. */
+export function loadFont(f: Font) {
+  const face = new FontFace(f.name, `url(${f.mine ? "/api/fonts" : "/fonts"}/${f.file})`);
+  document.fonts.add(face);
+  face.load().catch(() => {});
+}
+
 type P = { [k: string]: ReactNode };
 const D: P = {
   plus: <path d="M12 5v14M5 12h14" />, gear: <><circle cx="12" cy="12" r="3.2" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M18.4 5.6l-2.2 2.2M7.8 16.2l-2.2 2.2" /></>,
   play: <path d="M8 5l11 7-11 7z" fill="currentColor" />, pause: <path d="M8 5v14M16 5v14" strokeWidth="3" />, down: <path d="M12 4v11M7 11l5 5 5-5M5 20h14" />,
   edit: <path d="M4 20l1-4L16 5l3 3L8 19zM14 7l3 3" />, trash: <path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" />, copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M15 5H6a2 2 0 0 0-2 2v9" /></>,
+  smile: <><circle cx="12" cy="12" r="8.500" /><path d="M8.500 14a4 4 0 0 0 7 0M9 9.500v.5M15 9.500v.5" /></>, swap: <path d="M4 5h7v14H4zM15 5l5 7-5 7zM11 12h4" />, flag: <path d="M6 21V4M6 5h12l-3 4 3 4H6" />, image: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M4 17l5-5 4 4 3-3 4 4" /><circle cx="15.500" cy="9.500" r="1.200" /></>,
   close: <path d="M6 6l12 12M18 6L6 18" />, back: <path d="M15 5l-7 7 7 7" />, search: <><circle cx="11" cy="11" r="6" /><path d="M16 16l4 4" /></>,
   cut: <><circle cx="6" cy="7" r="2.5" /><circle cx="6" cy="17" r="2.5" /><path d="M8 8.5L20 17M8 15.5L20 7" /></>, menu: <path d="M4 7h16M4 12h16M4 17h16" />,
   brush: <path d="M4 20c3 0 5-1 5-4a2.5 2.5 0 0 1 4-1M12 14l8-9-9 8" />, stop: <rect x="6" y="6" width="12" height="12" rx="1" />, undo: <path d="M4 12a8 8 0 1 0 2.5-5.8M4 3v5h5" />, redo: <path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5" />,
@@ -210,7 +218,7 @@ export function Score({ score, parts, big }: { score: number; parts: Partial<Rec
 const REASONS: Record<string, string> = {
   ai: "Picked by AI", topic: "Matches your topic", replayed: "Among the most replayed parts", secret: "Promises something few people know", mistake: "Starts from a mistake",
   howto: "Shows how it is done", story: "Opens like a story", contrast: "Challenges a common belief", stakes: "High stakes", extreme: "Strong claim",
-  question: "Opens with a question", number: "Concrete number", dense: "Packed with information", emotion: "Emotionally charged", payoff: "Ends with a conclusion",
+  question: "Opens with a question", number: "Concrete number", dense: "Packed with information", emotion: "Emotionally charged", payoff: "Ends with a conclusion", intrigue: "Makes you want to hear the rest",
   steady: "Keeps the pace to the end", punchline: "Reaction at the end", complete: "Complete idea", reaction: "Laughter or applause", energy: "High-energy moment",
 };
 export const reasonText = (r: string[]) => r.map((x) => REASONS[x]).filter(Boolean);

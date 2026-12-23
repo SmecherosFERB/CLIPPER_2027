@@ -27,6 +27,27 @@ BUILTIN = [
         "find": {"min_len": 15, "max_len": 40},
         "captions": {"animation": "word", "font": "Anton", "size": 6.6, "y": 0.6, "keywords": True, "accent": "#FF5A4E"},
         "cuts": {"max_pause": 0.35, "speed": 1.05, "remove_fillers": True}}),
+    dict(id="energetic", name="High energy", recipe={
+        "find": {"min_len": 15, "max_len": 40},
+        "frame": {"punch": 0.18}, "look": {"auto": True, "contrast": 1.06, "saturation": 1.15, "sharpen": 0.2},
+        "captions": {"animation": "highlight", "font": "Anton", "size": 5.2, "max_words": 3, "accent": "#FFD23F", "angle": -3, "emoji": True, "y": 0.64},
+        "cuts": {"max_pause": 0.35, "transition": "zoom", "transition_gap": 5}, "audio": {"sfx": "whoosh", "sfx_volume": 0.25}}),
+    dict(id="voices", name="Two voices", recipe={
+        "find": {"genre": "talk", "min_len": 25, "max_len": 75},
+        "frame": {"divider": 0.004}, "look": {"auto": True},
+        "captions": {"animation": "underline", "size": 3.6, "accent": "#FFD23F", "by_speaker": True, "outline_width": 5, "max_words": 5},
+        "audio": {"clean": 0.7}}),
+    dict(id="card", name="Card", recipe={
+        "frame": {"layout": "fit", "inset": 0.045, "radius": 0.035, "background": "gradient", "background_color": "#12303A", "background_color2": "#3A2A6B"},
+        "captions": {"animation": "karaoke", "font": "Bricolage Grotesque ExtraBold", "size": 4, "uppercase": False, "max_words": 5, "accent": "#FFD23F",
+                     "outline_width": 0, "y": 0.74, "entrance": "fade"},
+        "hook": {"seconds": 0, "style": "plain", "color": "#FFFFFF", "size": 3.6, "y": 0.22, "entrance": "fade"}}),
+    dict(id="film", name="Film", recipe={
+        "find": {"genre": "story", "min_len": 30, "max_len": 90},
+        "frame": {"drift": 0.08, "punch": 0}, "look": {"auto": True, "contrast": 1.04, "saturation": 0.9, "warmth": 0.25, "fade": 0.5, "grain": 0.35, "vignette": 0.3},
+        "captions": {"animation": "plain", "font": "Playfair Display ExtraBold", "size": 3.6, "uppercase": False, "punctuation": True, "max_words": 6,
+                     "outline_width": 1, "shadow": 3, "entrance": "fade", "color": "#FFF6E4"},
+        "hook": {"enabled": False}, "cuts": {"max_pause": 0.9, "fade_in": 0.4, "fade_out": 0.6}}),
     dict(id="clean", name="Clean, no text", recipe={
         "captions": {"enabled": False}, "hook": {"enabled": False}, "cuts": {"remove_silence": False}}),
     dict(id="campaign", name="Paid campaign", recipe={

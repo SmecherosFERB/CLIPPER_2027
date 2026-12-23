@@ -31,9 +31,9 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 
-from . import __version__, config, download, jobs, llm, media, presets, report, store, transcribe
+from . import __version__, config, download, fonts, jobs, llm, look, media, presets, report, store, transcribe
 from . import lexicon as lx
-from .captions import FONT_INFO
+from .annotate import EMOJI
 from .models import Clip, Project, Recipe, Source, Word
 from .render import preview as frame_preview
 from .safe import FULL, explain, free_disk, need_disk, read_json, write_json
@@ -42,6 +42,7 @@ log = logging.getLogger("clipper")
 VIDEO = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".ts", ".flv", ".wmv", ".mpg", ".mpeg", ".mts", ".3gp"}
 MUSIC = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".opus"}
 IMAGE = {".png", ".jpg", ".jpeg", ".webp"}
+LUT = {".cube"}
 
 # -- live events ---------------------------------------------------------------
 
@@ -229,7 +230,7 @@ def _build() -> str:
 def boot():
     s = config.load_settings()
     return dict(version=__version__, build=_build(), free=free_disk(config.DATA), settings=_public(s), defaults=Recipe().model_dump(), presets=presets.every(),
-                fonts=[dict(name=n, file=f, line=k) for n, (f, k) in FONT_INFO.items()],
+                fonts=list(fonts.every().values()),
                 library=library(), ai=llm.enabled(s), projects=[summary(p) for p in store.all_projects()])
 
 
@@ -374,18 +375,24 @@ def library() -> list[dict]:
             name = json.loads(f.with_suffix(".json").read_text("utf-8"))["name"]
         except (OSError, ValueError, KeyError):
             name = f.name
-        out.append(dict(id=f.stem, name=name, kind="music" if f.suffix in MUSIC else "image"))
+        out.append(dict(id=f.stem, name=name, kind="music" if f.suffix in MUSIC else "lut" if f.suffix in LUT else "image"))
     return out
 
 
 @app.post("/api/library")
 async def add_asset(file: UploadFile = File(...)):
     ext = Path(file.filename or "").suffix.lower()
-    if ext not in MUSIC | IMAGE:
-        raise HTTPException(400, "Upload an image (PNG, JPG, WebP) or a song (MP3, WAV, M4A, OGG, FLAC).")
+    if ext not in MUSIC | IMAGE | LUT:
+        raise HTTPException(400, "Upload an image (PNG, JPG, WebP), a song (MP3, WAV, M4A, OGG, FLAC) or a LUT (CUBE).")
     aid = uuid.uuid4().hex[:10]
     f = config.LIBRARY / f"{aid}{ext}"
-    await _save(file, f, 200 * 2**20)
+    await _save(file, f, (10 if ext in LUT else 200) * 2**20)
+    if ext in LUT:
+        try:
+            await run_in_threadpool(look.read_cube, f)
+        except look.BadLut as e:
+            f.unlink(missing_ok=True)
+            raise HTTPException(400, str(e)) from None
     write_json(f.with_suffix(".json"), {"name": Path(file.filename or aid).name[:120]})
     return dict(id=aid, library=library())
 
@@ -402,6 +409,40 @@ def del_asset(aid: str):
     f.with_suffix(".json").unlink(missing_ok=True)
     f.unlink()
     return dict(library=library())
+
+
+@app.post("/api/fonts")
+async def add_font(file: UploadFile = File(...)):
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in (".ttf", ".otf"):
+        raise HTTPException(400, "Upload a TTF or OTF font. WOFF files are for websites; the same font usually exists as TTF.")
+    tmp = config.TMP / f"font_{uuid.uuid4().hex}{ext}"
+    await _save(file, tmp, 30 * 2**20)
+    try:
+        name = await run_in_threadpool(fonts.add, tmp, ext)
+    except fonts.BadFont as e:
+        raise HTTPException(400, str(e)) from None
+    finally:
+        tmp.unlink(missing_ok=True)
+    return dict(name=name, fonts=list(fonts.every().values()))
+
+
+@app.get("/api/fonts/{name}")
+def get_font(name: str):
+    return _file(_my_font(name), cache=True)
+
+
+@app.delete("/api/fonts/{name}")
+def del_font(name: str):
+    _my_font(name).unlink()
+    return dict(fonts=list(fonts.every().values()))
+
+
+def _my_font(name: str) -> Path:
+    f = fonts.MINE / name
+    if not re.fullmatch(r"my-[a-f0-9]{8}\.(ttf|otf)", name) or not f.is_file():
+        raise KeyError(name)
+    return f
 
 
 def _asset(aid: str) -> Path:
@@ -669,8 +710,7 @@ def del_clip(pid: str, cid: str):
             raise HTTPException(409, "The clip is being rendered. Stop the render first.")
         p.clips.remove(c)
     d = store.folder(pid)
-    for f in (d / "clips" / f"{cid}.mp4", d / "clips" / f"{cid}.srt", d / f"thumb_{cid}.jpg"):
-        f.unlink(missing_ok=True)
+    jobs.drop_files(d, cid)
     return dict(ok=True)
 
 
@@ -678,6 +718,8 @@ def del_clip(pid: str, cid: str):
 def clip_plan(pid: str, cid: str):
     p = store.get(pid)
     c = _clip(p, cid)
+    if jobs.wants_marks(c.recipe(p.recipe)) and any(w.sp < 0 for w in c.words):
+        jobs.mark_later(pid, cid)
     return frame_preview(store.folder(pid), p.source, c, c.recipe(p.recipe), jobs.genre_of(p))
 
 
@@ -702,10 +744,20 @@ def thumb(pid: str, cid: str):
 
 
 @app.get("/api/projects/{pid}/clips/{cid}/video")
-def clip_video(pid: str, cid: str, download: bool = False):
-    c = _clip(store.get(pid), cid)
+def clip_video(pid: str, cid: str, download: bool = False, aspect: str = ""):
     p = store.get(pid)
-    return _file(store.folder(pid) / "clips" / f"{cid}.mp4", file_name(p, c) + ".mp4" if download else None)
+    c = _clip(p, cid)
+    if aspect and aspect not in c.render.also:
+        raise HTTPException(404, "This format has not been rendered.")
+    tail = "_" + aspect.replace(":", "x") if aspect else ""
+    return _file(store.folder(pid) / "clips" / f"{cid}{tail}.mp4", file_name(p, c) + tail + ".mp4" if download else None)
+
+
+@app.get("/api/projects/{pid}/clips/{cid}/cover")
+def clip_cover(pid: str, cid: str):
+    p = store.get(pid)
+    c = _clip(p, cid)
+    return _file(store.folder(pid) / "clips" / f"{cid}.jpg", file_name(p, c) + ".jpg")
 
 
 @app.get("/api/projects/{pid}/clips/{cid}/srt")
@@ -754,7 +806,7 @@ def zip_all(pid: str, ids: str = ""):
     rows = io.StringIO()
     w = csv.writer(rows)
     w.writerow(["file", "score", "start_s", "end_s", "title", "description", "hashtags", "source"])
-    need_disk(d, sum(c.render.size or 0 for c in clips) + 50 * 2**20, "the ZIP archive")
+    need_disk(d, sum((c.render.size or 0) * (1 + len(c.render.also)) for c in clips) + 50 * 2**20, "the ZIP archive")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
         for i, c in enumerate(clips, 1):
             ex = c.recipe(p.recipe).export
@@ -766,6 +818,12 @@ def zip_all(pid: str, ids: str = ""):
             if not f.exists():
                 continue
             z.write(f, base + ".mp4")
+            for a in c.render.also:
+                tail = "_" + a.replace(":", "x")
+                if (x := d / "clips" / f"{c.id}{tail}.mp4").exists():
+                    z.write(x, base + tail + ".mp4")
+            if ex.cover and (x := d / "clips" / f"{c.id}.jpg").exists():
+                z.write(x, base + ".jpg")
             srt = d / "clips" / f"{c.id}.srt"
             if ex.srt and srt.exists():
                 z.write(srt, base + ".srt")
@@ -802,11 +860,12 @@ class Web(StaticFiles):
 
     def file_response(self, full_path, *a, **k):
         r = super().file_response(full_path, *a, **k)
-        fixed = Path(full_path).parent.name in ("assets", "fonts")
+        fixed = Path(full_path).parent.name in ("assets", "fonts", "emoji")
         r.headers["Cache-Control"] = "public, max-age=31536000, immutable" if fixed else "no-cache"
         return r
 
 
 app.mount("/fonts", Web(directory=config.FONTS), name="fonts")
+app.mount("/emoji", Web(directory=EMOJI), name="emoji")
 if (config.STATIC / "index.html").exists():
     app.mount("/", Web(directory=config.STATIC, html=True), name="web")

@@ -135,7 +135,7 @@ export function Home() {
           <RecipeEditor r={r} set={set} />
           <Toggle label="Render clips right away" hint="Off: preview them all first and render only the ones you pick." value={r.auto_render} onChange={(v) => setR({ ...r, auto_render: v })} />
         </div>
-        <LookSide r={r} logo={logo} poster={poster ? `/api/projects/${poster.id}/poster` : undefined} />
+        <LookSide r={r} set={set} logo={logo} poster={poster ? `/api/projects/${poster.id}/poster` : undefined} />
       </div>
     </div>
   );

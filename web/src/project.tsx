@@ -187,11 +187,22 @@ function Card({ p, c, picked, onPick, act }: { p: Project; c: Clip; picked: bool
           <a className="btn" href={`#/p/${p.id}/${c.id}`}><Icon n="edit" />Edit</a>
           {(c.dirty || r.status === "none" || r.status === "error") && !waiting && <button type="button" className="btn" onClick={() => act(() => post(`/api/projects/${p.id}/render`, { ids: [c.id] }))}>Render</button>}
           {r.file && !waiting && !c.dirty && <a className="btn" href={`${base}/video?download=true`} title={megabytes(r.size)}><Icon n="down" />Download</a>}
+          {r.file && !waiting && !c.dirty && (r.cover || r.also?.length > 0) && <More base={base} r={r} />}
           <button type="button" className="btn icon-only quiet" title="Copy the title, description and hashtags" aria-label="Copy post text" onClick={() => navigator.clipboard.writeText(text).then(() => toast("Text copied"), () => toast("The browser does not allow copying here.", true))}><Icon n="copy" /></button>
           {!waiting && <Danger className="btn icon-only quiet" confirm="Are you sure?" onConfirm={() => act(() => del(base))}><Icon n="trash" /></Danger>}
         </div>
       </div>
     </article>
+  );
+}
+
+/** The cover and the other formats of a clip. */
+export function More({ base, r }: { base: string; r: Clip["render"] }) {
+  return (
+    <details className="more" onClick={(e) => (e.target as Element).closest("a") && (e.currentTarget.open = false)} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && (e.currentTarget.open = false)}>
+      <summary className="btn icon-only quiet" title="Cover and other formats" aria-label="Cover and other formats"><Icon n="image" /></summary>
+      <div>{r.cover && <a href={`${base}/cover?v=${r.at}`} download>Cover picture</a>}{r.also.map((a) => <a key={a} href={`${base}/video?download=true&aspect=${encodeURIComponent(a)}`}>{a} version</a>)}</div>
+    </details>
   );
 }
 
@@ -205,7 +216,7 @@ function RecipeDialog({ p, mode, onClose, act }: { p: Project; mode: "find" | "l
       : <><p className="dim">Anything you changed on a single clip stays as it is.</p><button type="button" className="btn primary" onClick={() => { onClose(); act(async () => { await put(`/api/projects/${p.id}/recipe`, r); await post(`/api/projects/${p.id}/render`, {}); }); }}>Apply and render</button></>}>
       <div className="config">
         <div><Presets r={r} setR={(x) => setR(find ? x : { ...x, find: r.find })} /><RecipeEditor r={r} set={set} skipFind={!find} /></div>
-        <LookSide r={r} poster={`/api/projects/${p.id}/poster`} logo={r.brand.logo ? `/api/library/${r.brand.logo}` : undefined} />
+        <LookSide r={r} set={set} poster={`/api/projects/${p.id}/poster`} logo={r.brand.logo ? `/api/library/${r.brand.logo}` : undefined} />
       </div>
     </Dialog>
   );

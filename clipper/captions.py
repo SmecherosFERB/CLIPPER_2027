@@ -3,30 +3,19 @@ from __future__ import annotations
 
 import re
 
+from . import annotate, fonts
 from . import lexicon as lx
-from .models import Brand, Captions, HookTitle
-
-# name -> (file, the height libass uses relative to the em). Dividing by it makes "size" mean
-# the same thing for every font and match font-size in the CSS preview.
-FONT_INFO = {
-    "Montserrat ExtraBold": ("Montserrat-800.ttf", 1.5620),
-    "Poppins ExtraBold": ("Poppins-800.ttf", 1.7620),
-    "Rubik ExtraBold": ("Rubik-800.ttf", 1.5320),
-    "Archivo Black": ("ArchivoBlack-400.ttf", 1.3470),
-    "Anton": ("Anton-400.ttf", 1.7334),
-    "Bebas Neue": ("BebasNeue-400.ttf", 1.3000),
-    "Oswald": ("Oswald-700.ttf", 1.7020),
-    "Barlow Condensed ExtraBold": ("BarlowCondensed-800.ttf", 1.3490),
-    "Baloo 2 ExtraBold": ("Baloo2-800.ttf", 1.5740),
-    "Bangers": ("Bangers-400.ttf", 1.7570),
-    "Inter": ("Inter-700.ttf", 1.4302),
-}
-FONTS = list(FONT_INFO)
-_BOLD = {"Oswald", "Inter"}  # files with weight 700 under the base name
+from .models import Brand, Captions, End, HookTitle
 
 
 def ass_size(font: str, em_px: float) -> float:
-    return em_px * FONT_INFO.get(font, ("", 1.5))[1]
+    return em_px * fonts.info(font)["line"]
+
+
+def _face(font: str) -> tuple[str, int]:
+    """The name as libass finds it + whether bold must be asked for."""
+    n = fonts.info(font)["name"]
+    return n, -1 if n in fonts.BOLD else 0
 
 
 def col(hexa: str, alpha: int = 0) -> str:
@@ -53,15 +42,15 @@ def shown(word: str, st: Captions, censor: bool) -> str:
     return w.upper() if st.uppercase else w
 
 
-def groups(words: list[dict], max_words: int, max_chars: int) -> list[list[dict]]:
-    """Breaks at pauses, at the end of a sentence and when the line would fill up."""
+def groups(words: list[dict], max_words: int, max_chars: int, by_speaker: bool = False) -> list[list[dict]]:
+    """Breaks at pauses, at the end of a sentence, when the line would fill up and, if asked, when someone else speaks."""
     out: list[list[dict]] = []
     cur: list[dict] = []
     for w in words:
         if cur:
             chars = sum(len(x["t"]) + 1 for x in cur) + len(w["t"])
             if (len(cur) >= max_words or chars > max_chars or w["s"] - cur[-1]["e"] > .6
-                    or cur[-1]["t"][-1:] in ".?!…"):
+                    or cur[-1]["t"][-1:] in ".?!…" or (by_speaker and w.get("sp", 0) != cur[-1].get("sp", 0))):
                 out.append(cur)
                 cur = []
         cur.append(w)
@@ -71,6 +60,7 @@ def groups(words: list[dict], max_words: int, max_chars: int) -> list[list[dict]
     for i in range(len(out) - 1, 0, -1):
         a, b = out[i - 1], out[i]
         if (len(b) == 1 and max_words >= 3 and len(a) <= max_words and len(a) > 1 and b[0]["s"] - a[-1]["e"] < .35
+                and not (by_speaker and a[-1].get("sp", 0) != b[0].get("sp", 0))
                 and a[-1]["t"][-1:] not in ".?!…" and sum(len(x["t"]) + 1 for x in a) + len(b[0]["t"]) <= max_chars * 1.25):
             a += b
             del out[i]
@@ -83,23 +73,25 @@ def keyword(w: str) -> bool:
 
 
 def build_ass(words: list[dict], dur: float, W: int, H: int, st: Captions, hook: HookTitle, title: str,
-              brand: Brand, censor: bool, seams: list[tuple[float, float, float]] = ()) -> str:
+              brand: Brand, censor: bool, seams: list[tuple[float, float, float]] = (), end: End | None = None) -> str:
     unit = min(H, W * 16 / 9) / 100  # sizes stay visually equal in any format
     fs = st.size * unit  # em size, in pixels
     k = unit / 19.2  # 1.0 at 1080x1920
     mx = int(W * .07)
+    face, bold = _face(st.font)
+    cap = f"{face},{ass_size(st.font, fs):.1f}"
     head = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "WrapStyle: 0",
         "ScaledBorderAndShadow: yes", "YCbCr Matrix: TV.709", "", "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, "
         "StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Cap,{st.font},{ass_size(st.font, fs):.1f},{col(st.color)},{col(st.color)},{col(st.outline)},{col('#000000', 96)},"
-        f"{-1 if st.font in _BOLD else 0},0,0,0,100,100,{st.spacing * k:.1f},0,1,{st.outline_width * k:.1f},{st.shadow * k:.1f},5,{mx},{mx},0,1",
-        f"Style: Hook,{hook.font},{ass_size(hook.font, hook.size * unit):.1f},{col(hook.color)},{col(hook.color)},{col(hook.box)},{col(hook.box)},"
-        f"{-1 if hook.font in _BOLD else 0},0,0,0,100,100,0,0,3,{16 * k:.1f},0,5,{mx},{mx},0,1",
+        f"Style: Cap,{cap},{col(st.color)},{col(st.color)},{col(st.outline)},{col('#000000', 96)},"
+        f"{bold},0,0,0,100,100,{st.spacing * k:.1f},0,1,{st.outline_width * k:.1f},{st.shadow * k:.1f},5,{mx},{mx},0,1",
+        # BorderStyle 4 = one panel behind all the lines; the text itself is drawn by the layers above
+        f"Style: Plate,{cap},{col(st.color, 255)},{col(st.color, 255)},{col(st.outline, 255)},{col(st.plate_color, round(255 * (1 - st.plate_opacity)))},"
+        f"{bold},0,0,0,100,100,{st.spacing * k:.1f},0,4,0,{fs * .32:.1f},5,{mx},{mx},0,1",
         f"Style: Small,Inter,{ass_size('Inter', 1.7 * unit):.1f},{col('#FFFFFF', 20)},{col('#FFFFFF')},{col('#000000', 90)},{col('#000000', 120)},"
-        f"-1,0,0,0,100,100,0,0,1,{2.5 * k:.1f},0,5,{mx},{mx},0,1",
-        "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
+        f"-1,0,0,0,100,100,0,0,1,{2.5 * k:.1f},0,5,{mx},{mx},0,1"]
     ev: list[str] = []
 
     def add(layer, a, b, style, text):
@@ -109,63 +101,144 @@ def build_ass(words: list[dict], dur: float, W: int, H: int, st: Captions, hook:
     if st.enabled and words:
         _caption_events(add, words, dur, W, H, st, fs, k, mx, censor, seams)
     if hook.enabled and title.strip():
-        end = dur if hook.seconds == 0 else min(dur, hook.seconds)
-        text = title.strip().upper() if hook.uppercase else title.strip()
-        lines = balance(esc(text), max(10, int((W - 2 * mx - 40 * k) / (hook.size * unit * .64))))
-        pos = f"\\pos({W // 2},{int(hook.y * H)})"
-        add(5, 0, end, "Hook", "{" + pos + "\\fad(0,160)\\fscx88\\fscy88\\t(0,140,\\fscx100\\fscy100)}" + "\\N".join(lines))
+        head.append(_title_style("Hook", hook, unit, k, mx))
+        _title(add, "Hook", hook, title, 0, dur if hook.seconds == 0 else min(dur, hook.seconds), W, H, unit, k, mx, hook.uppercase)
+    if end and end.enabled and end.text.strip():
+        head.append(_title_style("End", end, unit, k, mx))
+        _title(add, "End", end, end.text, max(0, dur - end.seconds), dur, W, H, unit, k, mx)
     if brand.handle.strip():
-        add(4, 0, dur, "Small", f"{{\\pos({W // 2},{int(.925 * H)})}}" + esc(brand.handle.strip()))
+        add(4, 0, dur, "Small", f"{{\\pos({W // 2},{int(brand.handle_y * H)})}}" + esc(brand.handle.strip()))
     if brand.disclosure.strip():
         add(4, 0, min(dur, 10), "Small", f"{{\\an7\\pos({int(W * .05)},{int(H * .045)})}}" + esc(brand.disclosure.strip()))
-    return "\n".join(head + ev) + "\n"
+    return "\n".join([*head, "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text", *ev]) + "\n"
+
+
+def _title_style(name: str, t: HookTitle | End, unit: float, k: float, mx: int) -> str:
+    face, bold = _face(t.font)
+    em = t.size * unit
+    kind = {"box": f"3,{16 * k:.1f},0", "outline": f"1,{em * .11:.1f},0", "plain": f"1,0,{em * .06:.1f}"}[t.style]
+    edge = col(t.box) if t.style != "plain" else col("#000000", 110)
+    return (f"Style: {name},{face},{ass_size(t.font, em):.1f},{col(t.color)},{col(t.color)},{edge},{edge},"
+            f"{bold},0,0,0,100,100,0,0,{kind},5,{mx},{mx},0,1")
+
+
+def _title(add, style: str, t: HookTitle | End, text: str, a: float, b: float, W, H, unit, k, mx, upper=False) -> None:
+    text = text.strip().upper() if upper else text.strip()
+    lines = balance(esc(text), max(10, int((W - 2 * mx - 40 * k) / (t.size * unit * .64))))
+    x, y = W // 2, int(t.y * H)
+    pos = f"\\pos({x},{y})"
+    go = {"none": pos, "fade": pos + "\\fad(220,160)", "pop": pos + "\\fad(0,160)\\fscx88\\fscy88\\t(0,140,\\fscx100\\fscy100)",
+          "slide": f"\\move({x - W},{y},{x},{y},0,260)\\fad(0,160)"}[t.entrance]
+    add(5, a, b, style, "{" + go + "}" + "\\N".join(lines))
 
 
 def max_chars(st: Captions, W: int, H: int) -> int:
     unit = min(H, W * 16 / 9) / 100
-    narrow = st.font in ("Anton", "Bebas Neue", "Oswald", "Barlow Condensed ExtraBold", "Bangers")
-    per = st.size * unit * (.50 if narrow else .74) * (1 if st.uppercase else .86) + st.spacing * unit / 19.2
+    per = st.size * unit * max(.45, fonts.info(st.font)["wide"]) * (1 if st.uppercase else .86) + st.spacing * unit / 19.2
     return max(6, int(W * .86 / per * st.lines))
 
 
+def split(words: list[dict], st: Captions, W: int, H: int) -> list[list[dict]]:
+    """The words shown together, as this style asks."""
+    return groups(words, 1 if st.animation == "word" else st.max_words, max_chars(st, W, H), st.by_speaker)
+
+
+def ends(gs: list[list[dict]], dur: float) -> list[float]:
+    """When each group leaves the screen."""
+    return [min(gs[i + 1][0]["s"] if i + 1 < len(gs) else dur, g[-1]["e"] + .35, dur) for i, g in enumerate(gs)]
+
+
+def level(a: float, st: Captions, seams) -> float:
+    return next((v for s0, s1, v in seams if s0 <= a + .05 < s1), st.y)
+
+
+def stickers(gs: list[list[dict]], dur: float, W: int, H: int, st: Captions, seams=()) -> list[dict]:
+    """The emoji: when, which and where. x, y = center and size = width, all as a share of the frame width or height."""
+    if not (st.enabled and st.emoji):
+        return []
+    unit = min(H, W * 16 / 9) / 100
+    fs, size = st.size * unit, st.size * unit * st.emoji_size
+    line = max_chars(st, W, H) / st.lines
+    out: list[dict] = []
+    for g, b in zip(gs, ends(gs, dur)):
+        w = next((w for w in g if w.get("em") in annotate.catalog()), None)
+        if not w:
+            continue
+        rows = max(1, min(st.lines, -(-sum(len(x["t"]) + 1 for x in g) // max(1, int(line)))))
+        far = rows * fs * 1.2 / 2 + size * .56
+        y = level(g[0]["s"], st, seams) * H + (far if st.emoji_pos == "below" else -far)
+        x = {"center": W / 2, "left": W * .07 + size / 2, "right": W * .93 - size / 2}[st.align]
+        a = w["s"]
+        if out and a < out[-1]["b"]:
+            out[-1]["b"] = round(a, 3)
+        out.append(dict(a=round(a, 3), b=round(min(dur, max(b, a + .9)), 3), em=w["em"], file=annotate.catalog()[w["em"]][0],
+                        x=round(x / W, 4), y=round(min(H - size / 2, max(size / 2, y)) / H, 4), size=round(size / W, 4)))
+    return out
+
+
+def ink(st: Captions, sp: int) -> str:
+    """The text color of a speaker."""
+    return (st.color, st.color2, st.color3)[max(0, sp) % 3] if st.by_speaker else st.color
+
+
 def _caption_events(add, words, dur, W, H, st, fs, k, mx, censor, seams):
-    mw = 1 if st.animation == "word" else st.max_words
-    gs = groups(words, mw, max_chars(st, W, H))
-    acc, base = col(st.accent), col(st.color)
-    for gi, g in enumerate(gs):
-        a = g[0]["s"]
-        y = next((v for s0, s1, v in seams if s0 <= a + .05 < s1), st.y)
-        pos = f"\\pos({W // 2},{int(y * H)})"
-        nxt = gs[gi + 1][0]["s"] if gi + 1 < len(gs) else dur
-        b = min(nxt, g[-1]["e"] + .35, dur)
+    gs = split(words, st, W, H)
+    acc = col(st.accent)
+    x, an = {"left": (mx, 4), "center": (W // 2, 5), "right": (W - mx, 6)}[st.align]
+    dim = f"\\alpha&H{round(255 * st.dim):02X}&"
+    grow = "\\fscx108\\fscy108" if st.pop else ""
+    back = "\\fscx100\\fscy100" if grow else ""
+    for g, b in zip(gs, ends(gs, dur)):
+        a, y = g[0]["s"], int(level(g[0]["s"], st, seams) * H)
+        base = col(ink(st, g[0].get("sp", 0)))
+        fixed = f"\\an{an}" + (f"\\frz{-st.angle:.1f}" if st.angle else "")
+        pos = f"{fixed}\\pos({x},{y})"
+        first = pos
+        if st.pop:
+            step = int(fs * .7)
+            first = {"pop": pos + "\\fscx82\\fscy82\\t(0,90,\\fscx100\\fscy100)", "fade": pos + "\\fad(130,0)",
+                     "rise": f"{fixed}\\move({x},{y + step},{x},{y},0,130)\\fad(90,0)", "drop": f"{fixed}\\move({x},{y - step},{x},{y},0,130)\\fad(90,0)",
+                     "blur": pos + f"\\blur{fs * .15:.1f}\\t(0,160,\\blur0)\\fad(90,0)"}[st.entrance]
+        ink_ = f"\\c{base}" if st.by_speaker else ""
         texts = [esc(shown(w["t"], st, censor)) for w in g]
         keys = [st.keywords and keyword(w["t"]) for w in g]
-        inn = "\\fscx82\\fscy82\\t(0,90,\\fscx100\\fscy100)" if st.pop else ""
+        if st.plate:
+            add(0, a, b, "Plate", "{" + first + "}" + " ".join(texts))
         if st.animation in ("plain", "word"):
             c = [f"{{\\c{acc}}}{t}{{\\c{base}}}" if q else t for t, q in zip(texts, keys)]
-            add(2, a, b, "Cap", "{" + pos + inn + "}" + " ".join(c))
+            add(2, a, b, "Cap", "{" + first + ink_ + "}" + " ".join(c))
+            continue
+        if st.animation == "karaoke":  # the color flows through the words as they are said
+            row, t = [], a
+            for w, x_ in zip(g, texts):
+                wait, long = max(0, w["s"] - t), max(.01, w["e"] - max(t, w["s"]))
+                row.append((f"{{\\k{round(wait * 100)}}}" if wait >= .01 else "") + f"{{\\kf{round(long * 100)}}}{x_}")
+                t = max(t, w["s"]) + long
+            add(2, a, b, "Cap", f"{{{first}\\1c{acc}\\2c{base}}}" + " ".join(row))
             continue
         for i, w in enumerate(g):
             t0 = a if i == 0 else w["s"]
             t1 = g[i + 1]["s"] if i + 1 < len(g) else b
-            lead = "{" + pos + (inn if i == 0 else "") + "}"
-            row, glow = [], []
+            lead = first if i == 0 else pos
+            row, under = [], []
             for j, t in enumerate(texts):
-                if st.animation == "highlight":
-                    if j == i:
-                        grow = "\\fscx108\\fscy108" if st.pop and i else ""
-                        back = "\\fscx100\\fscy100" if grow else ""
-                        row.append(f"{{\\c{acc}{grow}}}{t}{{\\c{base}{back}}}")
-                    else:
-                        row.append(f"{{\\c{acc}}}{t}{{\\c{base}}}" if keys[j] else t)
-                elif st.animation == "reveal":
+                here = j == i
+                if st.animation == "reveal":
                     row.append(t if j <= i and not keys[j] else f"{{\\c{acc}}}{t}{{\\c{base}}}" if j <= i else f"{{\\alpha&HFF&}}{t}{{\\alpha&H00&}}")
-                else:  # box: the same text, invisible, with a thick outline only on the active word
-                    row.append(t)
-                    glow.append(f"{{\\alpha&H00&}}{t}{{\\alpha&HFF&}}" if j == i else t)
-            if glow:
-                add(1, t0, t1, "Cap", f"{{{pos}{inn if i == 0 else ''}\\alpha&HFF&\\shad0\\bord{fs * .2:.1f}\\3c{acc}\\c{acc}}}" + " ".join(glow))
-            add(2, t0, t1, "Cap", lead + " ".join(row))
+                    continue
+                if here and st.animation in ("highlight", "underline"):
+                    line = "\\u1" if st.animation == "underline" else ""
+                    big = grow if i else ""
+                    word = f"{{\\c{acc}{big}{line}}}{t}{{\\c{base}{back if big else ''}{'\\u0' if line else ''}}}"
+                else:
+                    word = f"{{\\c{acc}}}{t}{{\\c{base}}}" if keys[j] and st.animation != "box" else t
+                row.append(word if here or not st.dim else f"{{{dim}}}{word}{{\\alpha&H00&}}")
+                if st.animation in ("box", "glow"):  # the same text, invisible, with a thick outline only on the active word
+                    under.append(f"{{\\alpha&H00&}}{t}{{\\alpha&HFF&}}" if here else t)
+            if under:
+                soft = f"\\bord{fs * .1:.1f}\\blur{fs * .14:.1f}" if st.animation == "glow" else f"\\bord{fs * .2:.1f}"
+                add(1, t0, t1, "Cap", f"{{{lead}\\alpha&HFF&\\shad0{soft}\\3c{acc}\\c{acc}}}" + " ".join(under))
+            add(2, t0, t1, "Cap", "{" + lead + ink_ + "}" + " ".join(row))
 
 
 def balance(text: str, width: int) -> list[str]:

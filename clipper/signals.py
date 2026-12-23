@@ -11,13 +11,12 @@ from pathlib import Path
 
 import numpy as np
 
-from .config import ASSETS, MODELS, swap
+from .config import ASSETS
 from .media import Cancelled
 from .safe import Watch
 
 log = logging.getLogger("clipper")
 HOP = 0.5  # signal resolution, in seconds
-_YAMNET = "https://huggingface.co/zeropointnine/yamnet-onnx/resolve/main/yamnet.onnx"
 _REACT = {  # AudioSet classes -> how much they say about a strong reaction
     "Laughter": 1.0, "Belly laugh": 1.0, "Giggle": .8, "Chuckle, chortle": .8, "Snicker": .7, "Baby laughter": .8,
     "Applause": .8, "Clapping": .6, "Cheering": 1.0, "Crowd": .4, "Shout": .8, "Yell": .8, "Screaming": .9,
@@ -93,26 +92,8 @@ def voice(wav: Path, start: float, end: float) -> tuple[tuple[float, float], ...
 @functools.lru_cache(maxsize=1)
 def _yamnet():
     """16 MB model, downloaded once. Without it we carry on with volume only."""
-    import httpx
-    import onnxruntime as ort
-    f = MODELS / "yamnet.onnx"
-    so = ort.SessionOptions()
-    so.intra_op_num_threads = 2
-    for again in (True, False):
-        if not f.exists():
-            tmp = f.with_suffix(".part")
-            with httpx.stream("GET", _YAMNET, follow_redirects=True, timeout=60) as r, tmp.open("wb") as o:
-                r.raise_for_status()
-                for b in r.iter_bytes():
-                    o.write(b)
-            swap(tmp, f)
-        try:
-            s = ort.InferenceSession(str(f), so, providers=["CPUExecutionProvider"])
-            break
-        except Exception:
-            f.unlink(missing_ok=True)  # damaged download: start over, once
-            if not again:
-                raise
+    from .brain import session
+    s = session("yamnet.onnx", 2)
     names = [r["display_name"] for r in csv.DictReader((ASSETS / "models" / "yamnet_class_map.csv").open(encoding="utf-8"))]
     w = np.array([_REACT.get(x, 0) for x in names], np.float32)
     return s, w

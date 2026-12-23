@@ -304,7 +304,7 @@ def test_file_names_follow_the_template(client, project):
             assert f'"{want}"' in client.get(f"/api/projects/{pid}/clips/{c['id']}/video?download=true").headers["content-disposition"]
         client.put(f"/api/projects/{pid}/recipe", json=recipe | {"export": recipe["export"] | {"name": "acelasi", "txt": False, "srt": False}})
         names = zipfile.ZipFile(io.BytesIO(client.get(f"/api/projects/{pid}/zip").content)).namelist()
-        assert sorted(names) == ["acelasi.mp4", *(f"acelasi_{k}.mp4" for k in range(2, len(done) + 1)), "clips.csv"]
+        assert sorted(names) == sorted(["clips.csv", *(f"acelasi{n}.{x}" for n in ["", *(f"_{k}" for k in range(2, len(done) + 1))] for x in ("jpg", "mp4"))])
     finally:
         client.put(f"/api/projects/{pid}/recipe", json=recipe)
 

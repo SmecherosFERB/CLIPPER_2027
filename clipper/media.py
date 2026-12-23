@@ -203,6 +203,11 @@ def read_wav(path: Path, start: float = 0, end: float | None = None) -> np.ndarr
         return np.frombuffer(w.readframes(max(0, b - a)), np.int16).astype(np.float32) / 32768
 
 
+def filter_path(p: Path) -> str:
+    """The path inside an ffmpeg filter argument (including "C:" on Windows)."""
+    return "'" + str(p).replace("\\", "/").replace("'", "'\\\\\\''").replace(":", "\\:") + "'"
+
+
 def thumbnail(src: Path, t: float, dst: Path, width: int = 480) -> None:
     run([*seek_opts(Path(src)), "-ss", f"{max(0, t):.3f}", "-i", src, "-frames:v", "1", "-vf", f"scale={width}:-2", "-q:v", "4", dst], idle=60)
     if not Path(dst).exists():  # past the last frame ffmpeg finishes "successfully", but without a picture

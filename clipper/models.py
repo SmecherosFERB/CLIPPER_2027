@@ -61,8 +61,16 @@ class Frame(Part):
     focus_y: float = Field(0.5, ge=0, le=1)
     zoom: float = Field(1.0, ge=1, le=3)
     punch: float = Field(0.0, ge=0, le=0.4)  # alternate zoom between sentences
-    background: Literal["blur", "color"] = "blur"
+    punch_style: Literal["cut", "smooth"] = "cut"
+    drift: float = Field(0.0, ge=0, le=0.3)  # slow push in, as if the camera moved closer
+    background: Literal["blur", "color", "gradient", "image"] = "blur"
     background_color: str = Field("#101418", pattern=r"^#[0-9a-fA-F]{6}$")
+    background_color2: str = Field("#3A2A6B", pattern=r"^#[0-9a-fA-F]{6}$")  # the other end of the gradient
+    background_image: str = ""  # id from the library
+    inset: float = Field(0, ge=0, le=0.15)  # "Whole picture" layout: margin at the sides, for a card look
+    radius: float = Field(0, ge=0, le=0.1)  # rounded corners of the card
+    divider: float = Field(0, ge=0, le=0.02)  # line between the two panels
+    divider_color: str = Field("#FFFFFF", pattern=r"^#[0-9a-fA-F]{6}$")
     cam_share: float = Field(0.36, ge=0.2, le=0.6)  # how much the camera takes in the gaming layout
     height: Literal[720, 1080] = 1080  # short side of the clip
     trim_bars: bool = True  # crop black bars that are part of the source
@@ -76,11 +84,18 @@ class Look(Part):
     saturation: float = Field(1, ge=0, le=2)
     warmth: float = Field(0, ge=-1, le=1)
     sharpen: float = Field(0, ge=0, le=1)
+    auto: bool = False  # measures the footage and corrects exposure, contrast and white balance
+    tint: float = Field(0, ge=-1, le=1)  # green .. magenta
+    fade: float = Field(0, ge=0, le=1)  # lifted blacks, like film
+    vignette: float = Field(0, ge=0, le=1)
+    grain: float = Field(0, ge=0, le=1)
+    lut: str = ""  # id of a .cube file from the library
+    lut_strength: float = Field(1, ge=0, le=1)
 
 
 class Captions(Part):
     enabled: bool = True
-    animation: Literal["highlight", "box", "word", "reveal", "plain"] = "highlight"
+    animation: Literal["highlight", "box", "word", "reveal", "plain", "karaoke", "glow", "underline"] = "highlight"
     font: str = "Montserrat ExtraBold"
     size: float = Field(3.9, ge=1.5, le=10)  # letter size, % of the height of a 9:16 frame
     color: str = Field("#FFFFFF", pattern=r"^#[0-9a-fA-F]{6}$")
@@ -93,7 +108,20 @@ class Captions(Part):
     lines: Literal[1, 2] = 2
     spacing: float = Field(0, ge=-3, le=12)  # px at 1080x1920
     uppercase: bool = True
-    pop: bool = True
+    pop: bool = True  # motion: the entrance, and the active word grows
+    entrance: Literal["pop", "fade", "rise", "drop", "blur"] = "pop"
+    align: Literal["left", "center", "right"] = "center"
+    angle: float = Field(0, ge=-12, le=12)  # degrees
+    dim: float = Field(0, ge=0, le=0.9)  # how faded the words not being said are
+    plate: bool = False  # panel behind the text
+    plate_color: str = Field("#000000", pattern=r"^#[0-9a-fA-F]{6}$")
+    plate_opacity: float = Field(0.55, ge=0.1, le=1)
+    emoji: bool = False
+    emoji_size: float = Field(1.8, ge=0.8, le=4)  # compared to the text
+    emoji_pos: Literal["above", "below"] = "above"
+    by_speaker: bool = False  # each person has their own text color
+    color2: str = Field("#7FE7FF", pattern=r"^#[0-9a-fA-F]{6}$")
+    color3: str = Field("#FFB3D1", pattern=r"^#[0-9a-fA-F]{6}$")
     keywords: bool = False  # permanently colors the important words
     punctuation: bool = False
     smart: bool = True  # when the screen is split in two, the text sits on the line between panels
@@ -108,6 +136,22 @@ class HookTitle(Part):
     color: str = Field("#111111", pattern=r"^#[0-9a-fA-F]{6}$")
     box: str = Field("#FFFFFF", pattern=r"^#[0-9a-fA-F]{6}$")
     y: float = Field(0.16, ge=0.03, le=0.95)
+    style: Literal["box", "outline", "plain"] = "box"
+    entrance: Literal["none", "pop", "fade", "slide"] = "pop"
+
+
+class End(Part):
+    """A call to action over the last seconds: "Follow for part 2"."""
+    enabled: bool = False
+    text: str = Field("Follow for more", max_length=120)
+    seconds: float = Field(2.5, ge=0.5, le=15)
+    font: str = "Montserrat ExtraBold"
+    size: float = Field(3.0, ge=1.2, le=8)
+    color: str = Field("#FFFFFF", pattern=r"^#[0-9a-fA-F]{6}$")
+    box: str = Field("#E5484D", pattern=r"^#[0-9a-fA-F]{6}$")
+    y: float = Field(0.5, ge=0.03, le=0.95)
+    style: Literal["box", "outline", "plain"] = "box"
+    entrance: Literal["none", "pop", "fade", "slide"] = "slide"
 
 
 class Cuts(Part):
@@ -116,6 +160,9 @@ class Cuts(Part):
     remove_fillers: bool = False
     breath: float = Field(0.12, ge=0.02, le=0.4)  # how much air to leave around words when cutting a pause
     speed: float = Field(1.0, ge=0.5, le=2)
+    transition: Literal["none", "flash", "zoom", "shake", "blur", "dip"] = "none"  # effect where a new idea or shot starts
+    transition_gap: float = Field(4, ge=1, le=30)  # at least this many seconds between two effects
+    fade_in: float = Field(0, ge=0, le=2)
     fade_out: float = Field(0, ge=0, le=2)  # fade out at the end, picture and sound
 
 
@@ -123,21 +170,30 @@ class Audio(Part):
     normalize: bool = True
     loudness: int = Field(-14, ge=-24, le=-9)  # LUFS
     clean: float = Field(0, ge=0, le=1)  # reduces background noise
+    cleaner: Literal["studio", "light"] = "studio"  # studio = neural model, also removes echo and hum
     clarity: float = Field(0, ge=0, le=1)  # clearer, steadier voice
     music: str = ""  # id from the library
     music_volume: float = Field(0.15, ge=0, le=1)
+    music_start: float = Field(0, ge=0, le=600)  # skip the intro of the song
     duck: bool = True
+    sfx: Literal["none", "whoosh", "pop", "click", "ding"] = "none"  # sound at every transition
+    sfx_volume: float = Field(0.35, ge=0.05, le=1)
     censor: Literal["off", "mute", "beep"] = "off"
 
 
 class Brand(Part):
     logo: str = ""
     logo_size: float = Field(0.16, ge=0.04, le=0.6)
-    logo_pos: Literal["tl", "tr", "bl", "br"] = "tr"
+    logo_pos: Literal["tl", "tr", "bl", "br", "free"] = "tr"
+    logo_x: float = Field(0.5, ge=0, le=1)  # center of the logo, when the position is free
+    logo_y: float = Field(0.5, ge=0, le=1)
     logo_opacity: float = Field(0.9, ge=0.1, le=1)
     handle: str = Field("", max_length=60)
+    handle_y: float = Field(0.925, ge=0.03, le=0.97)
     progress: bool = False
     progress_color: str = Field("#FFD23F", pattern=r"^#[0-9a-fA-F]{6}$")
+    progress_pos: Literal["top", "bottom"] = "bottom"
+    progress_height: float = Field(0.6, ge=0.2, le=3)  # % of the height
     disclosure: str = Field("", max_length=60)  # e.g. "#ad", shown for the first 10 s
 
 
@@ -148,6 +204,8 @@ class Export(Part):
     name: str = Field("{nr}_{title}", max_length=80)  # file names: {nr} {title} {score} {source} {date}
     srt: bool = True  # in the ZIP archive
     txt: bool = True
+    cover: bool = True  # the best frame with the title, as a picture
+    also: list[Literal["9:16", "4:5", "1:1", "16:9"]] = Field([], max_length=3)  # the same clip in other formats too
 
     @field_validator("name")
     @classmethod
@@ -163,6 +221,7 @@ class Recipe(Part):
     look: Look = Look()
     captions: Captions = Captions()
     hook: HookTitle = HookTitle()
+    end: End = End()
     cuts: Cuts = Cuts()
     audio: Audio = Audio()
     brand: Brand = Brand()
@@ -175,6 +234,14 @@ class Word(BaseModel):
     e: float
     t: str
     cut: bool = False  # cut from the clip (editing by text)
+    sp: int = -1  # who says it: 0 = the voice heard most, -1 = not known yet
+    em: str = Field("", max_length=16)  # the emoji that illustrates it
+
+    def __eq__(self, other) -> bool:
+        """The same word, whether or not we found out who says it."""
+        return isinstance(other, Word) and (self.s, self.e, self.t, self.cut) == (other.s, other.e, other.t, other.cut)
+
+    __hash__ = None
 
 
 class Render(BaseModel):
@@ -186,6 +253,8 @@ class Render(BaseModel):
     duration: float = 0
     took: float = 0
     at: float = 0
+    cover: bool = False  # there is a cover picture
+    also: list[str] = []  # the other formats rendered
 
 
 class Clip(BaseModel):

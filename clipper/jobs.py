@@ -1,6 +1,7 @@
 """Work queues: one analysis at a time, several renders in parallel. Every stage is saved and reused."""
 from __future__ import annotations
 
+import functools
 import logging
 import threading
 import time
@@ -11,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import download, llm, media, signals, store, transcribe
+from . import annotate, brain, download, llm, media, signals, store, transcribe
 from .config import load_settings
 from .finder import Cand, Finder, calibrate, make_tags, make_title
 from .models import Clip, Project, Word
@@ -399,7 +400,8 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
     notes: list[str] = []
     talk = sum(w[1] - w[0] for w in words) > .18 * dur
     en = signals.energy(db, react, motion, talk)
-    f = Finder(words, dur, en, react, signals.heat(meta.get("heatmap") or [], dur), cuts, r.find, meta.get("chapters"))
+    f = Finder(words, dur, en, react, signals.heat(meta.get("heatmap") or [], dur), cuts, r.find, meta.get("chapters"),
+               embed=functools.partial(brain.meaning, progress=lambda x: prog("find", .25 * x), stop=ev.is_set))
     cands = f.score(f.candidates())
     prog("find", .3)
     use_ai = r.find.use_llm and llm.enabled() and f.talk
@@ -450,14 +452,22 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
         old = [c.id for c in q.clips if not c.manual]
         q.clips = [c for c in q.clips if c.manual]
     for cid in old:
-        for x in (d / "clips" / f"{cid}.mp4", d / "clips" / f"{cid}.srt", d / f"thumb_{cid}.jpg"):
-            x.unlink(missing_ok=True)
+        drop_files(d, cid)
+    prog("polish", 0)
+    try:  # who speaks, in all clips together: the same person gets the same number everywhere
+        if words and (d / "audio.wav").exists():
+            annotate.speakers(d, [[Word(s=a, e=b, t=t) for a, b, t in words if c.start - .2 <= (a + b) / 2 <= c.end + .2] for c in chosen], ev.is_set)
+    except media.Cancelled:
+        raise
+    except Exception as e:
+        log.warning("speaker recognition: not available: %s", e)
     exact = store.get(pid).source.transcript == "whisper" and len(set(transcribe.model_names(lang))) == 1
     for n, cand in enumerate(chosen):
         if ev.is_set():
             raise media.Cancelled()
         prog("polish", n / len(chosen))
         c = _clip(f, cand, d, lang, words, exact, notes)
+        annotate.annotate(d, c.words, ev.is_set)
         if x := copy.get(n):
             c.title, c.description = x.title.strip()[:120], x.description.strip()
             c.hashtags = [h.lstrip("#").replace(" ", "") for h in x.hashtags][:10]
@@ -510,7 +520,7 @@ def _clip(f: Finder, c: Cand, d: Path, lang: str, words, exact: bool, notes) -> 
     s, e = f.settle(d / "audio.wav", s, e, w)
     ai = bool(c.ai)
     return Clip(start=s, end=e, score=int(c.score), parts={k: calibrate(v) for k, v in c.parts.items()}, reasons=c.reasons,
-                title=make_title(w), hashtags=make_tags(w, f.genre) if w else [],
+                title=make_title(w, embed=brain.meaning if f.vec is not None else None), hashtags=make_tags(w, f.genre) if w else [],
                 words=[Word(s=a, e=b, t=t) for a, b, t in w], refined=refined, ai=ai)
 
 
@@ -601,6 +611,55 @@ def _precise(pid: str, cid: str, start: float, end: float) -> None:
         q.dirty = q.dirty or q.render.status != "none"
 
 
+def drop_files(d: Path, cid: str) -> None:
+    """Everything made for a clip."""
+    for f in [*(d / "clips").glob(f"{cid}*"), *(d / "cache").glob(f"{cid}*"), d / f"thumb_{cid}.jpg"]:
+        f.unlink(missing_ok=True)
+
+
+def wants_marks(r) -> bool:
+    return r.captions.enabled and (r.captions.emoji or r.captions.by_speaker)
+
+
+def mark(pid: str, cid: str) -> None:
+    """Finds the speakers and the emoji for the words that do not have them yet (new text, projects from older versions)."""
+    try:
+        c = next(x for x in store.get(pid).clips if x.id == cid)
+        words = [w.model_copy() for w in c.words]
+        if all(w.sp >= 0 for w in words):
+            return
+        annotate.annotate(store.folder(pid), words, lambda: _closing)
+        new = False
+        with store.edit(pid) as p:
+            q = next(x for x in p.clips if x.id == cid)
+            for w in q.words:
+                if w.sp < 0 and (x := next((x for x in words if x == w), None)) and (x.sp, x.em) != (w.sp, w.em):
+                    w.sp, w.em = x.sp, w.em or x.em
+                    new = True
+            if new:  # otherwise the page would ask again, for nothing
+                q.rev += 1
+    except (KeyError, StopIteration, media.Cancelled):
+        pass  # deleted in the meantime or closing
+
+
+_marking: set[str] = set()
+
+
+def mark_later(pid: str, cid: str) -> None:
+    """The same, in the background; an open editor asks for the clip again when it is ready."""
+    with _guard:
+        if cid in _marking:
+            return
+        _marking.add(cid)
+
+    def go():
+        try:
+            mark(pid, cid)
+        finally:
+            _marking.discard(cid)
+    _texts.submit(go).add_done_callback(lambda _: _cool())
+
+
 # -- rendering ---------------------------------------------------------------
 
 
@@ -655,6 +714,7 @@ def _cool() -> None:
             return  # called again when the current work ends
         transcribe.release()
         signals._yamnet.cache_clear()
+        brain.release()
         give_back()
     with _guard:
         if _rest:
@@ -669,6 +729,7 @@ def _make_room(need: float) -> None:
     if tight(need):
         transcribe.release()
         signals._yamnet.cache_clear()
+        brain.release()
         give_back()
 
 
@@ -706,6 +767,10 @@ def _render_one(pid: str, cid: str, ev: threading.Event) -> None:
     try:
         if ev.is_set():
             raise media.Cancelled()
+        p = store.get(pid)
+        c = next((x for x in p.clips if x.id == cid), None)
+        if c and wants_marks(c.recipe(p.recipe)):
+            mark(pid, cid)
         with store.edit(pid, kind="clip") as p:
             c = next((x for x in p.clips if x.id == cid), None)
             if not c:
@@ -715,12 +780,16 @@ def _render_one(pid: str, cid: str, ev: threading.Event) -> None:
             p, c = p.model_copy(deep=True), c.model_copy(deep=True)
         last = [0.0]
 
+        r = c.recipe(p.recipe)
+        more = [a for a in dict.fromkeys(r.export.also) if a != r.frame.aspect]
+        part = [0]  # which of the formats is being made
+
         def progress(x):
             if time.time() - last[0] > .4:
                 last[0] = time.time()
-                _set(pid, cid, save=False, progress=round(x, 3))
+                _set(pid, cid, save=False, progress=round((part[0] + x) / (1 + len(more)), 3))
         try:
-            res = render(store.folder(pid), p.source, c, c.recipe(p.recipe), genre_of(p), progress, ev)
+            res = render(store.folder(pid), p.source, c, r, genre_of(p), progress, ev)
         except media.Cancelled:
             raise
         except Exception as e:
@@ -732,13 +801,24 @@ def _render_one(pid: str, cid: str, ev: threading.Event) -> None:
                 if ev.is_set():
                     raise media.Cancelled() from None
                 _make_room(2)
-                res = render(store.folder(pid), p.source, c, c.recipe(p.recipe), genre_of(p), progress, ev, plain=True)
+                res = render(store.folder(pid), p.source, c, r, genre_of(p), progress, ev, plain=True)
         try:
             media.thumbnail(store.folder(pid) / "clips" / res["file"], min(1.2, res["duration"] / 3),
                             store.folder(pid) / f"thumb_{cid}.jpg")
         except media.MediaError:
             pass
-        _set(pid, cid, status="done", progress=1, error="", **res)
+        also = []
+        for a in more:
+            part[0] += 1
+            try:
+                render(store.folder(pid), p.source, c, r, genre_of(p), progress, ev, aspect=a)
+                also.append(a)
+            except media.MediaError as e:  # the main clip is ready: do not lose it
+                log.warning("render %s/%s in %s: %s", pid, cid, a, e)
+        for f in (store.folder(pid) / "clips").glob(f"{cid}_*.mp4"):
+            if f.stem.split("_")[-1].replace("x", ":") not in also:
+                f.unlink(missing_ok=True)
+        _set(pid, cid, status="done", progress=1, error="", also=also, **res)
     except media.Cancelled:
         if _runs.get(cid) is ev and not _closing:
             _set(pid, cid, status="none", progress=0)

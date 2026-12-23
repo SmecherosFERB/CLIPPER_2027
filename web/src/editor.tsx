@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { clock, get, passing, patch, post } from "./api";
 import { GuideButton, LivePlayer, type PlayerApi } from "./preview";
-import { mergeRecipe, topSignal } from "./project";
+import { mergeRecipe, More, topSignal } from "./project";
 import { type Change, RecipeEditor } from "./recipe";
 import type { Clip, Preview, Project, Section, Word } from "./types";
-import { Icon, reasonText, Score, Text, useStore } from "./ui";
+import { Dialog, Icon, reasonText, Score, Text, useStore } from "./ui";
 
 export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onChange: (c: Clip) => void }) {
   const { toast } = useStore();
@@ -139,12 +139,13 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
         <span className="grow" />
         <span className="dim" role="status">{saving ? "Saving" : waiting ? (state.status === "queued" ? "Queued for rendering" : `Rendering ${Math.round(state.progress * 100)}%`) : ""}</span>
         {undos > 0 && <button type="button" className="btn quiet" onClick={undo} title="Undo the last change (Ctrl+Z)"><Icon n="undo" />Undo</button>}
+        {fresh && (state.cover || state.also?.length > 0) && <More base={url} r={state} />}
         {fresh ? <a className="btn primary" href={`${url}/video?download=true`}><Icon n="down" />Download clip</a>
           : <button type="button" className="btn primary" disabled={waiting} onClick={render}>{state.file ? "Render again" : "Render clip"}</button>}
       </div>
       <div className="edit-grid">
         <div className={`monitor a${r.frame.aspect.replace(":", "")}`}>
-          <LivePlayer src={`/api/projects/${p.id}/source${p.source.preview ? "?p=1" : ""}`} start={c.start} end={c.end} plan={plan} r={r} title={c.title} api={api}
+          <LivePlayer src={`/api/projects/${p.id}/source${p.source.preview ? "?p=1" : ""}`} start={c.start} end={c.end} plan={plan} r={r} set={setRecipe} title={c.title} api={api}
             logo={r.brand.logo ? `/api/library/${r.brand.logo}` : undefined} onTime={(t) => setNow(t)} />
           <GuideButton r={r} />
           <Trim p={p} c={c} now={now} onSeek={(t) => api.current?.seek(t)} onTrim={(start, end) => edit({ start, end }, 150)} length={plan?.length} />
@@ -153,7 +154,7 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
           <div className="tabs" role="tablist">
             {([["text", "Text"], ["look", "Look"], ["post", "Publish"]] as const).map(([k, t]) => <button type="button" key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{t}</button>)}
           </div>
-          {tab === "text" && <Transcript c={c} now={now} onSeek={(t) => api.current?.seek(t)} onWords={(words) => edit({ words })} onBounds={(start, end) => edit({ start, end }, 0)} />}
+          {tab === "text" && <Transcript c={c} now={now} onSeek={(t) => api.current?.seek(t)} onWords={(words, emoji) => edit(emoji && !r.captions.emoji ? { words, overrides: { ...c.overrides, captions: { ...c.overrides.captions, emoji: true } } } : { words })} onBounds={(start, end) => edit({ start, end }, 0)} />}
           {tab === "look" && <>
             {custom && <div className="notice"><p>This clip has its own settings.</p><button type="button" className="btn" onClick={() => edit({ overrides: {} }, 0)}>Use the shared settings</button></div>}
             <RecipeEditor key={custom ? "c" : "d"} r={r} set={setRecipe} skipFind initial="captions" />
@@ -184,11 +185,12 @@ function Post({ c, edit, disclosure, srt }: { c: Clip; edit: (v: Partial<Clip>) 
 }
 
 /** Text that cuts video: press a word to jump there, select several to take them out. */
-function Transcript({ c, now, onSeek, onWords, onBounds }: { c: Clip; now: number; onSeek: (t: number) => void; onWords: (w: Word[]) => void; onBounds: (a: number, b: number) => void }) {
+function Transcript({ c, now, onSeek, onWords, onBounds }: { c: Clip; now: number; onSeek: (t: number) => void; onWords: (w: Word[], emoji?: boolean) => void; onBounds: (a: number, b: number) => void }) {
   const [a, setA] = useState<number | null>(null), [b, setB] = useState<number | null>(null);
   const [typing, setTyping] = useState<string | null>(null);
-  const W = c.words;
-  useEffect(() => { setA(null); setB(null); setTyping(null); }, [c.start, c.end]);
+  const [faces, setFaces] = useState(false);
+  const W = c.words, people = new Set(W.map((w) => w.sp).filter((x) => x >= 0)).size;
+  useEffect(() => { setA(null); setB(null); setTyping(null); setFaces(false); }, [c.start, c.end]);
   const lo = a === null ? -1 : Math.min(a, b ?? a), hi = a === null ? -1 : Math.max(a, b ?? a);
   const some = a !== null && lo < W.length && hi < W.length;
   const allCut = some && W.slice(lo, hi + 1).every((w) => w.cut);
@@ -201,7 +203,7 @@ function Transcript({ c, now, onSeek, onWords, onBounds }: { c: Clip; now: numbe
     const old = W.slice(lo, hi + 1), s = old[0].s, e = old[old.length - 1].e, total = parts.join("").length;
     let t = s;
     // same number of words: keep the timings; otherwise split them by length
-    const made = parts.length === old.length ? old.map((w, i) => ({ ...w, t: parts[i] })) : parts.map((x) => { const d = ((e - s) * x.length) / total; const w = { s: +t.toFixed(3), e: +(t + d).toFixed(3), t: x, cut: false }; t += d; return w; });
+    const made = parts.length === old.length ? old.map((w, i) => ({ ...w, t: parts[i] })) : parts.map((x) => { const d = ((e - s) * x.length) / total; const w = { s: +t.toFixed(3), e: +(t + d).toFixed(3), t: x, cut: false, sp: old[0].sp, em: "" }; t += d; return w; });
     onWords([...W.slice(0, lo), ...made, ...W.slice(hi + 1)]);
     setB(lo + made.length - 1); setA(lo);
   };
@@ -214,25 +216,43 @@ function Transcript({ c, now, onSeek, onWords, onBounds }: { c: Clip; now: numbe
           : some ? <>
             <button type="button" className="btn" onClick={() => setTyping(W.slice(lo, hi + 1).map((w) => w.t).join(" "))}><Icon n="edit" />Correct</button>
             <button type="button" className="btn" onClick={cut}><Icon n={allCut ? "redo" : "cut"} />{allCut ? "Put back" : "Cut from video"}</button>
+            <button type="button" className="btn" onClick={() => setFaces(true)}>{W[lo].em ? <span aria-hidden>{W[lo].em}</span> : <Icon n="smile" />}Emoji</button>
+            {people > 0 && <select aria-label="Who says it" value={W[lo].sp} onChange={(e) => onWords(W.map((w, i) => (i >= lo && i <= hi ? { ...w, sp: Number(e.target.value) } : w)))}>
+              {Array.from({ length: Math.min(9, people + 1) }, (_, i) => <option key={i} value={i}>Speaker {i + 1}</option>)}</select>}
             <button type="button" className="btn quiet" disabled={lo === 0} onClick={() => onBounds(Math.max(0, W[lo].s - 0.12), c.end)}>Start here</button>
             <button type="button" className="btn quiet" disabled={hi === W.length - 1} onClick={() => onBounds(c.start, W[hi].e + 0.3)}>End here</button>
           </> : <p className="dim">Press a word to jump to it. Drag across several to correct them or cut them from the video.</p>}
       </div>
       <div className="words" onPointerUp={() => { drag.on = false; }} onPointerLeave={() => { drag.on = false; }}>
-        {W.map((w, i) => (
-          <span key={i} role="button" tabIndex={0} className={`${w.cut ? "cut" : ""} ${i >= lo && i <= hi ? "sel" : ""} ${now >= w.s && now < (W[i + 1]?.s ?? w.e) ? "now" : ""}`}
+        {W.map((w, i) => (<Fragment key={i}>
+          {people > 1 && w.sp >= 0 && w.sp !== W[i - 1]?.sp && <small className="who" data-who={w.sp % 3}>Speaker {w.sp + 1}</small>}
+          <span role="button" tabIndex={0} className={`${w.cut ? "cut" : ""} ${i >= lo && i <= hi ? "sel" : ""} ${now >= w.s && now < (W[i + 1]?.s ?? w.e) ? "now" : ""}`}
             onPointerDown={(e) => { e.preventDefault(); const el = e.currentTarget as HTMLElement; el.focus({ preventScroll: true }); if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId); setTyping(null); if (e.shiftKey && a !== null) return setB(i); drag.on = true; setA(i); setB(i); onSeek(w.s); }}
             onPointerEnter={() => drag.on && setB(i)} onDoubleClick={() => setTyping(w.t)}
             onKeyDown={(e) => {
               if (e.key === "Enter") { e.preventDefault(); if (i >= lo && i <= hi) setTyping(W.slice(lo, hi + 1).map((x) => x.t).join(" ")); else { setA(i); setB(i); onSeek(w.s); } }
               if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); if (some) cut(); }
-            }}>{w.t} </span>
+            }}>{w.t}{w.em && <i className="em" aria-label="emoji">{w.em}</i>} </span></Fragment>
         ))}
       </div>
+      {faces && some && <Faces value={W[lo].em} onClose={() => setFaces(false)} onPick={(em) => { setFaces(false); onWords(W.map((w, i) => (i === lo ? { ...w, em } : w)), !!em); }} />}
     </div>
   );
 }
 const drag = { on: false };
+
+/** All the emoji that can appear on the video. */
+function Faces({ value, onPick, onClose }: { value: string; onPick: (e: string) => void; onClose: () => void }) {
+  const [all, setAll] = useState<[string, string, string][]>([]), [q, setQ] = useState("");
+  useEffect(() => { get<[string, string, string][]>("/emoji/index.json").then(setAll).catch(() => {}); }, []);
+  const find = q.trim().toLowerCase();
+  return (
+    <Dialog title="Emoji for this word" onClose={onClose} foot={value ? <button type="button" className="btn" onClick={() => onPick("")}><Icon n="trash" />Remove {value}</button> : undefined}>
+      <Text label="Search" value={q} onChange={setQ} placeholder="money, fire, laugh" />
+      <div className="faces">{all.filter((x) => !find || x[2].includes(find)).map(([e, file, names]) => <button type="button" key={e} aria-pressed={e === value} title={names.split("|")[0]} aria-label={names.split("|")[0]} onClick={() => onPick(e)}><img src={`/emoji/${file}`} alt="" loading="lazy" /></button>)}</div>
+    </Dialog>
+  );
+}
 
 function Trim({ p, c, now, onSeek, onTrim, length }: { p: Project; c: Clip; now: number; onSeek: (t: number) => void; onTrim: (a: number, b: number) => void; length?: number }) {
   const dur = p.source.duration;

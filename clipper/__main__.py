@@ -46,8 +46,9 @@ def main() -> None:
         from . import check
         sys.exit(check.run(a.check))
     if a.fetch_models:
-        from . import signals, transcribe
-        signals._yamnet()
+        from . import brain, transcribe
+        for n in brain.FILES:
+            brain.fetch(n)
         for n in dict.fromkeys(("base", *transcribe.model_names("en"), *transcribe.model_names("ro"))):
             transcribe._get(n)
         print("The models are ready.")

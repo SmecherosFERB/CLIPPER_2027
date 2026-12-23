@@ -7,7 +7,7 @@ import { ProjectPage } from "./project";
 import { SettingsPage } from "./settings";
 import "./style.css";
 import type { Boot, Summary } from "./types";
-import { Ctx, Guard, Icon, STAGE, type Store } from "./ui";
+import { Ctx, Guard, Icon, loadFont, STAGE, type Store } from "./ui";
 
 /** Addresses saved before version 1.2 keep working. */
 const OLD: Record<string, string> = { setari: "settings", aspect: "appearance", transcriere: "transcription", dictionar: "dictionary", performanta: "performance", retete: "recipes", spatiu: "storage", comenzi: "shortcuts", despre: "versions", diagnostic: "diagnostics" };
@@ -50,9 +50,7 @@ function App() {
   useEffect(() => {
     if (!boot) return;
     for (const f of boot.fonts) {
-      const face = new FontFace(f.name, `url(/fonts/${f.file})`);
-      document.fonts.add(face);
-      face.load().catch(() => {});
+      loadFont(f);
     }
   }, [boot?.version]);
   useEffect(() => {

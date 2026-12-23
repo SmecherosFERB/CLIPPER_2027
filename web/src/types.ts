@@ -1,6 +1,9 @@
 export type Weights = Record<Signal, number>;
 export type Signal = "hook" | "flow" | "value" | "energy" | "audience";
 
+/** A line of text over the video: the title at the start, the call to action at the end. */
+export interface Titled { enabled: boolean; seconds: number; font: string; size: number; color: string; box: string; y: number; style: string; entrance: string }
+
 export interface Recipe {
   find: {
     count_mode: "auto" | "fixed"; count: number; min_len: number; max_len: number; genre: string; query: string;
@@ -8,30 +11,36 @@ export interface Recipe {
   };
   frame: {
     aspect: "9:16" | "4:5" | "1:1" | "16:9"; layout: string; empty: string; focus_x: number; focus_y: number; zoom: number;
-    punch: number; background: string; background_color: string; cam_share: number; height: number; fps: number; trim_bars: boolean;
+    punch: number; punch_style: string; drift: number; background: string; background_color: string; background_color2: string; background_image: string;
+    inset: number; radius: number; divider: number; divider_color: string; cam_share: number; height: number; fps: number; trim_bars: boolean;
   };
-  look: { brightness: number; contrast: number; saturation: number; warmth: number; sharpen: number };
+  look: {
+    auto: boolean; brightness: number; contrast: number; saturation: number; warmth: number; tint: number; fade: number; sharpen: number; vignette: number; grain: number;
+    lut: string; lut_strength: number;
+  };
   captions: {
     enabled: boolean; animation: string; font: string; size: number; color: string; accent: string; outline: string;
     outline_width: number; shadow: number; y: number; max_words: number; lines: number; spacing: number; uppercase: boolean; pop: boolean; keywords: boolean;
-    punctuation: boolean; smart: boolean;
+    punctuation: boolean; smart: boolean; entrance: string; align: "left" | "center" | "right"; angle: number; dim: number; plate: boolean; plate_color: string; plate_opacity: number;
+    emoji: boolean; emoji_size: number; emoji_pos: string; by_speaker: boolean; color2: string; color3: string;
   };
-  hook: { enabled: boolean; uppercase: boolean; seconds: number; font: string; size: number; color: string; box: string; y: number };
-  cuts: { remove_silence: boolean; max_pause: number; remove_fillers: boolean; breath: number; speed: number; fade_out: number };
-  audio: { normalize: boolean; loudness: number; clean: number; clarity: number; music: string; music_volume: number; duck: boolean; censor: string };
+  hook: Titled & { uppercase: boolean };
+  end: Titled & { text: string };
+  cuts: { remove_silence: boolean; max_pause: number; remove_fillers: boolean; breath: number; speed: number; transition: string; transition_gap: number; fade_in: number; fade_out: number };
+  audio: { normalize: boolean; loudness: number; clean: number; cleaner: string; clarity: number; music: string; music_volume: number; music_start: number; duck: boolean; censor: string; sfx: string; sfx_volume: number };
   brand: {
-    logo: string; logo_size: number; logo_pos: string; logo_opacity: number; handle: string; progress: boolean;
-    progress_color: string; disclosure: string;
+    logo: string; logo_size: number; logo_pos: string; logo_x: number; logo_y: number; logo_opacity: number; handle: string; handle_y: number; progress: boolean;
+    progress_pos: string; progress_height: number; progress_color: string; disclosure: string;
   };
-  export: { codec: string; quality: string; audio_kbps: number; name: string; srt: boolean; txt: boolean };
+  export: { codec: string; quality: string; audio_kbps: number; name: string; srt: boolean; txt: boolean; cover: boolean; also: string[] };
   auto_render: boolean;
 }
 export type Section = Exclude<keyof Recipe, "auto_render">;
 
-export interface Word { s: number; e: number; t: string; cut: boolean }
+export interface Word { s: number; e: number; t: string; cut: boolean; sp: number; em: string }
 export interface RenderState {
   status: "none" | "queued" | "running" | "done" | "error"; progress: number; error: string; file: string; size: number;
-  duration: number; took: number; at: number;
+  duration: number; took: number; at: number; cover: boolean; also: string[];
 }
 export interface Clip {
   id: string; start: number; end: number; score: number; parts: Partial<Record<Signal, number>>; reasons: string[]; title: string;
@@ -51,20 +60,23 @@ export interface Project {
   recipe: Recipe; clips: Clip[]; curve: { curve: number[]; energy: number[]; heat: number[] | null } | null;
 }
 export type Rect = [number, number, number, number];
+export interface Sticker { a: number; b: number; em: string; file: string; x: number; y: number; size: number }
 export interface Preview {
   duration: number; length: number; width: number; height: number; background: string; background_color: string;
   keep: [number, number][]; zooms: [number, number, number][]; box: Rect;
   shots: { s: number; e: number; layout: string; panels: { dst: Rect; path: [number, number, number, number, number][] }[] }[];
-  groups: { y: number | null; words: { s: number; e: number; t: string; key: boolean }[] }[];
+  groups: { y: number | null; color?: string; words: { s: number; e: number; t: string; key: boolean }[] }[];
+  smooth: boolean; drift: number; divider: number; divider_color: string; beats: number[]; auto: [number, number, number, number, number]; stickers: Sticker[];
 }
 export interface Preset { id: string; name: string; builtin: boolean; recipe: Recipe }
-export interface Asset { id: string; name: string; kind: "music" | "image" }
+export interface Asset { id: string; name: string; kind: "music" | "image" | "lut" }
+export interface Font { name: string; file: string; line: number; wide: number; mine: boolean }
 export interface Settings {
   llm_provider: "none" | "anthropic" | "openai"; llm_model: string; llm_api_key: string; llm_base_url: string; speech_quality: string;
   device: string; download_height: number; encoder: string; render_workers: number; cookies_browser: string; vocabulary: string; censor_words: string; has_key: boolean;
   env_key: boolean; has_cookies: boolean;
 }
 export interface Boot {
-  version: string; build: string; free: number; settings: Settings; defaults: Recipe; presets: Preset[]; fonts: { name: string; file: string; line: number }[]; library: Asset[];
+  version: string; build: string; free: number; settings: Settings; defaults: Recipe; presets: Preset[]; fonts: Font[]; library: Asset[];
   ai: boolean; projects: Summary[];
 }

@@ -217,7 +217,40 @@ def build(an: dict, fr: Frame, sw: int, sh: int, genre: str = "talk", beats: lis
     if fr.punch > 0 and beats:
         pts = [0.0, *[x for x in beats if 0 < x < dur], dur]
         zooms = [[round(a, 3), round(b, 3), round(1 + fr.punch, 3)] for k, (a, b) in enumerate(zip(pts, pts[1:])) if k % 2 and b - a > .4]
-    return dict(duration=dur, aspect=out_a, box=[bx, by, bw, bh], background=fr.background, background_color=fr.background_color, shots=shots, zooms=zooms)
+    return dict(duration=dur, aspect=out_a, box=[bx, by, bw, bh], background=fr.background, background_color=fr.background_color,
+                background_color2=fr.background_color2, background_image=fr.background_image, radius=fr.radius, divider=fr.divider,
+                divider_color=fr.divider_color, drift=fr.drift, smooth=fr.punch_style == "smooth", shots=shots, zooms=zooms, beats=[])
+
+
+def moments(pl: dict, beats: list[float], keep: list, every: float) -> list[float]:
+    """Where a transition fits: at every change of zoom or shot and, in between, where a new sentence starts."""
+    dur = pl["duration"]
+    hard = sorted({round(x, 3) for x in [s["s"] for s in pl["shots"][1:]] + [z[k] for z in pl["zooms"] for k in (0, 1)] if .3 < x < dur - .3})
+    out: list[float] = []
+    for t in [*hard, *beats]:
+        t = next((max(t, a) for a, b in keep if t < b - .05), None)  # what falls in a removed pause moves to where the clip continues
+        if t is not None and t > .5 and all(abs(t - x) >= every for x in out):
+            out.append(round(t, 3))
+    return sorted(out)
+
+
+SNAP = .35  # seconds for a smooth change of zoom
+
+
+def zoom_at(pl: dict, t: float, shot: dict) -> float:
+    """How close the picture is at time t: zoom between sentences + slow push in."""
+    z = 1.0
+    for a, b, k in pl["zooms"]:
+        if a <= t < b + (SNAP if pl["smooth"] else 0):
+            if not pl["smooth"]:
+                z = k
+            else:
+                p = min(1, (t - a) / SNAP) if t < b else 1 - min(1, (t - b) / SNAP)
+                z = 1 + (k - 1) * p * p * (3 - 2 * p)
+            break
+    if pl["drift"]:
+        z *= 1 + pl["drift"] * min(1, max(0, (t - shot["s"]) / max(3, min(12, shot["e"] - shot["s"]))))
+    return z
 
 
 def _facecam(an: dict, spans) -> tuple | None:
@@ -323,6 +356,9 @@ def _fit(fr: Frame, a: float, src_a: float, out_a: float) -> dict:
         h_src = min(1.0, 1 / z) if w < 1 else src_a / out_a
         rect = _rect(.5, .5, 1.0, h_src)
         dst = [round((1 - w) / 2, 5), 0, round(w, 5), 1]
+    if fr.inset:  # a card with air around it
+        k = 1 - 2 * fr.inset
+        dst = [round(.5 + (v - .5) * k, 5) for v in dst[:2]] + [round(v * k, 5) for v in dst[2:]]
     return dict(layout="fit", panels=[dict(dst=dst, path=_still(rect, a))])
 
 

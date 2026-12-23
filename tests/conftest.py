@@ -15,6 +15,16 @@ def _own_temp(tmp_path_factory):
 
 
 @pytest.fixture(scope="session", autouse=True)
+def _no_downloads():
+    """The tests run without internet: the app must work without the optional models too."""
+    from clipper import brain
+
+    def fetch(name):
+        raise brain.Unavailable(name)
+    brain.fetch = fetch
+
+
+@pytest.fixture(scope="session", autouse=True)
 def _ffmpeg():
     """As at app startup: also finds a full ffmpeg that is not in PATH (Homebrew)."""
     from clipper import media

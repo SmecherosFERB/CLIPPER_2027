@@ -75,6 +75,7 @@ def _voice() -> str:
 def _speech() -> str:
     import ctranslate2
     import numpy as np
+    import tokenizers  # noqa: F401 - used by the meaning model
     from faster_whisper.feature_extractor import FeatureExtractor
     FeatureExtractor()(np.zeros(16000, np.float32))
     ctranslate2.StorageView.from_array(np.zeros((2, 2), np.float32))
@@ -104,10 +105,13 @@ def _render() -> str:
     from .render import render
     f = _sample()
     d = config.TMP
-    c = Clip(start=.5, end=3.5, title="Check", words=[Word(s=1, e=1.5, t="All"), Word(s=1.6, e=2.4, t="good.")])
+    c = Clip(start=.5, end=3.5, title="Check", words=[Word(s=1, e=1.5, t="All", sp=0, em="🔥"), Word(s=1.6, e=2.4, t="good.")])
     s = Source(kind="file", file=f.name, duration=4, width=640, height=360, fps=30)
     r = Recipe()
     r.frame.height = 720
+    r.look.auto, r.look.vignette, r.look.grain = True, .4, .2
+    r.captions.emoji, r.captions.plate, r.captions.animation = True, True, "karaoke"
+    r.cuts.transition, r.cuts.transition_gap, r.audio.sfx = "flash", 1, "whoosh"
     x = render(d, s, c, r, "talk", lambda p: None, threading.Event())
     return f"{x['size'] // 1024} KB in {x['took']} s"
 

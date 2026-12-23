@@ -4,10 +4,14 @@
 2. Scores each window on 5 criteria: hook, coherence, value, energy, audience.
 3. Picks the best ones without overlaps, penalising clips that say the same thing.
 Without speech (gaming, sports), windows are built around energy peaks.
+
+With the meaning model (`embed`), sentences are also compared by what they say, in any language: where the topic changes,
+which clips repeat an idea, how much an opening sounds like a hook, what matches the search. Without it, by shared words.
 """
 from __future__ import annotations
 
 import functools
+import logging
 import math
 import re
 import unicodedata
@@ -20,6 +24,7 @@ from . import lexicon as lx
 from .models import Find
 from .signals import HOP, rank01
 
+log = logging.getLogger("clipper")
 PARTS = ("hook", "flow", "value", "energy", "audience")
 GENRES = {  # base weights per content type
     "talk": dict(hook=.30, flow=.22, value=.22, energy=.14, audience=.22),
@@ -53,6 +58,7 @@ class Cand:
     j: int = -1
     title: str = ""
     ai: dict | None = None
+    mean: np.ndarray | None = None  # the direction of its meaning
 
 
 def sentences(words: list[list]) -> list[Sentence]:
@@ -105,6 +111,14 @@ def hook_score(text: str) -> tuple[float, list[str]]:
     return min(1, max(0, s)), [r for w, r in found if w >= .45][:2]
 
 
+HOOKED = ("Nobody tells you the truth about this", "This is the biggest mistake people make", "I lost everything in one day", "Here is why you will never get rich",
+          "The secret that changed my life", "You have been doing this wrong your whole life", "I was about to die", "What happened next shocked everyone",
+          "Would you do this for a million dollars?", "This is the most dangerous thing in the world", "Stop doing this right now", "I have never told anyone this before",
+          "Most people do not understand how this works", "The craziest thing that ever happened to me")
+FLAT = ("Yes, okay, I agree with that", "So as I was saying before", "And then we went there and that was it", "Thank you for having me on the show", "Let me see what else we have here",
+        "Okay, moving on to the next point", "That is what they said about it", "It was nice, we talked for a while", "Welcome back to the channel", "Um, I do not know, maybe")
+
+
 def _idf(sents: list[Sentence]) -> tuple[list[Counter], dict]:
     bags = [Counter(lx.tokens(s.text)) for s in sents]
     df = Counter(t for b in bags for t in b)
@@ -138,7 +152,7 @@ def _win(cum: np.ndarray, s: float, e: float) -> float:
 
 class Finder:
     def __init__(self, words: list[list], duration: float, energy: np.ndarray, react: np.ndarray | None,
-                 heat: np.ndarray | None, cuts: list[float], find: Find, chapters: list | None = None):
+                 heat: np.ndarray | None, cuts: list[float], find: Find, chapters: list | None = None, embed=None):
         self._grams = None
         self.words, self.duration, self.find = words, duration, find
         self.energy, self.react, self.heat, self.cuts = energy, react, heat, cuts
@@ -152,6 +166,36 @@ class Finder:
         lo, hi = max(self.lo, find.skip_start), min(self.hi, duration - find.skip_end)
         if hi - lo >= max(find.min_len, .3 * (self.hi - self.lo)):  # on a short video we do not skip all of the content
             self.lo, self.hi = lo, hi
+        self.vec = None
+        if embed and self.talk:
+            self._understand(embed)
+
+    def _understand(self, embed) -> None:
+        """What every sentence means, and what follows from it."""
+        from .media import Cancelled
+        wish = [[x.strip() for x in t.split(",") if x.strip()] for t in (self.find.query, self.find.avoid)]
+        try:
+            v = embed([s.text for s in self.sents] + list(HOOKED + FLAT) + wish[0] + wish[1])
+        except Cancelled:
+            raise
+        except Exception as e:
+            log.warning("the meaning model is not available, comparing words instead: %s", e)
+            return
+        n, h, f = len(self.sents), len(HOOKED), len(FLAT)
+        self.vec, rest = v[:n], v[n:]
+        near = np.sort(self.vec @ rest[:h].T, 1)[:, -3:].mean(1) - np.sort(self.vec @ rest[h:h + f].T, 1)[:, -3:].mean(1)
+        self.pull = np.clip(.4 + 1.6 * near, 0, 1)  # how much each sentence sounds like an opening that stops the scroll
+        rest = rest[h + f:]
+        self._sem = [np.clip((self.vec @ q.T).max(1) / .55 - .45, 0, 1) if len(q) else None for q in (rest[:len(wish[0])], rest[len(wish[0]):])]
+        took = np.array([max(.3, s.e - s.s) for s in self.sents], np.float32)
+        self._cv = np.concatenate([np.zeros((1, v.shape[1]), np.float32), np.cumsum(self.vec * took[:, None], 0)])
+        depth = np.array([0 if k in (0, n) else 1 - float(self._about(max(0, k - 4), k - 1) @ self._about(k, min(n, k + 4) - 1)) for k in range(n + 1)], np.float32)
+        self.edge = rank01(depth)  # how clearly the topic changes before each sentence
+        self.edge[[0, n]] = 1
+
+    def _about(self, i: int, j: int) -> np.ndarray:
+        m = self._cv[j + 1] - self._cv[i]
+        return m / max(1e-9, float(np.linalg.norm(m)))
 
     # -- generation -------------------------------------------------------------
 
@@ -302,7 +346,13 @@ class Finder:
             dur = c.end - c.start
             if c.i >= 0:
                 if c.i not in openers:
-                    openers[c.i] = hook_score(self._opening(c.start))
+                    h, why = hook_score(self._opening(c.start))
+                    if self.vec is not None:
+                        pull = max(self.pull[c.i], .8 * self.pull[c.i + 1] if c.i < c.j else 0)
+                        h = min(1, max(0, h + .4 * (float(pull) - .4)))
+                        if pull > .75 and not why:
+                            why = ["intrigue"]
+                    openers[c.i] = h, why
                 h, why = openers[c.i]
                 c.reasons += why
                 e3 = _win(cum_e, c.start, c.start + 3)
@@ -344,10 +394,10 @@ class Finder:
             promo = len(lx.PROMO.findall(text)) if c.i >= 0 else 0
             if promo:
                 raw *= .84 if promo == 1 else .7
-            if avoid and c.i >= 0 and self._query(c, avoid, idf):
+            if avoid and c.i >= 0 and (self._query(c, avoid, idf) or self._means(c, 1) > .75):
                 raw *= .35
             if q:
-                hit = self._query(c, q, idf)
+                hit = max(self._query(c, q, idf), self._means(c, 0))
                 raw = raw * (.55 + .2 * min(1, hit)) + .35 * min(1, hit)
                 if hit > .4:
                     c.reasons.insert(0, "topic")
@@ -396,9 +446,14 @@ class Finder:
                 why.append("punchline")
         # a change of topic is good at the edges, bad inside
         n = c.j - c.i + 1
-        if n >= 4:
+        if n >= 4 and self.vec is not None:
+            mid = c.i + n // 2
+            s += .16 * min(1, max(0, 1.6 * float(self._about(c.i, mid - 1) @ self._about(mid, c.j)) - .2))
+        elif n >= 4:
             mid = c.i + n // 2
             s += .16 * min(1, 3 * _cos(sum_bags(bags, c.i, mid - 1), sum_bags(bags, mid, c.j), idf))
+        if self.vec is not None:
+            s += .08 * (float(self.edge[c.i]) - .5) + .08 * (float(self.edge[c.j + 1]) - .5)
         if any(c.start + 3 < ch < c.end - 3 for ch in self.chapters):
             s -= .18
         elif any(abs(ch - c.start) < 3 for ch in self.chapters):
@@ -420,6 +475,13 @@ class Finder:
             return 1.0
         off = (lo - d) / lo if d < lo else (d - hi) / hi
         return 1 - .10 * min(1, off)
+
+    def _means(self, c: Cand, which: int) -> float:
+        """How close the clip is in meaning to the topic wanted (0) or unwanted (1): its best third counts."""
+        if self.vec is None or c.i < 0 or self._sem[which] is None:
+            return 0.0
+        x = np.sort(self._sem[which][c.i:c.j + 1])
+        return float(x[-max(1, len(x) // 3):].mean())
 
     def _query(self, c: Cand, q: set, idf: dict) -> float:
         if c.i < 0:
@@ -498,7 +560,12 @@ class Finder:
     def _dup(self, c: Cand, chosen: list[Cand], idf: dict) -> float:
         if not chosen or not self.find.spread:
             return 0.0
-        sim = max(_cos(c.vec, o.vec, idf) for o in chosen) if c.vec else 0.0
+        if self.vec is not None and c.i >= 0:
+            if c.mean is None:
+                c.mean = self._about(c.i, c.j)
+            sim = max(max(0.0, 1.8 * float(c.mean @ (o.mean if o.mean is not None else self._about(o.i, o.j))) - .8) if o.i >= 0 else 0.0 for o in chosen)
+        else:
+            sim = max(_cos(c.vec, o.vec, idf) for o in chosen) if c.vec else 0.0
         near = max(math.exp(-gap(c, o) / 30) for o in chosen)
         return self.find.spread * (.22 * sim + .05 * near)
 
@@ -577,18 +644,33 @@ def gap(a: Cand, b: Cand) -> float:
 # -- publishing texts, without AI ----------------------------------------------
 
 
-def make_title(words: list[list], limit: int = 9) -> str:
-    """The strongest hook among the first 3 sentences, shortened to the length of a title."""
+def make_title(words: list[list], limit: int = 9, embed=None) -> str:
+    """The strongest hook among the first 3 sentences, shortened to the length of a title.
+    With the meaning model, any sentence of the clip that says what the clip is about can win."""
     whole = re.compile(r"[.?!][\"'”’)]*$")
     texts: list[str] = []
-    for x in sentences(words)[:4]:
+    for x in sentences(words)[:16 if embed else 4]:
         if texts and not whole.search(texts[-1]) and len(texts[-1].split()) < 6:
             texts[-1] += " " + x.text  # sentence broken by a pause
         else:
             texts.append(x.text)
     if not texts:
         return ""
-    text = max(texts[:3], key=lambda x: hook_score(x)[0] + (.1 if 4 <= len(x.split()) <= 12 else 0) + (.12 if whole.search(x) else 0))
+    def rate(x):
+        return hook_score(x)[0] + (.1 if 4 <= len(x.split()) <= 12 else 0) + (.12 if whole.search(x) else 0)
+    best = [rate(x) for x in texts]
+    if embed and len(texts) > 1:
+        try:
+            v = embed(texts + list(HOOKED))
+            t, h = v[:len(texts)], v[len(texts):]
+            mid = t.mean(0)
+            for k, x in enumerate(texts):
+                fits = 4 <= len(x.split()) <= limit + 3 and whole.search(x) and not lx.DANGLING.match(x)
+                best[k] += .5 * float(t[k] @ mid) + .5 * float(np.sort(t[k] @ h.T)[-3:].mean()) - (.05 * min(k, 6) if fits else .6 if k > 2 else 0)
+        except Exception as e:
+            log.info("title without the meaning model: %s", e)
+            texts, best = texts[:3], best[:3]
+    text = texts[int(np.argmax(best if embed else best[:3]))]
     t = re.sub(r"^(?:and|so|but|well|yeah|și|si|deci|dar|păi|pai|y|pero|bueno)[, ]+", "", text, flags=re.I)
     ws = [w for w in t.split() if not lx.is_filler(w)]
     if len(ws) > limit:
