@@ -134,6 +134,7 @@ def _win(cum: np.ndarray, s: float, e: float) -> float:
 class Finder:
     def __init__(self, words: list[list], duration: float, energy: np.ndarray, react: np.ndarray | None,
                  heat: np.ndarray | None, cuts: list[float], find: Find, chapters: list | None = None):
+        self._grams = None
         self.words, self.duration, self.find = words, duration, find
         self.energy, self.react, self.heat, self.cuts = energy, react, heat, cuts
         self.chapters = [c[0] for c in chapters or [] if c[0] > 0]
@@ -390,11 +391,33 @@ class Finder:
             if f.count_mode == "auto" and len(chosen) >= 1 and top.score < best * .72:
                 break
             chosen.append(top)
-            pool = [c for c in pool if overlap(c, top) <= .08]
+            repeats = self._repeats(top)
+            pool = [c for c in pool if overlap(c, top) <= .08 and not repeats(c)]
         for c in chosen:
             c.score = calibrate(c.score)
         chosen = [c for c in chosen if c.score >= f.min_score]
         return sorted(chosen, key=lambda c: -c.score)
+
+    def _repeats(self, top: Cand):
+        """Spune dacă un candidat reia cuvânt cu cuvânt mult din `top` (teaser la început, reluări)."""
+        import bisect
+        if self._grams is None:
+            w = [re.sub(r"\W", "", x[2].lower()) for x in self.words]
+            self._grams = list(zip(w, w[1:], w[2:], w[3:]))
+        g = self._grams
+
+        def span(c):
+            return bisect.bisect_left(self._starts, c.start - .01), min(len(g), bisect.bisect_left(self._starts, c.end - .01) - 3)
+        a, b = span(top)
+        own = set(g[a:max(a, b)])
+        hits = np.concatenate([[0], np.cumsum([x in own for x in g])]) if len(own) >= 8 else None
+
+        def check(c):
+            if hits is None:
+                return False
+            i, j = span(c)
+            return j - i > 0 and hits[j] - hits[i] > .4 * min(j - i, b - a)
+        return check
 
     def _dup(self, c: Cand, chosen: list[Cand], idf: dict) -> float:
         if not chosen or not self.find.spread:

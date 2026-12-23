@@ -8,5 +8,8 @@ services:
       CLIPPER_PASSWORD: ${CLIPPER_PASSWORD:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes:
-      - ./data:/data
+      - clipper-data:/data
     restart: unless-stopped
+
+volumes:
+  clipper-data:

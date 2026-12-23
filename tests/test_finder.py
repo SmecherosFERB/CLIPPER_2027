@@ -23,6 +23,14 @@ def speak(blocks, pause=1.2, wps=2.6):
     return out, t
 
 
+def different(n):
+    """Blocuri cu texte diferite între ele, ca într-un video adevărat."""
+    a = "bani timp casă școală muzică sport munte mare câine carte film drum pâine vin soare ploaie".split()
+    b = "simplu greu rapid scump ieftin vechi nou ciudat frumos periculos".split()
+    return [f"De ce {a[k % 16]} pare atât de {b[k % 10]} pentru toți? Eu cred că {a[(k + 5) % 16]} schimbă {k + 3} lucruri importante. "
+            f"Un prieten a găsit {a[(k + 9) % 16]} lângă {a[(k + 2) % 16]} și nimeni nu a crezut povestea {b[(k + 3) % 10]}." for k in range(n)]
+
+
 def finder(blocks, heat=None, **kw):
     words, dur = speak(blocks)
     n = int(np.ceil(dur / HOP))
@@ -58,8 +66,8 @@ def test_clips_start_and_end_on_sentences():
 
 
 def test_fixed_count_and_range():
-    assert len(run(finder([DULL, GOOD] * 8, count_mode="fixed", count=3))) == 3
-    got = run(finder([DULL, GOOD] * 8, range_start=40, range_end=120, count_mode="fixed", count=9))
+    assert len(run(finder(different(16), count_mode="fixed", count=3))) == 3
+    got = run(finder(different(16), range_start=40, range_end=120, count_mode="fixed", count=9))
     assert got and all(c.start >= 40 and c.end <= 120 for c in got)
 
 
@@ -100,3 +108,10 @@ def test_hook_scores_rank_sensibly():
     s = lambda t: hook_score(t)[0]
     assert s("Nimeni nu îți spune adevărul despre bani") > s("Mergem acolo cu mașina") > s("Da, ăăă, bine, deci")
     assert s("Why do 90% of startups fail?") > s("We went there with a car")
+
+
+def test_repeated_passage_is_picked_once():
+    f = finder([GOOD, *different(6), GOOD, *different(9)[6:]], count_mode="fixed", count=8)
+    texts = [" ".join(w[2] for w in f.words if c.start - .01 <= w[0] < c.end) for c in run(f)]
+    assert len(texts) > 1 and len(set(texts)) == len(texts)
+    assert sum("milion" in t for t in texts) == 1
