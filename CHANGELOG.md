@@ -14,7 +14,7 @@
 
 - Your own pictures and videos over any part of a clip: whole frame, upper half or card.
 - Your own texts at any moment of a clip, with their own font, colors, place and entrance; drag them on the video.
-- Framing by moments: one person, both, the whole picture or a place you choose, for any part of a clip.
+- Framing by moments: one person, both, the whole picture or a place you choose by dragging the picture, for any part of a clip.
 - Your own intro and ending on every clip.
 - Subtitles: new styles and fonts, uploaded fonts, karaoke, glow and underline animations, entrances, emoji, panel, tilt, alignment.
 - A closing text, transitions with sound effects, fades, vignette, grain, LUT files, automatic color, gradient and picture backgrounds.

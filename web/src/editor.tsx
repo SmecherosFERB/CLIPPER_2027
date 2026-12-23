@@ -4,7 +4,7 @@ import { GuideButton, LivePlayer, type PlayerApi } from "./preview";
 import { mergeRecipe, More, topSignal } from "./project";
 import { Inserts } from "./inserts";
 import { noteAt, Notes } from "./notes";
-import { sceneAt, Scenes } from "./scenes";
+import { byHand, handAt, sceneAt, Scenes, withScene } from "./scenes";
 import { type Change, RecipeEditor } from "./recipe";
 import type { Translation, Clip, Preview, Project, Section, Word } from "./types";
 import { Dialog, Icon, reasonText, Score, Text, useStore } from "./ui";
@@ -16,8 +16,9 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
   const [tab, setTab] = useState<"text" | "look" | "post">("text");
   const [now, setNow] = useState(initial.start);
   const [saving, setSaving] = useState(false);
+  const r = mergeRecipe(p.recipe, c);
   // size, place and the like change at once; the times come with the next answer of the server
-  const shown = useMemo(() => plan && { ...plan, inserts: plan.inserts.flatMap((x) => { const y = c.inserts[x.k]; if (y?.asset !== x.asset) return []; const { s: _, e: __, ...look } = y; return [{ ...x, ...look }]; }) }, [plan, c.inserts]);
+  const shown = useMemo(() => plan && { ...plan, shots: byHand(plan, c, r), inserts: plan.inserts.flatMap((x) => { const y = c.inserts[x.k]; if (y?.asset !== x.asset) return []; const { s: _, e: __, ...look } = y; return [{ ...x, ...look }]; }) }, [plan, c, p.recipe]);
   const notes = useMemo(() => plan?.notes.flatMap((x) => (c.notes[x.k] ? [{ ...c.notes[x.k], ...x }] : [])), [plan, c.notes]);
   const [note, setNote] = useState(-1); // the text being edited
   const [scene, setScene] = useState(-1);
@@ -25,7 +26,6 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
   const api = useRef<PlayerApi | null>(null);
   const url = `/api/projects/${p.id}/clips/${c.id}`;
   const pending = useRef<Partial<Clip>>({}), timer = useRef(0), seq = useRef(0), chain = useRef<Promise<unknown>>(Promise.resolve()), lost = useRef(0);
-  const r = mergeRecipe(p.recipe, c);
   const state = initial.render; // arrives live from the project
   const waiting = state.status === "queued" || state.status === "running";
 
@@ -173,7 +173,9 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
       </div>
       <div className="edit-grid">
         <div className={`monitor a${r.frame.aspect.replace(":", "")}`}>
-          <LivePlayer src={`/api/projects/${p.id}/source${p.source.preview ? "?p=1" : ""}`} start={c.start} end={c.end} plan={shown} onCard={(k, y) => edit({ inserts: c.inserts.map((x, i) => (i === k ? { ...x, y } : x)) })} notes={notes} onNote={(k, x, y) => edit({ notes: c.notes.map((n, i) => (i === k ? { ...n, x, y } : n)) })} r={r} set={setRecipe} title={plan?.translation ? plan.title : c.title} api={api}
+          <LivePlayer src={`/api/projects/${p.id}/source${p.source.preview ? "?p=1" : ""}`} start={c.start} end={c.end} plan={shown} onCard={(k, y) => edit({ inserts: c.inserts.map((x, i) => (i === k ? { ...x, y } : x)) })} hand={handAt(c, r, now)}
+            onHand={(x, y) => { const h = handAt(c, r, now); if (h) { if (h.i < 0) setRecipe("frame", { focus_x: x, focus_y: y }); else edit({ scenes: c.scenes.map((n, i) => (i === h.i ? { ...n, x, y } : n)) }); } }}
+            notes={notes} onNote={(k, x, y) => edit({ notes: c.notes.map((n, i) => (i === k ? { ...n, x, y } : n)) })} r={r} set={setRecipe} title={plan?.translation ? plan.title : c.title} api={api}
             logo={r.brand.logo ? `/api/library/${r.brand.logo}` : undefined} onTime={(t) => setNow(t)} />
           <GuideButton r={r} />
           <Trim p={p} c={c} now={now} onSeek={(t) => api.current?.seek(t)} onTrim={(start, end) => edit({ start, end }, 150)} length={plan?.length} />
@@ -184,7 +186,7 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
           </div>
           {tab === "text" && <Transcript c={c} now={now} onSeek={(t) => api.current?.seek(t)} onWords={(words, emoji) => edit(emoji && !r.captions.emoji ? { words, overrides: { ...c.overrides, captions: { ...c.overrides.captions, emoji: true } } } : { words })} onBounds={(start, end) => edit({ start, end }, 0)} onCover={(s, e) => setAdding([s, e])} covered={c.inserts}
             onNote={(s, e) => { const x = noteAt(c.notes, s, e), all = [...c.notes, x].sort((a, b) => a.s - b.s); edit({ notes: all }); setNote(all.indexOf(x)); }}
-            onScene={(s, e) => { const x = sceneAt(s, e), all = [...c.scenes, x].sort((a, b) => a.s - b.s); edit({ scenes: all }); setScene(all.indexOf(x)); }} />}
+            onScene={(s, e) => { const x = sceneAt(s, e), all = withScene(c.scenes, x); edit({ scenes: all }); setScene(all.indexOf(x)); api.current?.seek(s + Math.min(0.5, (e - s) / 2)); }} />}
           {tab === "text" && <Inserts c={c} now={now} onSeek={(t) => api.current?.seek(t)} onChange={(inserts) => edit({ inserts })} adding={adding} setAdding={setAdding} />}
           {tab === "text" && <Notes c={c} now={now} onSeek={(t) => api.current?.seek(t)} onChange={(notes) => edit({ notes })} open={note} setOpen={setNote} />}
           {tab === "text" && <Scenes c={c} now={now} onSeek={(t) => api.current?.seek(t)} onChange={(scenes) => edit({ scenes })} open={scene} setOpen={setScene} />}

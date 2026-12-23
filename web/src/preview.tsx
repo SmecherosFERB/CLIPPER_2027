@@ -114,8 +114,8 @@ function Caption({ r, g, end, t, W, H, move, tap }: { r: Recipe; g: Group; end: 
 }
 
 /** Text layers with the same proportions as the render. `t` is the time in the final clip. With `set`, everything can be dragged into place. */
-export function Overlay({ notes, onNote, r, title, groups, stickers, t, length, W, H, logo, set, tap, cards, onCard }: {
-  notes?: (Note & { k: number; a: number; b: number })[]; onNote?: (k: number, x: number, y: number) => void; cards?: Shown[]; onCard?: (k: number, y: number) => void; r: Recipe; title: string; groups: Group[]; stickers: Sticker[]; t: number; length: number; W: number; H: number; logo?: string; set?: Change; tap?: () => void;
+export function Overlay({ onPan, notes, onNote, r, title, groups, stickers, t, length, W, H, logo, set, tap, cards, onCard }: {
+  onPan?: (dx: number, dy: number) => void; notes?: (Note & { k: number; a: number; b: number })[]; onNote?: (k: number, x: number, y: number) => void; cards?: Shown[]; onCard?: (k: number, y: number) => void; r: Recipe; title: string; groups: Group[]; stickers: Sticker[]; t: number; length: number; W: number; H: number; logo?: string; set?: Change; tap?: () => void;
 }) {
   const u = unit(W, H), c = r.captions, b = r.brand, size = Math.min(1.7 * u);
   const gi = groups.findIndex((g, i) => t >= g.words[0].s && t < Math.min(groups[i + 1]?.words[0].s ?? length, g.words[g.words.length - 1].e + 0.35)), g = groups[gi];
@@ -127,6 +127,7 @@ export function Overlay({ notes, onNote, r, title, groups, stickers, t, length, 
   const dark = Math.max(fi ? 1 - t / Math.min(fi, length / 2) : 0, fo ? 1 - (length - t) / Math.min(fo, length / 2) : 0);
   return (
     <div className="overlay" aria-hidden>
+      {onPan && <div className="pan" {...grip((x, y) => onPan(x - 0.5, y - 0.5), tap)} />}
       {onCard && cards?.map((x) => x.style === "card" && t >= x.a && t < x.b && <div key={x.k} style={{ position: "absolute", ...boxOf(x, W, H) }} {...grip((_, y) => onCard(x.k, within(y, 0, 1)), tap)} />)}
       {logo && <img alt="" src={logo} draggable={false} style={{ position: "absolute", width: `${b.logo_size * 100}%`, opacity: b.logo_opacity, ...place }}
         {...grip(set && ((x, y) => set("brand", { logo_pos: "free", logo_x: within(x, 0, 1), logo_y: within(y, 0, 1) })), tap)} />}
@@ -319,8 +320,8 @@ const at = (p: number[][], t: number) => {
 export interface PlayerApi { seek: (src: number) => void; toggle: () => void }
 
 /** Plays straight from the source with the clip's crop, cuts and text, without rendering. */
-export function LivePlayer({ src, start, end, plan, r, set, title, logo, onTime, api, onCard, notes, onNote }: {
-  onCard?: (k: number, y: number) => void; notes?: (Note & { k: number; a: number; b: number })[]; onNote?: (k: number, x: number, y: number) => void;
+export function LivePlayer({ src, start, end, plan, r, set, title, logo, onTime, api, onCard, notes, onNote, hand, onHand }: {
+  hand?: { x: number; y: number } | null; onHand?: (x: number, y: number) => void; onCard?: (k: number, y: number) => void; notes?: (Note & { k: number; a: number; b: number })[]; onNote?: (k: number, x: number, y: number) => void;
   src: string; start: number; end: number; plan: Preview | null; r: Recipe; set?: Change; title: string; logo?: string;
   onTime?: (srcTime: number, playing: boolean) => void; api?: React.RefObject<PlayerApi | null>;
 }) {
@@ -340,6 +341,12 @@ export function LivePlayer({ src, start, end, plan, r, set, title, logo, onTime,
     seek: (t) => { if (video.current) video.current.currentTime = Math.min(live.current.end - 0.05, Math.max(live.current.start, t)); },
     toggle: () => toggle(),
   };
+  // the picture follows the pointer: moving it right shows more of what is on the left
+  const view = hand && plan ? plan.shots.find((s) => (video.current?.currentTime ?? start) - start < s.e) : undefined;
+  const pan = hand && onHand && view?.layout === "fill" ? (dx: number, dy: number) => {
+    const [, x, y, rw, rh] = view.panels[0].path[0], [bx, by, bw, bh] = plan!.box;
+    onHand(within((x + rw / 2 - dx * rw - bx) / bw, 0, 1), within((y + rh / 2 - dy * rh - by) / bh, 0, 1));
+  } : undefined;
   const toggle = () => {
     const v = video.current!;
     if (!v.paused) return v.pause();
@@ -433,7 +440,7 @@ export function LivePlayer({ src, start, end, plan, r, set, title, logo, onTime,
       <button type="button" className={`playpad ${playing ? "on" : ""}`} onClick={toggle} aria-label={playing ? "Pause" : "Play"}>
         {!playing && <span><svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor" /></svg></span>}
       </button>
-      {w > 0 && plan && <Overlay r={r} title={title} groups={plan.groups} stickers={plan.stickers} t={out} length={plan.length} W={w} H={h} logo={logo} set={set} tap={toggle} cards={plan.inserts} onCard={onCard} notes={notes} onNote={onNote} />}
+      {w > 0 && plan && <Overlay r={r} title={title} groups={plan.groups} stickers={plan.stickers} t={out} length={plan.length} W={w} H={h} logo={logo} set={set} tap={toggle} cards={plan.inserts} onCard={onCard} notes={notes} onNote={onNote} onPan={pan} />}
       {!plan && <div className="stage-note">Working out the framing</div>}
       {bad && <div className="stage-note">The browser cannot play the source yet. A compatible copy is being prepared.</div>}
     </div>
