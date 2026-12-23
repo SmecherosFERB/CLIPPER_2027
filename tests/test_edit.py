@@ -146,3 +146,9 @@ def test_black_bars_are_left_out(layout):
                 assert y >= .1249 and y + h <= .8751
     kept = build(analysis([]), Frame(layout="center", trim_bars=False), 640, 480, box=box)
     assert kept["shots"][0]["panels"][0]["path"][0][4] == 1
+
+
+@pytest.mark.parametrize("avg,base,want", [(29.97, 29.97, 29.97), (10.8, 30, 30), (48, 60, 60), (25, 50, 25), (28, 90000, 30), (0, 24, 24), (10, 10, 10), (0, 0, 30)])
+def test_variable_frame_rate(avg, base, want):
+    from clipper.media import steady_fps
+    assert steady_fps(avg, base) == want

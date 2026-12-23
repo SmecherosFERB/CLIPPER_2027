@@ -47,7 +47,25 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
   flushRef.current = flush;
   useEffect(() => () => { flushRef.current(); }, []);
 
+  const past = useRef<{ v: Partial<Clip>; key: string; at: number }[]>([]);
+  const [undos, setUndos] = useState(0), [tick, setTick] = useState(0);
+  const undo = () => {
+    const x = past.current.pop();
+    setUndos(past.current.length);
+    if (x) { apply(x.v, 0); setTick((n) => n + 1); }
+  };
   const edit = (v: Partial<Clip>, wait = 450) => {
+    const key = Object.keys(v).sort().join(), last = past.current[past.current.length - 1], at = Date.now();
+    if (last?.key === key && at - last.at < 900) last.at = at; // o tragere de cursor sau un cuvânt scris = un singur pas
+    else {
+      const old: Partial<Clip> = Object.fromEntries(Object.keys(v).map((k) => [k, c[k as keyof Clip]]));
+      if (v.start !== undefined || v.end !== undefined) Object.assign(old, { start: c.start, end: c.end, words: c.words });
+      past.current = [...past.current.slice(-49), { v: old, key, at }];
+      setUndos(past.current.length);
+    }
+    apply(v, wait);
+  };
+  const apply = (v: Partial<Clip>, wait: number) => {
     setC((x) => ({ ...x, ...v }));
     setSaving(true);
     pending.current = { ...pending.current, ...v };
@@ -56,13 +74,20 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
   };
   const setRecipe: Change = (s, v) => edit({ overrides: { ...c.overrides, [s]: { ...c.overrides[s as Section], ...v } } });
 
+  const undoRef = useRef(undo);
+  undoRef.current = undo;
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
       if ((e.target as Element).closest("input,textarea,select,button,a,[contenteditable]")) return;
       if (e.code === "Space") { e.preventDefault(); api.current?.toggle(); }
     };
+    // Ctrl+Z și pe butoane, dar nu în câmpurile de text, unde anulează browserul
+    const z = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !(e.target as Element).closest("input,textarea")) { e.preventDefault(); undoRef.current(); }
+    };
     addEventListener("keydown", f);
-    return () => removeEventListener("keydown", f);
+    addEventListener("keydown", z);
+    return () => { removeEventListener("keydown", f); removeEventListener("keydown", z); };
   }, []);
   const render = async () => {
     await flush();
@@ -76,6 +101,7 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
         <a className="btn quiet" href={`#/p/${p.id}`}><Icon n="back" />Toate clipurile</a>
         <span className="grow" />
         <span className="dim" role="status">{saving ? "Salvez" : waiting ? (state.status === "queued" ? "La rând pentru randare" : `Randez ${Math.round(state.progress * 100)}%`) : ""}</span>
+        {undos > 0 && <button type="button" className="btn quiet" onClick={undo} title="Anulează ultima modificare (Ctrl+Z)"><Icon n="undo" />Anulează</button>}
         {fresh ? <a className="btn primary" href={`${url}/video?download=true`}><Icon n="down" />Descarcă clipul</a>
           : <button type="button" className="btn primary" disabled={waiting} onClick={render}>{state.file ? "Randează din nou" : "Randează clipul"}</button>}
       </div>
@@ -94,7 +120,7 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
             {custom && <div className="notice"><p>Clipul acesta are setări proprii.</p><button type="button" className="btn" onClick={() => edit({ overrides: {} }, 0)}>Revino la cele comune</button></div>}
             <RecipeEditor key={custom ? "c" : "d"} r={r} set={setRecipe} skipFind initial="captions" />
           </>}
-          {tab === "post" && <Post c={c} edit={edit} disclosure={r.brand.disclosure} srt={fresh && c.words.length ? `${url}/srt` : undefined} />}
+          {tab === "post" && <Post key={tick} c={c} edit={edit} disclosure={r.brand.disclosure} srt={fresh && c.words.length ? `${url}/srt` : undefined} />}
         </div>
       </div>
     </div>

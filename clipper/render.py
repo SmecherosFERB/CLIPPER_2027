@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import queue
 import subprocess
 import threading
 import time
@@ -337,6 +338,39 @@ def _ffpath(p: Path) -> str:
     return "'" + str(p).replace("\\", "/").replace("'", "'\\\\\\''").replace(":", "\\:") + "'"
 
 
+class _Feed:
+    """Trimite cadrele la encoder pe alt fir, ca decodarea și compunerea să nu-l aștepte."""
+
+    def __init__(self, pipe):
+        self.pipe, self.err, self.q = pipe, None, queue.Queue(4)
+        self.th = threading.Thread(target=self._run, daemon=True)
+        self.th.start()
+
+    def _run(self):
+        while (b := self.q.get()) is not None:
+            data = memoryview(b)
+            try:
+                while data and not self.err:
+                    data = data[self.pipe.write(data):]
+            except (OSError, ValueError) as x:
+                self.err = x  # golim coada mai departe, ca nimeni să nu rămână blocat
+
+    def put(self, img: np.ndarray) -> None:
+        if self.err:
+            raise BrokenPipeError()
+        self.q.put(img.copy())
+
+    def close(self) -> None:
+        self.stop()
+        if self.err:
+            raise BrokenPipeError()
+
+    def stop(self) -> None:
+        if self.th.is_alive():
+            self.q.put(None)
+            self.th.join()
+
+
 def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progress, cancel: threading.Event) -> dict:
     t_start = time.time()
     source = folder / src.file
@@ -388,6 +422,7 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     th = threading.Thread(target=lambda: err.append(e.stderr.read()), daemon=True)
     th.start()
     comp = Compositor(pl, W, H, dw, dh, r)
+    feed = _Feed(e.stdin)
     size = dw * dh * 3 // 2
     buf = np.empty(size, np.uint8)
     view = memoryview(buf)
@@ -411,13 +446,12 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
             if frame is None:
                 raise MediaError("Nu am putut citi imaginea din sursă în acest interval.")
             img = comp.frame(frame, want / grid, k / n_out)
-            data = memoryview(img)
-            while data:
-                data = data[e.stdin.write(data):]
+            feed.put(img)
             if k % 15 == 0:
                 if cancel.is_set():
                     raise Cancelled()
                 progress(.1 + .88 * k / n_out)
+        feed.close()
         e.stdin.close()
         e.wait()
     except (BrokenPipeError, OSError):
@@ -428,6 +462,7 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
         e.kill()
         raise
     finally:
+        feed.stop()
         d.kill()
         d.wait()
         if e.poll() is None:

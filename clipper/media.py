@@ -57,6 +57,13 @@ def _ratio(v: str) -> float:
         return 0.0
 
 
+def steady_fps(avg: float, base: float) -> float:
+    """Cadre variabile (telefoane, capturi de ecran): media e mai mică decât ritmul real, iar clipul ar sacada."""
+    if avg and base and avg < .9 * base and abs(avg - base / 2) > .02 * base:  # exact jumătate = întrețesut, media e bună
+        return base if base <= 60 else max(avg, 30.0)
+    return avg or base or 30.0
+
+
 def probe(path: Path) -> dict:
     r = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
                        capture_output=True)
@@ -75,7 +82,7 @@ def probe(path: Path) -> dict:
     w = int(round(w * sar / 2) * 2)
     if rot % 180 == 90:
         w, h = h, w
-    fps = _ratio(vid.get("avg_frame_rate", "")) or _ratio(vid.get("r_frame_rate", "")) or 30.0
+    fps = steady_fps(_ratio(vid.get("avg_frame_rate", "")), _ratio(vid.get("r_frame_rate", "")))
     dur = float(d["format"].get("duration") or vid.get("duration") or 0)
     if dur <= 0:
         raise MediaError("Nu pot afla durata videoului.")
@@ -99,7 +106,7 @@ def browser_ok(info: dict, path: Path) -> bool:
 
 def make_preview(src: Path, dst: Path, cancel=None) -> None:
     tmp = dst.with_name("preview.part.mp4")
-    run(["-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=-2:'min(540,ih)'", "-c:v", "libx264",
+    run(["-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=-2:'trunc(min(540,ih)/2)*2'", "-c:v", "libx264",
          "-preset", "ultrafast", "-crf", "27", "-g", "48", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
          "-ac", "2", "-movflags", "+faststart", tmp], cancel)
     tmp.replace(dst)

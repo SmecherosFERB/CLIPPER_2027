@@ -24,7 +24,7 @@ const D: P = {
   edit: <path d="M4 20l1-4L16 5l3 3L8 19zM14 7l3 3" />, trash: <path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" />, copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M15 5H6a2 2 0 0 0-2 2v9" /></>,
   close: <path d="M6 6l12 12M18 6L6 18" />, back: <path d="M15 5l-7 7 7 7" />, search: <><circle cx="11" cy="11" r="6" /><path d="M16 16l4 4" /></>,
   cut: <><circle cx="6" cy="7" r="2.5" /><circle cx="6" cy="17" r="2.5" /><path d="M8 8.5L20 17M8 15.5L20 7" /></>, menu: <path d="M4 7h16M4 12h16M4 17h16" />,
-  brush: <path d="M4 20c3 0 5-1 5-4a2.5 2.5 0 0 1 4-1M12 14l8-9-9 8" />, stop: <rect x="6" y="6" width="12" height="12" rx="1" />, redo: <path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5" />,
+  brush: <path d="M4 20c3 0 5-1 5-4a2.5 2.5 0 0 1 4-1M12 14l8-9-9 8" />, stop: <rect x="6" y="6" width="12" height="12" rx="1" />, undo: <path d="M4 12a8 8 0 1 0 2.5-5.8M4 3v5h5" />, redo: <path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5" />,
   up: <path d="M12 20V8M7 12l5-5 5 5M5 4h14" />, check: <path d="M5 13l4 4L19 7" />,
 };
 export const Icon = ({ n }: { n: keyof typeof D & string }) => (
