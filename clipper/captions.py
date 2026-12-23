@@ -269,7 +269,7 @@ def _caption_events(add, words, dur, W, H, st, fs, k, mx, censor, seams):
                      "rise": f"{fixed}\\move({x},{y + step},{x},{y},0,130)\\fad(90,0)", "drop": f"{fixed}\\move({x},{y - step},{x},{y},0,130)\\fad(90,0)",
                      "blur": pos + f"\\blur{fs * .15:.1f}\\t(0,160,\\blur0)\\fad(90,0)"}[st.entrance]
         ink_ = f"\\c{base}" if st.by_speaker else ""
-        keys = [st.keywords and keyword(w["t"]) for w in g]
+        keys = [w.get("hi") or (st.keywords and st.animation != "box" and keyword(w["t"])) for w in g]
         if st.plate:
             add(0, a, b, "Plate", "{" + first + "}" + lay(texts))
         if st.animation in ("plain", "word"):
@@ -299,7 +299,7 @@ def _caption_events(add, words, dur, W, H, st, fs, k, mx, censor, seams):
                     big = grow if i else ""
                     word = f"{{\\c{acc}{big}{line}}}{t}{{\\c{base}{back if big else ''}{'\\u0' if line else ''}}}"
                 else:
-                    word = f"{{\\c{acc}}}{t}{{\\c{base}}}" if keys[j] and st.animation != "box" else t
+                    word = f"{{\\c{acc}}}{t}{{\\c{base}}}" if keys[j] and not (here and st.animation == "box") else t
                 row.append(word if here or not st.dim else f"{{{dim}}}{word}{{\\alpha&H00&}}")
                 if st.animation in ("box", "glow"):  # the same text, invisible, with a thick outline only on the active word
                     under.append(f"{{\\alpha&H00&}}{t}{{\\alpha&HFF&}}" if here else t)

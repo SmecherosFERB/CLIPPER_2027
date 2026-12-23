@@ -686,3 +686,21 @@ def test_own_texts_follow_the_cuts(client, movie):
     render.render(d, src, c, r, "talk", lambda v: None, threading.Event())
     ass = (d / "cache" / f"{c.id}.ass").read_text()
     assert ass.count("Dialogue") == 1 and "\\pos(180,512)" in ass and "{\\b1}" not in ass and "gone" not in ass
+
+
+def test_highlighted_words(client, movie):
+    from clipper import translate
+    from clipper.captions import build_ass
+    from clipper.models import Captions
+    d, src = movie
+    c = Clip(**CLIP)
+    c.words = [Word(s=c.start + .2, e=c.start + .6, t="one", hi=True), Word(s=c.start + .7, e=c.start + 1, t="two")]
+    r = Recipe(hook=dict(enabled=False), cuts=dict(remove_silence=False))
+    got = render.preview(d, src, c, r, "talk")["groups"][0]["words"]
+    assert [w["hi"] for w in got] == [True, False]
+    words = [dict(s=.2, e=.6, t="one", sp=0, em="", hi=True), dict(s=.7, e=1, t="two", sp=0, em="", hi=False)]
+    red = "&H000000FF"
+    for a, times in (("plain", 1), ("word", 1), ("reveal", 2), ("highlight", 3), ("box", 1)):  # in a box, the word being said keeps its own color
+        text = build_ass(words, 2, 1080, 1920, Captions(animation=a, accent="#FF0000", keywords=False, pop=False), HookTitle(enabled=False), "", Brand(), False)
+        assert text.split("[Events]")[1].count("\\c" + red) == times, a
+    assert [w["hi"] for w in translate.apply(words, {"one two": "unu doi"})] == [True, False]

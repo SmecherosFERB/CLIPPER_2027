@@ -37,7 +37,7 @@ export interface Recipe {
 }
 export type Section = Exclude<keyof Recipe, "auto_render">;
 
-export interface Word { s: number; e: number; t: string; cut: boolean; sp: number; em: string }
+export interface Word { s: number; e: number; t: string; cut: boolean; sp: number; em: string; hi: boolean }
 export interface RenderState {
   status: "none" | "queued" | "running" | "done" | "error"; progress: number; error: string; file: string; size: number;
   duration: number; took: number; at: number; cover: boolean; also: string[];
@@ -65,7 +65,7 @@ export interface Preview {
   duration: number; length: number; width: number; height: number; background: string; background_color: string;
   keep: [number, number][]; zooms: [number, number, number][]; box: Rect;
   shots: { s: number; e: number; layout: string; area?: Rect; panels: { dst: Rect; path: [number, number, number, number, number][] }[] }[];
-  groups: { y: number | null; color?: string; rows?: number[]; fit?: number; words: { s: number; e: number; t: string; key: boolean }[] }[];
+  groups: { y: number | null; color?: string; rows?: number[]; fit?: number; words: { s: number; e: number; t: string; key: boolean; hi?: boolean }[] }[];
   smooth: boolean; drift: number; divider: number; divider_color: string; beats: number[]; auto: [number, number, number, number, number]; stickers: Sticker[];
   inserts: Shown[]; notes: { k: number; a: number; b: number }[]; title: string; translation: Translation | null;
 }

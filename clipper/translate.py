@@ -95,13 +95,14 @@ def apply(words: list[dict], table: dict[str, str]) -> list[dict]:
             a, b = at / total * marks[-1], (at + n) / total * marks[-1]
             i = max(k for k in range(len(g)) if marks[k] <= a + 1e-6)
             j = min(k for k in range(len(g)) if marks[k + 1] >= b - 1e-6)
-            made.append(dict(s=round(g[i]["s"] + a - marks[i], 3), e=round(g[j]["e"] - (marks[j + 1] - b), 3), t=t, sp=g[0]["sp"], em=""))
+            made.append(dict(s=round(g[i]["s"] + a - marks[i], 3), e=round(g[j]["e"] - (marks[j + 1] - b), 3), t=t, sp=g[0]["sp"], em="", hi=False))
             at += n
         for k, w in enumerate(g):
-            if w["em"]:
+            if w["em"] or w.get("hi"):
                 mid = (marks[k] + marks[k + 1]) / 2 / marks[-1] * total
                 n = next((n for n in range(len(new)) if sum(size[:n + 1]) >= mid), len(new) - 1)
                 made[n]["em"] = made[n]["em"] or w["em"]
+                made[n]["hi"] = made[n]["hi"] or w.get("hi", False)
         out += made
     return out
 

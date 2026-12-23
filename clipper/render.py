@@ -140,7 +140,7 @@ class Timeline:
                 continue
             s, e = self.to_out(w.s - clip.start), self.to_out(w.e - clip.start)
             if s is not None and e is not None and e - s > .01:
-                out.append(dict(s=round(s, 3), e=round(e, 3), t=w.t, sp=w.sp, em=w.em))
+                out.append(dict(s=round(s, 3), e=round(e, 3), t=w.t, sp=w.sp, em=w.em, hi=w.hi))
         return out
 
 
@@ -208,7 +208,7 @@ def preview(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str) -> dic
     return pl | dict(keep=tl.keep, length=round(tl.duration, 3), width=W, height=H, title=title, translation=tr, inserts=inserts.timeline(clip, tl), notes=[dict(k=x["k"], a=x["a"], b=x["b"]) for x in inserts.notes(clip, tl)], auto=auto_look(folder, src, clip, r),
                      stickers=stickers(gs, tl.duration, W, H, st, sm, r.end, censor), groups=[
         dict(y=level(g[0]["s"], st, sm) if sm else None, color=ink(st, g[0]["sp"]), rows=(at := layout(texts := [shown(w["t"], st, censor) for w in g], st, W, H))[0], fit=round(at[1], 4),
-             words=[dict(s=w["s"], e=w["e"], t=t, key=keyword(w["t"])) for w, t in zip(g, texts)]) for g in gs])
+             words=[dict(s=w["s"], e=w["e"], t=t, key=keyword(w["t"]), hi=w["hi"]) for w, t in zip(g, texts)]) for g in gs])
 
 
 # -- picture ------------------------------------------------------------------

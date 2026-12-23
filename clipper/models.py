@@ -239,6 +239,7 @@ class Word(BaseModel):
     cut: bool = False  # cut from the clip (editing by text)
     sp: int = -1  # who says it: 0 = the voice heard most, -1 = not known yet
     em: str = Field("", max_length=16)  # the emoji that illustrates it
+    hi: bool = False  # you want it colored for as long as it is on the screen
 
     def __eq__(self, other) -> bool:
         """The same word, whether or not we found out who says it."""

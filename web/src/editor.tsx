@@ -251,6 +251,7 @@ function Transcript({ c, now, onSeek, onWords, onBounds, onCover, onNote, onScen
   const lo = a === null ? -1 : Math.min(a, b ?? a), hi = a === null ? -1 : Math.max(a, b ?? a);
   const some = a !== null && lo < W.length && hi < W.length;
   const allCut = some && W.slice(lo, hi + 1).every((w) => w.cut);
+  const allHi = some && W.slice(lo, hi + 1).every((w) => w.hi);
   const cut = () => some && onWords(W.map((w, i) => (i >= lo && i <= hi ? { ...w, cut: !allCut } : w)));
   const commit = () => {
     if (typing === null || !some) return;
@@ -260,7 +261,7 @@ function Transcript({ c, now, onSeek, onWords, onBounds, onCover, onNote, onScen
     const old = W.slice(lo, hi + 1), s = old[0].s, e = old[old.length - 1].e, total = parts.join("").length;
     let t = s;
     // same number of words: keep the timings; otherwise split them by length
-    const made = parts.length === old.length ? old.map((w, i) => ({ ...w, t: parts[i] })) : parts.map((x) => { const d = ((e - s) * x.length) / total; const w = { s: +t.toFixed(3), e: +(t + d).toFixed(3), t: x, cut: false, sp: old[0].sp, em: "" }; t += d; return w; });
+    const made = parts.length === old.length ? old.map((w, i) => ({ ...w, t: parts[i] })) : parts.map((x) => { const d = ((e - s) * x.length) / total; const w = { s: +t.toFixed(3), e: +(t + d).toFixed(3), t: x, cut: false, sp: old[0].sp, em: "", hi: old[0].hi }; t += d; return w; });
     onWords([...W.slice(0, lo), ...made, ...W.slice(hi + 1)]);
     setB(lo + made.length - 1); setA(lo);
   };
@@ -273,6 +274,7 @@ function Transcript({ c, now, onSeek, onWords, onBounds, onCover, onNote, onScen
           : some ? <>
             <button type="button" className="btn" onClick={() => setTyping(W.slice(lo, hi + 1).map((w) => w.t).join(" "))}><Icon n="edit" />Correct</button>
             <button type="button" className="btn" onClick={cut}><Icon n={allCut ? "redo" : "cut"} />{allCut ? "Put back" : "Cut from video"}</button>
+            <button type="button" className="btn" aria-pressed={allHi} title="Color these words for as long as they are shown" onClick={() => onWords(W.map((w, i) => (i >= lo && i <= hi ? { ...w, hi: !allHi } : w)))}><Icon n="brush" />Highlight</button>
             <button type="button" className="btn" onClick={() => setFaces(true)}>{W[lo].em ? <span aria-hidden>{W[lo].em}</span> : <Icon n="smile" />}Emoji</button>
             <button type="button" className="btn" title="Cover these words with a picture or a video" onClick={() => onCover(W[lo].s, Math.min(c.end, Math.max(W[hi].e, W[lo].s + 1.5)))}><Icon n="image" />Picture</button>
             <button type="button" className="btn" title="Show your own text while these words are said" onClick={() => onNote(W[lo].s, Math.min(c.end, Math.max(W[hi].e, W[lo].s + 1.5)))}><Icon n="text" />Text</button>
@@ -286,7 +288,7 @@ function Transcript({ c, now, onSeek, onWords, onBounds, onCover, onNote, onScen
       <div className="words" onPointerUp={() => { drag.on = false; }} onPointerLeave={() => { drag.on = false; }}>
         {W.map((w, i) => (<Fragment key={i}>
           {people > 1 && w.sp >= 0 && w.sp !== W[i - 1]?.sp && <small className="who" data-who={w.sp % 3}>Speaker {w.sp + 1}</small>}
-          <span role="button" tabIndex={0} className={`${w.cut ? "cut" : ""} ${covered.some((x) => w.s < x.e && w.e > x.s) ? "covered" : ""} ${i >= lo && i <= hi ? "sel" : ""} ${now >= w.s && now < (W[i + 1]?.s ?? w.e) ? "now" : ""}`}
+          <span role="button" tabIndex={0} className={`${w.cut ? "cut" : ""} ${w.hi ? "hi" : ""} ${covered.some((x) => w.s < x.e && w.e > x.s) ? "covered" : ""} ${i >= lo && i <= hi ? "sel" : ""} ${now >= w.s && now < (W[i + 1]?.s ?? w.e) ? "now" : ""}`}
             onPointerDown={(e) => { e.preventDefault(); const el = e.currentTarget as HTMLElement; el.focus({ preventScroll: true }); if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId); setTyping(null); if (e.shiftKey && a !== null) return setB(i); drag.on = true; drag.x = e.clientX; drag.y = e.clientY; setA(i); setB(i); onSeek(w.s); }}
             onPointerEnter={(e) => drag.on && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 5 && setB(i)} onDoubleClick={() => setTyping(w.t)}
             onKeyDown={(e) => {
