@@ -772,7 +772,7 @@ def zip_all(pid: str, ids: str = ""):
             if ex.txt:
                 z.writestr(base + ".txt", caption_text(p, c))
             # formulas must not run when the file is opened in Excel
-            safe = ["'" + x if x[:1] in "=+-@" else x for x in (c.title, c.description)]
+            safe = ["'" + x if x.startswith(("=", "+", "-", "@")) else x for x in (c.title, c.description)]
             w.writerow([base + ".mp4", c.score, c.start, c.end, *safe, " ".join("#" + h for h in c.hashtags), p.source.url])
         z.writestr("clips.csv", "\ufeff" + rows.getvalue())
     name = re.sub(r"[^\w-]+", "_", p.source.title)[:50].strip("_") or "clips"

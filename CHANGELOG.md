@@ -8,6 +8,7 @@
 - Settings addresses changed from `#/setari/...` to `#/settings/...`.
 - Videos can be renamed, and the list on the left can be searched once it has more than six videos.
 - Addresses and recipes saved with older versions still open; the `#/setari/...` links lead to the new pages.
+- Fixed: an empty title or description showed up as an apostrophe in the CSV.
 - Added this changelog and an [architecture guide](docs/architecture.md).
 
 ## 1.1.0

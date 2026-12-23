@@ -1,4 +1,5 @@
 """The app end to end on a synthetic video: upload, analysis, render, editing, download."""
+import csv
 import io
 import json
 import re
@@ -162,6 +163,8 @@ def test_manual_clip_zip_and_delete(client, project):
     z = zipfile.ZipFile(io.BytesIO(client.get(f"/api/projects/{pid}/zip").content))
     names = z.namelist()
     assert sum(n.endswith(".mp4") for n in names) == 2 and "clips.csv" in names and z.testzip() is None
+    rows = list(csv.DictReader(io.StringIO(z.read("clips.csv").decode("utf-8-sig"))))
+    assert len(rows) == 2 and all(x["title"] != "'" and x["description"] != "'" for x in rows)  # an empty field stays empty
     assert client.delete(f"/api/projects/{pid}/clips/{c['id']}").status_code == 200
     r = client.get(f"/api/projects/{pid}/clips/{project['clips'][0]['id']}/video", headers={"Range": "bytes=0-99"})
     assert r.status_code == 206 and len(r.content) == 100
