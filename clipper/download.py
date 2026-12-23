@@ -26,8 +26,12 @@ def check_url(url: str) -> str:
     url = url.strip()
     if "://" not in url and re.match(r"^[\w-]+(\.[\w-]+)+/", url):
         url = "https://" + url
-    u = urlparse(url)
-    if u.scheme not in ("http", "https") or not u.hostname:
+    try:
+        u = urlparse(url)
+        good = u.scheme in ("http", "https") and re.fullmatch(r"[^\s/]{1,253}", u.hostname or "") and (u.port or 1) and len(url) < 4000
+    except ValueError:  # paranteze sau port fără sens
+        good = False
+    if not good or re.search(r"[\s\x00-\x1f]", url):
         raise MediaError(f"„{url[:80]}” nu este un link valid.")
     return url
 
@@ -164,13 +168,29 @@ def _base_opts() -> dict:
 def _network(low: str) -> bool:
     return any(x in low for x in ("timed out", "timeout", "name resolution", "getaddrinfo", "name or service", "connection reset", "connection refused",
                                   "connection aborted", "remote end closed", "network is unreachable", "incompleteread", "incomplete read", "bytes read",
-                                  "ssl: unexpected_eof", "http error 500", "http error 502", "http error 503", "http error 504", "temporary failure"))
+                                  "ssl: unexpected_eof", "http error 500", "http error 502", "http error 503", "http error 504", "temporary failure",
+                                  "unable to connect to proxy", "tunnel connection failed"))
 
 
 def _outdated(low: str) -> bool:
     """Semne că site-ul s-a schimbat, iar yt-dlp nu știe încă."""
     return any(x in low for x in ("http error 403", "http error 400", "unable to extract", "nsig", "signature", "player response", "failed to parse", "please report this issue",
                                   "only images are available", "requested format is not available", "failed to extract"))
+
+
+_KNOWN = (
+    (("looks truncated", "incomplete youtube id"), "Linkul YouTube este incomplet. Copiază-l din nou, întreg."),
+    (("confirm your age", "age-restricted", "age restricted", "inappropriate for some users"),
+     "Videoul are restricție de vârstă. În Setări, alege browserul în care ești logat sau încarcă un fișier cookies.txt, apoi apasă Reia."),
+    (("members-only", "members only", "join this channel"), "Videoul este doar pentru membrii canalului. Adaugă în Setări cookies de la un cont care are acces."),
+    (("premieres in", "live event will begin", "will begin in", "not currently live", "is offline"), "Transmisia nu a început încă sau canalul nu este live acum. Încearcă după ce se termină."),
+    (("recording is not available",), "Înregistrarea transmisiei nu este disponibilă."),
+    (("your country", "geo restrict", "geo-restrict", "geo-block", "your location"), "Videoul este blocat în țara din care te conectezi."),
+    (("drm protected", "drm-protected", "drm protection", "known to use drm"), "Videoul este protejat (DRM) și nu poate fi descărcat."),
+    (("requires payment", "requires purchase"), "Videoul este cu plată și nu poate fi descărcat."),
+    (("only images are available",), "La acest link sunt doar imagini, nu un video."),
+    (("been removed", "been terminated", "http error 404", "http error 410"), "Videoul nu mai există la acest link."),
+)
 
 
 def _explain(e: Exception) -> str:
@@ -181,7 +201,10 @@ def _explain(e: Exception) -> str:
                 "sau încarcă un fișier cookies.txt, apoi apasă Reia.")
     if "no space left" in low:
         return FULL
-    if "403" in low:
+    for keys, text in _KNOWN:
+        if any(k in low for k in keys):
+            return text
+    if "http error 403" in low or "403: forbidden" in low or "403 forbidden" in low:
         return ("Site-ul a refuzat descărcarea (403), chiar și cu ultima versiune de yt-dlp. Alege în Setări browserul în care "
                 "ești logat sau încarcă un cookies.txt, apoi apasă Reia.")
     if "cookies" in low and ("could not" in low or "failed" in low or "unsupported" in low or "permission" in low):

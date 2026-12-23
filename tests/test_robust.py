@@ -714,3 +714,27 @@ def test_claude_answer_in_the_wrong_shape_is_asked_again(monkeypatch):
     client([N(stop_reason="refusal", parsed_output=None)])
     with pytest.raises(llm.LLMError, match="refuzat"):
         llm.ask("s", "u", llm.Picks, st)
+
+
+@pytest.mark.parametrize("url", ["http://[::1", "http://a:port/x", "http://a:99999/x", "https://ex ample.com/a", "https://" + "a" * 5000 + ".com", "https://a.com/\x00", "https://", "//a.com/x", "a\nb", "ytsearch:x"])
+def test_strange_links_are_refused_clearly(client, url):
+    r = client.post("/api/projects", json={"urls": [url], "recipe": {}})
+    assert r.status_code == 400 and "link valid" in r.json()["detail"]
+    assert download.check_url(" youtu.be/abc ") == "https://youtu.be/abc" and download.check_url("https://ro.wikipedia.org/wiki/Ștefan?x=ă b".replace(" ", ""))
+
+
+@pytest.mark.parametrize("err, text", [
+    ("[youtube:truncated_id] abc: Incomplete YouTube ID abc. URL looks truncated.", "incomplet"),
+    ("[youtube] x: Sign in to confirm your age. This video may be inappropriate for some users.", "vârstă"),
+    ("[youtube] x: Sign in to confirm you\u2019re not a bot. Use --cookies", "robot"),
+    ("[youtube] x: Join this channel to get access to members-only content like this video", "membrii"),
+    ("[youtube] x: Premieres in 3 hours", "nu a început"),
+    ("[youtube] x: The uploader has not made this video available in your country", "țara"),
+    ("[youtube] x: This video is DRM protected", "DRM"),
+    ("[youtube] x: Video unavailable. This video has been removed by the uploader", "nu mai există"),
+    ("[youtube] aB403cD_xYz: Requested format is not available", "eșuat"),
+    ("unable to download video data: HTTP Error 403: Forbidden", "403"),
+    ("Unable to connect to proxy', OSError('Tunnel connection failed: 502 Bad Gateway')", "internet"),
+])
+def test_site_errors_are_translated(err, text):
+    assert text in download._explain(Exception("ERROR: " + err))
