@@ -42,6 +42,33 @@ def loudness(wav: Path, duration: float) -> np.ndarray:
     return np.round(out, 1)  # diferențele inaudibile dintre versiuni de ffmpeg nu schimbă clasamentul
 
 
+def quiet_point(wav: Path, t: float, lo: float, hi: float) -> float:
+    """Cel mai liniștit moment din [lo, hi], cu preferință pentru cele apropiate de t. Timpii transcrierii sunt aproximativi;
+    aici se vede unde se termină vorba cu adevărat."""
+    if hi - lo < .04:
+        return t
+    with wave.open(str(wav)) as w:
+        sr = w.getframerate()
+        a = max(0, int((lo - .03) * sr))
+        w.setpos(min(a, w.getnframes()))
+        x = np.frombuffer(w.readframes(int((hi - lo + .06) * sr)), np.int16).astype(np.float32) / 32768
+    hop = sr // 100
+    n = len(x) // hop
+    if n < 6:
+        return t
+    p = np.convolve((x[:n * hop].reshape(n, hop) ** 2).mean(1), np.ones(3) / 3, "same")
+    at = a / sr + (np.arange(n) + .5) / 100
+    db = np.maximum(10 * np.log10(p + 1e-9), -60)
+    ok = (at >= lo) & (at <= hi)
+    ok[[0, -1]] = False  # marginile mediei sunt false minime
+    if not ok.any():
+        return t
+    cost = np.where(ok, db + 16 * np.abs(at - t), np.inf)
+    k = int(cost.argmin())
+    now = int(np.abs(at - t).argmin())
+    return round(float(at[k]), 3) if db[k] < db[now] - 3 else t  # sub 3 dB diferența nu se aude
+
+
 @functools.lru_cache(maxsize=1)
 def _yamnet():
     """Model de 16 MB, descărcat o singură dată. Fără el, mergem mai departe doar cu volumul."""

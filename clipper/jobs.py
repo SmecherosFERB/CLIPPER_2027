@@ -377,6 +377,7 @@ def _clip(f: Finder, c: Cand, d: Path, lang: str, words, exact: bool, notes) -> 
         if better and len(better) >= .5 * len(w):
             w, refined = better, True
             s, e = round(max(0, min(s, w[0][0] - .1)), 3), round(min(f.duration, max(e, w[-1][1] + .15)), 3)
+    s, e = f.settle(d / "audio.wav", s, e, w)
     ai = bool(c.ai)
     return Clip(start=s, end=e, score=int(c.score), parts={k: calibrate(v) for k, v in c.parts.items()}, reasons=c.reasons,
                 title=make_title(w), hashtags=make_tags(w, f.genre) if w else [],

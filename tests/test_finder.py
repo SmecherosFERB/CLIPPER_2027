@@ -179,3 +179,20 @@ def test_topics_match_without_diacritics():
         f, words, _ = _finder(blocks, min_len=6, max_len=20, count_mode="fixed", count=1, query=q)
         top = f.select(f.score(f.candidates()))[0]
         assert "Mașinile" in " ".join(w[2] for w in words if top.start - .1 <= w[0] < top.end), q
+
+
+def test_clip_edges_move_into_the_real_pause(tmp_path):
+    import wave
+    from clipper.signals import quiet_point
+    sr = 16000
+    t = np.arange(4 * sr) / sr
+    x = .3 * np.sin(2 * np.pi * 220 * t)
+    x[(t > 2.0) & (t < 2.12)] *= .001  # pauza adevărată; transcrierea ar zice 1.85
+    f = tmp_path / "a.wav"
+    with wave.open(str(f), "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(sr)
+        w.writeframes((x * 32767).astype(np.int16).tobytes())
+    assert 2.0 < quiet_point(f, 1.85, 1.6, 2.15) < 2.12
+    assert quiet_point(f, 3.0, 2.8, 3.2) == 3.0  # fără pauză, rămâne unde era
+    assert quiet_point(f, 3.99, 3.9, 4.5) == 3.99
+    assert quiet_point(f, 9, 8.9, 9.2) == 9

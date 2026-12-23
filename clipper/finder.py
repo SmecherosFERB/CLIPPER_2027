@@ -520,6 +520,20 @@ class Finder:
         e = min(end + tail, max(end, next_s - .04), self.duration)
         return round(s, 3), round(e, 3)
 
+    def settle(self, wav, s: float, e: float, words) -> tuple[float, float]:
+        """Așază capetele în pauza reală dintre cuvinte, cel mult până la mijlocul cuvintelor vecine."""
+        import bisect
+        from .signals import quiet_point
+        if not words:
+            return s, e
+        mid = [(w[0] + w[1]) / 2 for w in self.words]
+        first, last = (words[0][0] + words[0][1]) / 2, (words[-1][0] + words[-1][1]) / 2
+        k, n = bisect.bisect_left(mid, first - .05) - 1, bisect.bisect_right(mid, last + .05)
+        before, after = mid[k] if k >= 0 else 0, mid[n] if n < len(mid) else self.duration
+        s = quiet_point(wav, s, max(before, s - .3), min(words[0][0] + .06, s + .3)) if s > 0 else s
+        e = quiet_point(wav, e, max(words[-1][1] - .06, e - .3), min(after, e + .3)) if e < self.duration else e
+        return s, e
+
     def curve(self, cands: list[Cand], points: int = 400) -> list[float]:
         """Curba de potențial pentru interfață: cât de bun e cel mai bun clip care trece prin fiecare moment."""
         n = min(points, max(20, int(self.duration)))
