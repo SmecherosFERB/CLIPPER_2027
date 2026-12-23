@@ -635,3 +635,22 @@ def test_error_in_one_stage_reaches_the_user(monkeypatch, part, err):
     jobs._run(pid, ev)
     p = store.get(pid)
     assert p.status == "error" and p.error == (str(err) if isinstance(err, media.MediaError) else safe.explain(err)), (p.status, p.error)
+
+
+def test_ffmpeg_without_subtitles_is_explained_at_start(fake_ffmpeg, monkeypatch):
+    monkeypatch.setattr(media, "_FULL_FFMPEG", ())
+    fake_ffmpeg("print(' V....D libx264   H.264') if '-encoders' in sys.argv else print(' ... scale   V->V')")
+    with pytest.raises(media.MediaError, match="libass"):
+        media.require_ffmpeg()
+    fake_ffmpeg("print(' V....D mpeg4   MPEG-4') if '-encoders' in sys.argv else print(' ... ass   V->V')")
+    with pytest.raises(media.MediaError, match="libx264"):
+        media.require_ffmpeg()
+
+
+def test_full_ffmpeg_is_found_outside_path(tmp_path, monkeypatch):
+    (tmp_path / "ffmpeg").write_text("")
+    monkeypatch.setenv("PATH", "ceva")
+    monkeypatch.setattr(media, "_FULL_FFMPEG", (str(tmp_path / "nu"), str(tmp_path)))
+    monkeypatch.setattr(media, "_lacks", lambda: "" if str(tmp_path) in os.environ["PATH"] else "Lipsește.")
+    media.require_ffmpeg()
+    assert os.environ["PATH"] == f"{tmp_path}{os.pathsep}ceva"

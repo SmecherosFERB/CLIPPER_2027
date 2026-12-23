@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import functools
 import json
-import os
 import logging
+import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -27,10 +28,36 @@ class Cancelled(Exception):
     pass
 
 
+# Homebrew ține varianta completă separat, fără să o pună în PATH; cea simplă nu are biblioteca de subtitrări
+_FULL_FFMPEG = ("/opt/homebrew/opt/ffmpeg-full/bin", "/usr/local/opt/ffmpeg-full/bin", "/home/linuxbrew/.linuxbrew/opt/ffmpeg-full/bin")
+
+
 def require_ffmpeg() -> None:
+    """Un ffmpeg care chiar poate randa. Altfel eroarea ar apărea abia la primul clip, de neînțeles."""
+    lacks = _lacks()
+    if lacks:
+        before = os.environ.get("PATH", "")
+        for d in _FULL_FFMPEG:
+            if Path(d, "ffmpeg").exists():
+                os.environ["PATH"] = d + os.pathsep + before
+                if not _lacks():
+                    return
+                os.environ["PATH"] = before
+        how = ("brew install ffmpeg-full" if sys.platform == "darwin" else "winget install Gyan.FFmpeg" if sys.platform == "win32"
+               else "sudo apt install ffmpeg (pe Fedora: varianta din RPM Fusion)")
+        raise MediaError(f"{lacks} Instalează: {how}, apoi pornește din nou aplicația.")
+
+
+def _lacks() -> str:
     missing = [x for x in ("ffmpeg", "ffprobe") if not shutil.which(x)]
     if missing:
-        raise MediaError(f"Lipsește {' și '.join(missing)}. Instalează ffmpeg și pornește din nou aplicația.")
+        return f"Lipsește {' și '.join(missing)}."
+    try:
+        has = lambda kind, name: re.search(rb"^\s*\S+\s+" + name + rb"\s", quick(["ffmpeg", "-hide_banner", f"-{kind}"]).stdout, re.M)
+        parts = [what for kind, name, what in (("filters", b"ass", "subtitrări (libass)"), ("encoders", b"libx264", "video H.264 (libx264)")) if not has(kind, name)]
+    except (OSError, MediaError) as e:
+        return f"ffmpeg nu pornește: {e}."
+    return f"Varianta de ffmpeg instalată nu are {' și '.join(parts)}." if parts else ""
 
 
 @functools.lru_cache(maxsize=1)

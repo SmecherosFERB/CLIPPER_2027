@@ -2,7 +2,8 @@
 # Prima pornire creează mediul Python și instalează tot; următoarele doar deschid aplicația.
 set -e
 cd "$(dirname "$0")"
-command -v ffmpeg >/dev/null || { echo "Lipsește ffmpeg. macOS: brew install ffmpeg   Ubuntu/Debian: sudo apt install ffmpeg"; exit 1; }
+for d in /opt/homebrew/opt/ffmpeg-full/bin /usr/local/opt/ffmpeg-full/bin; do [ -x "$d/ffmpeg" ] && PATH="$d:$PATH"; done
+command -v ffmpeg >/dev/null || { echo "Lipsește ffmpeg. macOS: brew install ffmpeg-full   Ubuntu/Debian: sudo apt install ffmpeg"; exit 1; }
 if ! .venv/bin/python -c "" 2>/dev/null; then  # lipsește sau a rămas de la un Python scos din sistem
   PY=""
   for p in python3.14 python3.13 python3.12 python3; do

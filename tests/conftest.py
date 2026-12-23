@@ -12,3 +12,10 @@ import pytest  # noqa: E402
 @pytest.fixture(scope="session", autouse=True)
 def _own_temp(tmp_path_factory):
     tmp_path_factory.getbasetemp()  # ales înainte să pornească aplicația, care își mută și își golește folderul temporar
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _ffmpeg():
+    """Ca la pornirea aplicației: găsește și un ffmpeg complet care nu e în PATH (Homebrew)."""
+    from clipper import media
+    media.require_ffmpeg()

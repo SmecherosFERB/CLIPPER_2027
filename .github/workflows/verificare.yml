@@ -28,7 +28,7 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: requirements.lock
-      - run: ${{ runner.os == 'Windows' && 'choco install ffmpeg -y --no-progress' || runner.os == 'macOS' && 'brew install ffmpeg' || 'sudo apt-get update && sudo apt-get install -y ffmpeg' }}
+      - run: ${{ runner.os == 'Windows' && 'choco install ffmpeg -y --no-progress' || runner.os == 'macOS' && 'brew install ffmpeg-full' || 'sudo apt-get update && sudo apt-get install -y ffmpeg' }}
       - run: python -m pip install -r requirements.lock
       - run: python -m pip install pytest
       - run: python -m clipper --check
