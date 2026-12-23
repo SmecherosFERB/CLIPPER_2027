@@ -164,7 +164,7 @@ function Card({ p, c, picked, onPick, act }: { p: Project; c: Clip; picked: bool
   const aspect = RATIO[mergeRecipe(p.recipe, c).frame.aspect];
   const codec = mergeRecipe(p.recipe, c).export.codec;
   const why = reasonText(c.reasons);
-  const text = [mergeRecipe(p.recipe, c).brand.disclosure, c.title, c.description, c.hashtags.map((h) => `#${h}`).join(" ")].filter(Boolean).join("\n\n");
+  const text = [mergeRecipe(p.recipe, c).brand.disclosure, c.post?.title ?? c.title, c.post?.description ?? c.description, c.hashtags.map((h) => `#${h}`).join(" ")].filter(Boolean).join("\n\n");
   const waiting = r.status === "queued" || r.status === "running";
   return (
     <article className={`card ${picked ? "picked" : ""}`}>

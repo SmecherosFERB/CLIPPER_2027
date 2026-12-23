@@ -195,8 +195,9 @@ def preview(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str) -> dic
     if to := translate.target(r, src.language):
         table = translate.known(folder, clip, to)
         rows = translate.lines(clip, words)
-        tr = dict(to=to, lines=[dict(text=x, out=table.get(x, ""), mine=f"{to}:{x}" in clip.lines) for x in rows], left=sum(x not in table for x in rows))
-        words, title = translate.apply(words, table), table.get(title.strip(), title)
+        spoken = {translate.said(g) for g in translate.sentences(words)}
+        tr = dict(to=to, lines=[dict(text=x, out=table.get(x, ""), mine=f"{to}:{x}" in clip.lines, of="title" if x == title.strip() else "" if x in spoken else "post") for x in rows], left=sum(x not in table for x in rows))
+        words, title = translate.apply(words, table), translate.posted(folder, clip, r, src.language).title
     gs = split(words, st, W, H)
     sm = seams(pl, tl) if st.smart else []
     return pl | dict(keep=tl.keep, length=round(tl.duration, 3), width=W, height=H, title=title, translation=tr, inserts=inserts.timeline(clip, tl), auto=auto_look(folder, src, clip, r),

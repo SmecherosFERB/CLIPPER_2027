@@ -44,7 +44,7 @@ export interface RenderState {
 }
 export interface Clip {
   id: string; start: number; end: number; score: number; parts: Partial<Record<Signal, number>>; reasons: string[]; title: string;
-  description: string; hashtags: string[]; words: Word[]; lines: Record<string, string>; inserts: Insert[]; refined: boolean; manual: boolean; ai: boolean;
+  description: string; hashtags: string[]; words: Word[]; lines: Record<string, string>; inserts: Insert[]; post?: { title: string; description: string }; refined: boolean; manual: boolean; ai: boolean;
   overrides: Partial<Record<Section, Record<string, unknown>>>; dirty: boolean; rev: number; render: RenderState;
 }
 export interface Summary {
@@ -73,7 +73,7 @@ export interface Preview {
 export interface Insert { asset: string; s: number; e: number; style: "full" | "top" | "card"; y: number; size: number; move: boolean; skip: number }
 /** The same, as it appears in the finished clip, between a and b. */
 export interface Shown extends Omit<Insert, "s" | "e"> { k: number; a: number; b: number; kind: "image" | "video"; ratio: number }
-export interface Translation { to: string; lines: { text: string; out: string; mine: boolean }[]; left: number; busy?: boolean; error?: string; arriving?: number }
+export interface Translation { to: string; lines: { text: string; out: string; mine: boolean; of: "" | "title" | "post" }[]; left: number; busy?: boolean; error?: string; arriving?: number }
 export interface Preset { id: string; name: string; builtin: boolean; recipe: Recipe }
 export interface Asset { id: string; name: string; kind: "music" | "image" | "lut" | "video" }
 export interface Font { name: string; file: string; line: number; wide: number; mine: boolean }

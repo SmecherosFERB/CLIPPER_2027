@@ -65,8 +65,17 @@ def known(folder: Path, clip: Clip, to: str) -> dict[str, str]:
 
 
 def lines(clip: Clip, words: list[dict]) -> list[str]:
-    """Everything to translate: the sentences and the title."""
-    return [x for x in dict.fromkeys([*(said(g) for g in sentences(words)), clip.title.strip()]) if x]
+    """Everything to translate: the sentences, the title and the description."""
+    return [x for x in dict.fromkeys([*(said(g) for g in sentences(words)), clip.title.strip(), *(x.strip() for x in clip.description.splitlines())]) if x]
+
+
+def posted(folder: Path, clip: Clip, r: Recipe, language: str) -> Clip:
+    """The clip with the title and the description as they are published: in the language of its subtitles."""
+    to = target(r, language)
+    if not to:
+        return clip
+    table = known(folder, clip, to)
+    return clip.model_copy(update=dict(title=table.get(clip.title.strip(), clip.title), description="\n".join(table.get(x.strip(), x) for x in clip.description.splitlines())))
 
 
 def apply(words: list[dict], table: dict[str, str]) -> list[dict]:

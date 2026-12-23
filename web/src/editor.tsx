@@ -46,7 +46,7 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
         const x = await patch<Clip>(url, body);
         setC((old) => ({ ...x, ...pending.current, render: old.render }) as Clip);
         onChange(x);
-        if (body.start !== undefined || body.end !== undefined || body.words || body.lines || body.inserts || body.title !== undefined || body.overrides) refresh(); // no await: the preview may take a while, saving does not wait for it
+        if (body.start !== undefined || body.end !== undefined || body.words || body.lines || body.inserts || body.title !== undefined || body.description !== undefined || body.overrides) refresh(); // no await: the preview may take a while, saving does not wait for it
         lost.current = 0;
       } catch (e) {
         if (passing(e) && lost.current < 40) { // the change is not lost: we send it when the server is back
@@ -184,24 +184,25 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
             {custom && <div className="notice own"><p>This clip has its own settings.</p>{p.clips.length > 1 && <button type="button" className="btn" onClick={share}>Use this look for all clips</button>}<button type="button" className="btn" onClick={() => edit({ overrides: {} }, 0)}>Go back to the shared look</button></div>}
             <RecipeEditor key={custom ? "c" : "d"} r={r} set={setRecipe} skipFind initial="captions" />
           </>}
-          {tab === "post" && <Post key={tick} c={c} edit={edit} disclosure={r.brand.disclosure} srt={fresh && c.words.length ? `${url}/srt` : undefined} />}
+          {tab === "post" && <Post key={tick} c={c} edit={edit} disclosure={r.brand.disclosure} to={plan?.translation ?? undefined} srt={fresh && c.words.length ? `${url}/srt` : undefined} />}
         </div>
       </div>
     </div>
   );
 }
 
-function Post({ c, edit, disclosure, srt }: { c: Clip; edit: (v: Partial<Clip>) => void; disclosure: string; srt?: string }) {
-  const { toast } = useStore();
+function Post({ c, edit, disclosure, srt, to }: { to?: Translation; c: Clip; edit: (v: Partial<Clip>) => void; disclosure: string; srt?: string }) {
+  const { toast, boot } = useStore();
+  const out = (x: string) => to?.lines.find((l) => l.text === x.trim())?.out || x; // copied in the language of the subtitles
   const [tags, setTags] = useState(c.hashtags.map((h) => `#${h}`).join(" "));
   const why = reasonText(c.reasons);
-  const text = [disclosure, c.title, c.description, tags.trim()].filter(Boolean).join("\n\n");
+  const text = [disclosure, out(c.title), c.description.split("\n").map(out).join("\n"), tags.trim()].filter(Boolean).join("\n\n");
   return (
     <div className="panel">
       <Text label="Title" value={c.title} onChange={(title) => edit({ title })} hint="Also shown on the video during the first seconds." />
       <Text label="Description" multi={4} value={c.description} onChange={(description) => edit({ description })} placeholder="A sentence or a question for your viewers" />
       <Text label="Hashtags" multi={2} value={tags} onChange={(v) => { setTags(v); edit({ hashtags: v.split(/[\s,]+/).map((x) => x.replace(/^#+/, "")).filter(Boolean) }); }} />
-      <div><button type="button" className="btn" onClick={() => navigator.clipboard.writeText(text).then(() => toast("Text copied"), () => toast("The browser does not allow copying here.", true))}><Icon n="copy" />Copy post text</button>
+      <div><button type="button" className="btn" onClick={() => navigator.clipboard.writeText(text).then(() => toast("Text copied"), () => toast("The browser does not allow copying here.", true))}><Icon n="copy" />{to ? `Copy post text in ${boot.languages[to.to]}` : "Copy post text"}</button>
         {srt && <a className="btn quiet" href={srt}><Icon n="down" />Subtitles as SRT</a>}</div>
       {c.score > 0 && <div className="explain"><span className="label">Why it was picked</span><Score big score={c.score} parts={c.parts} />{why.length > 0 && <p>{why.join(". ")}.</p>}
         <small className="hint">The score compares moments within this video. It does not guarantee views.</small></div>}
@@ -270,18 +271,18 @@ const drag = { on: false };
 /** The translated sentences. A corrected one stays as it is; emptied, it goes back to the automatic translation. */
 function Translated({ x, c, onLines, onSeek, onAgain }: { x: Translation; c: Clip; onLines: (l: Clip["lines"]) => void; onSeek: (t: number) => void; onAgain: () => void }) {
   const { boot } = useStore();
-  const title = c.title.trim(), said = c.words.filter((w) => !w.cut);
+  const said = c.words.filter((w) => !w.cut);
   let from = 0; // the sentences come in order: each starts where the previous one ended
   return (
     <div className="panel lines">
-      <h3>{boot.languages[x.to]} subtitles</h3>
+      <h3>{boot.languages[x.to]} text</h3>
       {x.left > 0 && (x.error ? <div className="notice bad"><p>{x.error}</p><button type="button" className="btn" onClick={onAgain}>Try again</button></div>
         : <p className="dim" role="status">{x.arriving ? `Downloading the translation model, ${Math.round(x.arriving * 100)}%. Only needed once.` : "Translating"}</p>)}
       <ol>{x.lines.map((l) => {
-        const key = `${x.to}:${l.text}`, first = l.text.split(" ")[0], name = l.text === title, at = said.findIndex((w, i) => i >= from && w.t.trim() === first);
-        if (at >= 0 && !name) from = at + 1;
+        const key = `${x.to}:${l.text}`, first = l.text.split(" ")[0], name = l.of !== "", at = name ? -1 : said.findIndex((w, i) => i >= from && w.t.trim() === first);
+        if (at >= 0) from = at + 1;
         return <li key={l.text}>
-          {name || at < 0 ? <small>{name ? "Title" : l.text}</small> : <button type="button" onClick={() => onSeek(said[at].s)}>{l.text}</button>}
+          {name || at < 0 ? <small>{l.of === "title" ? "Title" : l.of === "post" ? "Description" : l.text}</small> : <button type="button" onClick={() => onSeek(said[at].s)}>{l.text}</button>}
           <Line label={l.text} value={c.lines[key] ?? l.out} wait={!l.out && !x.error} onDone={(v) => { const { [key]: _, ...rest } = c.lines; onLines(v.trim() ? { ...rest, [key]: v.trim() } : rest); }} /></li>;
       })}</ol>
     </div>

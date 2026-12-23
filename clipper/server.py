@@ -555,7 +555,19 @@ def project(pid: str):
     d = store.folder(pid)
     out = p.model_dump()
     out["curve"] = read_json(d / "curve.json")
+    for x, c in zip(out["clips"], p.clips):
+        x["post"] = _post(p, c)
     return out
+
+
+def _published(p: Project, c: Clip) -> Clip:
+    return translate.posted(store.folder(p.id), c, c.recipe(p.recipe), p.source.language)
+
+
+def _post(p: Project, c: Clip) -> dict:
+    """The title and the description to copy, in the language of the subtitles."""
+    c = _published(p, c)
+    return dict(title=c.title, description=c.description)
 
 
 @app.delete("/api/projects/{pid}")
@@ -710,7 +722,7 @@ def patch_clip(pid: str, cid: str, body: ClipPatch):
         after = (c.start, c.end, c.title, [w.model_dump() for w in c.words], c.lines, c.inserts, c.overrides)
         if before != after and c.render.status != "none":
             c.dirty = True
-        out = c.model_dump()
+        out = c.model_dump() | dict(post=_post(q, c))
     for part in rough:
         jobs.refine_later(pid, cid, *part)
     return out
@@ -754,7 +766,7 @@ def add_clip(pid: str, body: NewClip):
         q.clips.append(c)
     if words and not refined:
         jobs.refine_later(pid, c.id, a, b)
-    return c.model_dump()
+    return c.model_dump() | dict(post=_post(p, c))
 
 
 @app.delete("/api/projects/{pid}/clips/{cid}")
@@ -838,6 +850,7 @@ def _name(c: Clip) -> str:
 
 def file_name(p: Project, c: Clip, nr: int = 0) -> str:
     """The file name, from the template in Export."""
+    c = _published(p, c)
     def clean(t: str, most: int = 60) -> str:
         return re.sub(r"[\s_]+", "_", re.sub(r"[^\w\s-]", "", t, flags=re.U).strip())[:most].strip("_-")
     nr = nr or next((i for i, x in enumerate(p.clips, 1) if x.id == c.id), 1)
@@ -847,7 +860,7 @@ def file_name(p: Project, c: Clip, nr: int = 0) -> str:
 
 
 def caption_text(p: Project, c: Clip) -> str:
-    r = c.recipe(p.recipe)
+    r, c = c.recipe(p.recipe), _published(p, c)
     tags = " ".join("#" + h for h in c.hashtags)
     return "\n\n".join(x for x in (r.brand.disclosure.strip(), c.title, c.description, tags) if x)
 
@@ -889,7 +902,7 @@ def zip_all(pid: str, ids: str = ""):
             if ex.txt:
                 z.writestr(base + ".txt", caption_text(p, c))
             # formulas must not run when the file is opened in Excel
-            safe = ["'" + x if x.startswith(("=", "+", "-", "@")) else x for x in (c.title, c.description)]
+            safe = ["'" + x if x.startswith(("=", "+", "-", "@")) else x for x in _post(p, c).values()]
             w.writerow([base + ".mp4", c.score, c.start, c.end, *safe, " ".join("#" + h for h in c.hashtags), p.source.url])
         z.writestr("clips.csv", "\ufeff" + rows.getvalue())
     name = re.sub(r"[^\w-]+", "_", p.source.title)[:50].strip("_") or "clips"

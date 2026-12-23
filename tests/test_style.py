@@ -466,10 +466,15 @@ def test_translation_is_kept_and_corrections_win(movie, monkeypatch):
     assert p["translation"]["left"] == len(p["translation"]["lines"]) and p["title"] == "Un titlu"  # not translated yet: as spoken
     render.render(d, src, c, r, "talk", lambda v: None, threading.Event())
     assert len(calls) == 1 and "es cuvânt" in (d / "clips" / f"{c.id}.srt").read_text("utf-8")
-    c.lines = {"es:Un titlu": "Un título", "fr:Un titlu": "non"}
+    c.description = "Prima linie.\nA doua."
+    assert translate.lines(c, [])[1:] == ["Prima linie.", "A doua."]
+    c.lines = {"es:Un titlu": "Un título", "es:A doua.": "La segunda.", "fr:Un titlu": "non"}
+    post = translate.posted(d, c, r, src.language)
+    assert (post.title, post.description) == ("Un título", "Prima linie.\nLa segunda.") and c.title == "Un titlu"
+    c.description = ""
     p = render.preview(d, src, c, r, "talk")
     assert p["translation"]["left"] == 0 and p["title"] == "Un título" and len(calls) == 1
-    assert next(x for x in p["translation"]["lines"] if x["text"] == "Un titlu") == dict(text="Un titlu", out="Un título", mine=True)
+    assert next(x for x in p["translation"]["lines"] if x["text"] == "Un titlu") == dict(text="Un titlu", out="Un título", mine=True, of="title")
     src.language = "es"  # already in that language
     assert render.preview(d, src, c, r, "talk")["translation"] is None
 
