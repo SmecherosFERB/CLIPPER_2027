@@ -188,17 +188,25 @@ _KNOWN = (
     (("your country", "geo restrict", "geo-restrict", "geo-block", "your location"), "Videoul este blocat în țara din care te conectezi."),
     (("drm protected", "drm-protected", "drm protection", "known to use drm"), "Videoul este protejat (DRM) și nu poate fi descărcat."),
     (("requires payment", "requires purchase"), "Videoul este cu plată și nu poate fi descărcat."),
-    (("only images are available",), "La acest link sunt doar imagini, nu un video."),
+    (("logged-in", "logged in", "log in", "login required", "login is required", "registered users", "account credentials"),
+     "Site-ul cere să fii logat. În Setări, alege browserul în care ești logat pe acel site sau încarcă un fișier cookies.txt, apoi apasă Reia."),
     (("been removed", "been terminated", "http error 404", "http error 410"), "Videoul nu mai există la acest link."),
 )
 
 
-def _explain(e: Exception) -> str:
+def _explain(e: Exception, url: str = "") -> str:
     m = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "")
     low = m.lower()
+    if "http error 429" in low and "[youtube" not in low and "youtu" not in url.lower():
+        return "Site-ul a primit prea multe cereri de la adresa ta de internet și face o pauză. Așteaptă câteva minute, apoi apasă Reia."
     if "not a bot" in low or "http error 429" in low:
         return ("YouTube cere confirmarea că nu ești robot. În Setări, alege browserul în care ești logat pe YouTube "
                 "sau încarcă un fișier cookies.txt, apoi apasă Reia.")
+    if "requested format is not available" in low or "only images are available" in low:
+        if "[youtube]" in low:
+            return ("YouTube nu a dat videoul acum: de obicei limitează pentru o vreme adresa ta de internet. Așteaptă câteva minute și apasă Reia. "
+                    "Dacă se repetă, alege în Setări browserul în care ești logat pe YouTube sau încarcă un fișier cookies.txt.")
+        return "La acest link nu este un video care se poate descărca."
     if "no space left" in low:
         return FULL
     for keys, text in _KNOWN:
@@ -230,7 +238,7 @@ def fetch(url: str, dest: Path, progress, cancel: threading.Event) -> dict:
     try:
         if can_update() and _age() > 3 * 86400 and time.time() - _tried > 6 * 3600:
             _update()
-        waits, refreshed = [3, 10, 30], False
+        waits, pauses, refreshed = [3, 10, 30], [8, 25], False
         while True:
             y = _ytdlp()
             try:
@@ -251,9 +259,13 @@ def fetch(url: str, dest: Path, progress, cancel: threading.Event) -> dict:
                     refreshed = True
                     if _age() > 3600 and _update():
                         continue
+                if "[youtube]" in low and "requested format is not available" in low and pauses:  # refuz de moment: vin doar imaginile
+                    if cancel.wait(pauses.pop(0)):
+                        raise Cancelled() from None
+                    continue
                 if isinstance(e, OSError) and not known:
                     raise MediaError(explain(e)) from None
-                raise MediaError(_explain(e)) from None
+                raise MediaError(_explain(e, url)) from None
     finally:
         _busy.release()
 

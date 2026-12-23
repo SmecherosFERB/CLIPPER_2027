@@ -469,6 +469,15 @@ def test_network_trouble_is_retried(site):
     assert go()["file"] == "source.mp4" and len(site.calls) == 3
 
 
+def test_youtube_refusing_for_a_moment_is_retried(site):
+    no = site.err("ERROR: [youtube] x: Requested format is not available")
+    assert site(no, no, {"file": "source.mp4"})()["file"] == "source.mp4"
+    with pytest.raises(media.MediaError, match="câteva minute"):
+        site(no, no, no)()
+    with pytest.raises(media.MediaError, match="nu este un video"):  # pe alte site-uri nu are rost să insistăm
+        site(site.err("ERROR: [Instagram] x: Requested format is not available"))()
+
+
 def test_network_down_is_explained(site):
     with pytest.raises(media.MediaError, match="internet"):
         site(*[site.err("Failed to resolve: Temporary failure in name resolution")] * 4)()
@@ -732,7 +741,12 @@ def test_strange_links_are_refused_clearly(client, url):
     ("[youtube] x: The uploader has not made this video available in your country", "țara"),
     ("[youtube] x: This video is DRM protected", "DRM"),
     ("[youtube] x: Video unavailable. This video has been removed by the uploader", "nu mai există"),
-    ("[youtube] aB403cD_xYz: Requested format is not available", "eșuat"),
+    ("[generic] File: Unable to download webpage: HTTP Error 429: Too Many Requests", "prea multe cereri"),
+    ("[youtube] x: HTTP Error 429: Too Many Requests", "robot"),
+    ("[youtube] aB403cD_xYz: Requested format is not available", "limitează"),
+    ("[Instagram] x: Requested format is not available", "nu este un video"),
+    ("[vimeo] 1: The web client only works when logged-in. Use --cookies", "logat"),
+    ("[Instagram] x: Requested content is not available, rate-limit reached or login required", "logat"),
     ("unable to download video data: HTTP Error 403: Forbidden", "403"),
     ("Unable to connect to proxy', OSError('Tunnel connection failed: 502 Bad Gateway')", "internet"),
 ])
