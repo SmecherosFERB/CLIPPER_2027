@@ -286,7 +286,8 @@ def _decode_filter(grid: float, dw: int, dh: int, hdr: bool) -> str:
 
 
 STEREO = "aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
-PEAK = "alimiter=limit=0.84:attack=5:release=60:level=disabled"  # -1,5 dB: rezistă la recodarea făcută de platforme
+LIMIT_DB = -2.0  # loc pentru recodarea făcută de platforme
+PEAK = f"alimiter=limit={10 ** (LIMIT_DB / 20):.3f}:attack=5:release=60:level=disabled"
 
 
 def voice_graph(tl: Timeline, clip: Clip, r: Recipe) -> tuple[list[str], str]:
@@ -350,12 +351,30 @@ def audio_graph(tl: Timeline, clip: Clip, r: Recipe, has_audio: bool, music: boo
 def measure_gain(source: Path, tl: Timeline, clip: Clip, r: Recipe) -> float:
     """Cât trebuie ridicată sau coborâtă vocea ca să ajungă la nivelul cerut. O singură corecție pe tot clipul: fără volum care „respiră”."""
     g, cur = voice_graph(tl, clip, r)
-    p = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-f", "lavfi", "-i", "anullsrc=d=0.1", "-ss", f"{clip.start:.3f}",
-                        "-t", f"{clip.end - clip.start + .2:.3f}", "-vn", "-i", str(source), "-filter_complex",
-                        ";".join(g) + f";[{cur}]ebur128=framelog=quiet[o]", "-map", "[o]", "-f", "null", "-"], capture_output=True)
-    m = re.findall(rb"I:\s+(-?[\d.]+) LUFS", p.stderr)
+
+    def measure(tail: str, outs: list[str]) -> bytes:
+        maps = [x for o in outs for x in ("-map", f"[{o}]", "-f", "null", "-")]
+        return subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-f", "lavfi", "-i", "anullsrc=d=0.1", "-ss", f"{clip.start:.3f}",
+                               "-t", f"{clip.end - clip.start + .2:.3f}", "-vn", "-i", str(source), "-filter_complex",
+                               ";".join(g) + f";[{cur}]{tail}", *maps], capture_output=True).stderr
+
+    log = measure("ebur128=framelog=quiet:peak=sample[o]", ["o"])
+    m, top = re.findall(rb"I:\s+(-?[\d.]+) LUFS", log), re.findall(rb"Peak:\s+(-?[\d.]+) dBFS", log)
     level = float(m[-1]) if m else -70
-    return 0.0 if level < -60 else max(-24.0, min(30.0, r.audio.loudness - level))  # sub -60 e liniște: nu amplificăm zgomotul
+    if level < -60:
+        return 0.0  # liniște: nu amplificăm zgomotul
+    want = r.audio.loudness
+    gain = max(-24.0, min(30.0, want - level))
+    if not top or float(top[-1]) + gain <= LIMIT_DB:
+        return gain
+    # vârfurile lovesc limitatorul, care coboară și volumul perceput: încercăm câteva trepte și alegem între ele
+    steps = [0, 1.5, 3, 4.5]
+    log = measure(f"asplit={len(steps)}" + "".join(f"[a{k}]" for k in range(len(steps))) + ";" + ";".join(
+        f"[a{k}]volume={gain + d:.2f}dB,{PEAK},ebur128@t{k}=framelog=quiet[o{k}]" for k, d in enumerate(steps)), [f"o{k}" for k in range(len(steps))])
+    got = sorted((int(k), float(v)) for k, v in re.findall(rb"ebur128@t(\d)[^\[]*?I:\s+(-?[\d.]+) LUFS", log))
+    if len(got) != len(steps):
+        return gain
+    return round(gain + float(np.interp(want, [v for _, v in got], steps)), 2)
 
 
 def look_filter(k: Look) -> str:

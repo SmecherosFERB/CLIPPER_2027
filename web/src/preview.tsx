@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useStore } from "./ui";
 import type { Preview, Recipe } from "./types";
 
 export const RATIO: Record<string, number> = { "9:16": 9 / 16, "4:5": 4 / 5, "1:1": 1, "16:9": 16 / 9 };
@@ -19,6 +20,7 @@ const Grade = ({ id, m }: { id: string; m: string | null }) => m && (
 export function Overlay({ r, title, groups, t, length, W, H, logo }: {
   r: Recipe; title: string; groups: Group[]; t: number; length: number; W: number; H: number; logo?: string;
 }) {
+  const { boot } = useStore(), line = (f: string) => boot.fonts.find((x) => x.name === f)?.line ?? 1.5; // înălțimea rândului ca la randare
   const u = Math.min(H, (W * 16) / 9) / 100;
   const c = r.captions;
   const gi = groups.findIndex((g, i) => {
@@ -34,7 +36,7 @@ export function Overlay({ r, title, groups, t, length, W, H, logo }: {
     <div className="overlay" aria-hidden>
       {c.enabled && g && (
         <div key={gi} className={`cap ${c.pop ? "pop" : ""}`} style={{
-          top: `${(g.y ?? c.y) * 100}%`, fontFamily: `"${c.font}"`, fontSize: c.size * u, color: c.color, letterSpacing: c.spacing * k,
+          top: `${(g.y ?? c.y) * 100}%`, fontFamily: `"${c.font}"`, fontSize: c.size * u, lineHeight: line(c.font), color: c.color, letterSpacing: c.spacing * k,
           textTransform: c.uppercase ? "uppercase" : "none", WebkitTextStroke: stroke ? `${stroke}px ${c.outline}` : undefined,
           textShadow: c.shadow ? `${c.shadow * k}px ${c.shadow * k}px 0 rgba(0,0,0,.45)` : "none",
         }}>
@@ -49,8 +51,9 @@ export function Overlay({ r, title, groups, t, length, W, H, logo }: {
         </div>
       )}
       {showHook && (
-        <div className="hooktitle" style={{ top: `${r.hook.y * 100}%`, fontFamily: `"${r.hook.font}"`, fontSize: r.hook.size * u, color: r.hook.color, textTransform: r.hook.uppercase ? "uppercase" : "none" }}>
-          <span style={{ background: r.hook.box, padding: `${0.18 * r.hook.size * u}px ${16 * k}px` }}>{title}</span>
+        <div className="hooktitle" style={{ top: `${r.hook.y * 100}%`, fontFamily: `"${r.hook.font}"`, fontSize: r.hook.size * u, lineHeight: line(r.hook.font), color: r.hook.color, textTransform: r.hook.uppercase ? "uppercase" : "none" }}>
+          <span style={{ background: r.hook.box, color: "transparent", padding: `${0.18 * r.hook.size * u + 16 * k}px ${16 * k}px` }}>{title}</span>
+          <span className="ink" style={{ padding: `0 ${16 * k}px` }}>{title}</span>
         </div>
       )}
       {r.brand.handle.trim() && <div className="stamp" style={{ top: "92.5%", fontSize: 1.7 * u }}>{r.brand.handle}</div>}

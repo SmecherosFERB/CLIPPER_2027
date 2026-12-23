@@ -222,3 +222,17 @@ def test_censor_words_from_settings():
 def test_one_line_captions_are_shorter():
     from clipper.models import Captions
     assert max_chars(Captions(lines=1), 1080, 1920) < max_chars(Captions(lines=2), 1080, 1920)
+
+
+def test_peaky_voice_still_reaches_the_target(tmp_path):
+    """Pocnituri scurte peste o voce slabă: limitatorul coboară volumul perceput, măsurarea trebuie să compenseze."""
+    f = tmp_path / "p.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "aevalsrc='0.05*sin(2*PI*220*t)+0.7*sin(2*PI*900*t)*lt(mod(t,0.7),0.03)':d=8:s=48000", str(f)], check=True)
+    r, want = Recipe(), -14
+    r.cuts.remove_silence = False
+    c, tl = Clip(id="c", start=0, end=8), Timeline([(0, 8)], 1, 30)
+    gain = render.measure_gain(f, tl, c, r)
+    g, out = render.audio_graph(tl, c, r, True, False, gain)
+    o = tmp_path / "o.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=d=0.1", "-i", str(f), "-filter_complex", g, "-map", f"[{out}]", str(o)], check=True)
+    assert abs(_lufs(o) - want) < 1.2

@@ -169,11 +169,11 @@ fieldset { border: 0; display: grid; gap: 10px; min-width: 0; } legend { margin-
 .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .stage video { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .overlay { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
-.cap { position: absolute; left: 7%; right: 7%; text-align: center; transform: translateY(-50%); line-height: 1.22; paint-order: stroke fill; }
+.cap { position: absolute; left: 7%; right: 7%; text-align: center; transform: translateY(-50%); text-wrap: balance; paint-order: stroke fill; }
 .cap span { position: relative; display: inline-block; white-space: pre; transform-origin: 50% 60%; } .cap span b { position: relative; font-weight: inherit; }
 .cap span i { position: absolute; }
 .cap.pop { animation: pop .09s ease-out; } @keyframes pop { from { transform: translateY(-50%) scale(.82); } }
-.hooktitle { position: absolute; left: 7%; right: 7%; text-align: center; transform: translateY(-50%); line-height: 1.56; text-wrap: balance; }
+.hooktitle { position: absolute; left: 7%; right: 7%; text-align: center; transform: translateY(-50%); text-wrap: balance; } .hooktitle .ink { position: absolute; inset: 0; }
 .hooktitle span { box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .stamp { position: absolute; left: 0; right: 0; text-align: center; font-family: Inter; font-weight: 700; transform: translateY(-50%); text-shadow: 0 0 4px rgba(0, 0, 0, .8); color: #fff; }
 .stamp.left { left: 5%; text-align: left; transform: none; }

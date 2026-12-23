@@ -143,7 +143,7 @@ def _public(s: config.Settings) -> dict:
 def boot():
     s = config.load_settings()
     return dict(version=__version__, settings=_public(s), defaults=Recipe().model_dump(), presets=presets.every(),
-                fonts=[dict(name=n, file=f) for n, (f, _) in FONT_INFO.items()],
+                fonts=[dict(name=n, file=f, line=k) for n, (f, k) in FONT_INFO.items()],
                 library=library(), ai=llm.enabled(s), projects=[summary(p) for p in store.all_projects()])
 
 

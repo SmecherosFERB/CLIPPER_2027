@@ -65,6 +65,6 @@ export interface Settings {
   env_key: boolean; has_cookies: boolean;
 }
 export interface Boot {
-  version: string; settings: Settings; defaults: Recipe; presets: Preset[]; fonts: { name: string; file: string }[]; library: Asset[];
+  version: string; settings: Settings; defaults: Recipe; presets: Preset[]; fonts: { name: string; file: string; line: number }[]; library: Asset[];
   ai: boolean; projects: Summary[];
 }
