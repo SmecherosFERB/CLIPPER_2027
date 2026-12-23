@@ -169,7 +169,14 @@ def versions() -> dict[str, str]:
 
 
 def _size(d: Path) -> int:
-    return sum(f.stat().st_size for f in d.rglob("*") if f.is_file() and not f.is_symlink())
+    total = 0
+    for root, _, names in os.walk(d):
+        for n in names:
+            try:
+                total += os.lstat(os.path.join(root, n)).st_size
+            except OSError:
+                pass  # șters între timp de o randare
+    return total
 
 
 @app.get("/api/storage")

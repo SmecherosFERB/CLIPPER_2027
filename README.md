@@ -2,6 +2,8 @@
 
 Pui un link de YouTube sau un video, primești cele mai bune momente ca clipuri verticale, cu subtitrări, titlu și descriere. Rulează pe calculatorul tău: fără abonament, fără watermark, fără limită de minute.
 
+![Pagina de start: linkul, rețetele și previzualizarea](docs/ecran.webp)
+
 ## Pornire
 
 Ai nevoie de **Python 3.12 - 3.14** și **ffmpeg** (7 sau mai nou, dacă se poate). Imaginea Docker le are pe cele mai noi: ffmpeg 9.1 și Python 3.14.

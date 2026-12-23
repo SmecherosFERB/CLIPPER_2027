@@ -146,13 +146,15 @@ function Card({ p, c, picked, onPick, act }: { p: Project; c: Clip; picked: bool
   const [on, setOn] = useState(false);
   const r = c.render, base = `/api/projects/${p.id}/clips/${c.id}`;
   const aspect = RATIO[mergeRecipe(p.recipe, c).frame.aspect];
+  const codec = mergeRecipe(p.recipe, c).export.codec;
   const why = reasonText(c.reasons);
   const text = [mergeRecipe(p.recipe, c).brand.disclosure, c.title, c.description, c.hashtags.map((h) => `#${h}`).join(" ")].filter(Boolean).join("\n\n");
   const waiting = r.status === "queued" || r.status === "running";
   return (
     <article className={`card ${picked ? "picked" : ""}`}>
       <div className="media" style={{ aspectRatio: Math.max(aspect, 0.5625) }}>
-        {r.file && !waiting ? <video ref={v} src={`${base}/video?v=${r.at}`} poster={`${base}/thumb?v=${r.at}`} preload="none" playsInline loop onPlay={() => setOn(true)} onPause={() => setOn(false)} />
+        {r.file && !waiting ? <video ref={v} src={`${base}/video?v=${r.at}`} poster={`${base}/thumb?v=${r.at}`} preload="none" playsInline loop onPlay={() => setOn(true)}
+              onError={() => { setOn(false); toast(codec === "h264" ? "Clipul nu a putut fi redat. Randează-l din nou." : "Browserul acesta nu redă formatul ales la Export. Fișierul descărcat e bun.", true); }} onPause={() => setOn(false)} />
           : <img src={`${base}/thumb?v=${r.at}`} alt="" loading="lazy" />}
         {r.file && !waiting && <button type="button" className={`playpad ${on ? "on" : ""}`} aria-label={on ? "Pauză" : `Redă ${c.title}`} onClick={() => (on ? v.current!.pause() : v.current!.play())}>{!on && <span><svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor" /></svg></span>}</button>}
         {waiting && <div className="veil"><b>{r.status === "queued" ? "La rând" : `${Math.round(r.progress * 100)}%`}</b><i style={{ width: `${r.progress * 100}%` }} /></div>}
