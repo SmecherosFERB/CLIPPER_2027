@@ -1,0 +1,209 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { clock, get, patch, post } from "./api";
+import { LivePlayer, type PlayerApi } from "./preview";
+import { mergeRecipe, topSignal } from "./project";
+import { type Change, RecipeEditor } from "./recipe";
+import type { Clip, Preview, Project, Section, Word } from "./types";
+import { Icon, reasonText, Score, Text, useStore } from "./ui";
+
+export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onChange: (c: Clip) => void }) {
+  const { toast } = useStore();
+  const [c, setC] = useState(initial);
+  const [plan, setPlan] = useState<Preview | null>(null);
+  const [tab, setTab] = useState<"text" | "look" | "post">("text");
+  const [now, setNow] = useState(initial.start);
+  const [saving, setSaving] = useState(false);
+  const api = useRef<PlayerApi | null>(null);
+  const url = `/api/projects/${p.id}/clips/${c.id}`;
+  const pending = useRef<Partial<Clip>>({}), timer = useRef(0), seq = useRef(0), chain = useRef<Promise<unknown>>(Promise.resolve());
+  const r = mergeRecipe(p.recipe, c);
+  const state = initial.render; // vine live din proiect
+  const waiting = state.status === "queued" || state.status === "running";
+
+  const refresh = useCallback(async () => {
+    const n = ++seq.current;
+    try { const x = await get<Preview>(`${url}/plan`); if (n === seq.current) setPlan(x); } catch (e) { if (n === seq.current) toast((e as Error).message, true); }
+  }, [url, toast]);
+  useEffect(() => { refresh(); }, [refresh]);
+
+  const flush = useCallback(() => {
+    clearTimeout(timer.current);
+    chain.current = chain.current.then(async () => {
+      // luat abia acum: cât așteaptă la rând, modificarea rămâne „în curs” și nu e ștearsă de răspunsul dinainte
+      const body = pending.current;
+      if (!Object.keys(body).length) return;
+      pending.current = {};
+      try {
+        const x = await patch<Clip>(url, body);
+        setC((old) => ({ ...x, ...pending.current, render: old.render }) as Clip);
+        onChange(x);
+        if (body.start !== undefined || body.end !== undefined || body.words || body.overrides) await refresh();
+      } catch (e) { toast((e as Error).message, true); }
+      if (!Object.keys(pending.current).length) setSaving(false);
+    });
+    return chain.current;
+  }, [url, refresh, onChange, toast]);
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+  useEffect(() => () => { flushRef.current(); }, []);
+
+  const edit = (v: Partial<Clip>, wait = 450) => {
+    setC((x) => ({ ...x, ...v }));
+    setSaving(true);
+    pending.current = { ...pending.current, ...v };
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(flush, wait);
+  };
+  const setRecipe: Change = (s, v) => edit({ overrides: { ...c.overrides, [s]: { ...c.overrides[s as Section], ...v } } });
+
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => {
+      if ((e.target as Element).closest("input,textarea,select,button,a,[contenteditable]")) return;
+      if (e.code === "Space") { e.preventDefault(); api.current?.toggle(); }
+    };
+    addEventListener("keydown", f);
+    return () => removeEventListener("keydown", f);
+  }, []);
+  const render = async () => {
+    await flush();
+    try { await post(`/api/projects/${p.id}/render`, { ids: [c.id] }); } catch (e) { toast((e as Error).message, true); }
+  };
+  const fresh = state.status === "done" && !initial.dirty && !saving;
+  const custom = Object.keys(c.overrides).length > 0;
+  return (
+    <div className="editor">
+      <div className="head">
+        <a className="btn quiet" href={`#/p/${p.id}`}><Icon n="back" />Toate clipurile</a>
+        <span className="grow" />
+        <span className="dim" role="status">{saving ? "Salvez" : waiting ? (state.status === "queued" ? "La rând pentru randare" : `Randez ${Math.round(state.progress * 100)}%`) : ""}</span>
+        {fresh ? <a className="btn primary" href={`${url}/video?download=true`}><Icon n="down" />Descarcă clipul</a>
+          : <button type="button" className="btn primary" disabled={waiting} onClick={render}>{state.file ? "Randează din nou" : "Randează clipul"}</button>}
+      </div>
+      <div className="edit-grid">
+        <div className={`monitor a${r.frame.aspect.replace(":", "")}`}>
+          <LivePlayer src={`/api/projects/${p.id}/source${p.source.preview ? "?p=1" : ""}`} start={c.start} end={c.end} plan={plan} r={r} title={c.title} api={api}
+            logo={r.brand.logo ? `/api/library/${r.brand.logo}` : undefined} onTime={(t) => setNow(t)} />
+          <Trim p={p} c={c} now={now} onSeek={(t) => api.current?.seek(t)} onTrim={(start, end) => edit({ start, end }, 150)} length={plan?.length} />
+        </div>
+        <div className="side">
+          <div className="tabs" role="tablist">
+            {([["text", "Text"], ["look", "Aspect"], ["post", "Publicare"]] as const).map(([k, t]) => <button type="button" key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{t}</button>)}
+          </div>
+          {tab === "text" && <Transcript c={c} now={now} onSeek={(t) => api.current?.seek(t)} onWords={(words) => edit({ words })} onBounds={(start, end) => edit({ start, end }, 0)} />}
+          {tab === "look" && <>
+            {custom && <div className="notice"><p>Clipul acesta are setări proprii.</p><button type="button" className="btn" onClick={() => edit({ overrides: {} }, 0)}>Revino la cele comune</button></div>}
+            <RecipeEditor key={custom ? "c" : "d"} r={r} set={setRecipe} skipFind initial="captions" />
+          </>}
+          {tab === "post" && <Post c={c} edit={edit} disclosure={r.brand.disclosure} srt={fresh && c.words.length ? `${url}/srt` : undefined} />}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Post({ c, edit, disclosure, srt }: { c: Clip; edit: (v: Partial<Clip>) => void; disclosure: string; srt?: string }) {
+  const { toast } = useStore();
+  const [tags, setTags] = useState(c.hashtags.map((h) => `#${h}`).join(" "));
+  const why = reasonText(c.reasons);
+  const text = [disclosure, c.title, c.description, tags.trim()].filter(Boolean).join("\n\n");
+  return (
+    <div className="panel">
+      <Text label="Titlu" value={c.title} onChange={(title) => edit({ title })} hint="Apare și pe video, în primele secunde." />
+      <Text label="Descriere" multi={4} value={c.description} onChange={(description) => edit({ description })} placeholder="O propoziție sau o întrebare pentru cei care privesc" />
+      <Text label="Hashtaguri" multi={2} value={tags} onChange={(v) => { setTags(v); edit({ hashtags: v.split(/[\s,]+/).map((x) => x.replace(/^#+/, "")).filter(Boolean) }); }} />
+      <div><button type="button" className="btn" onClick={() => navigator.clipboard.writeText(text).then(() => toast("Text copiat"), () => toast("Browserul nu permite copierea aici.", true))}><Icon n="copy" />Copiază textul postării</button>
+        {srt && <a className="btn quiet" href={srt}><Icon n="down" />Subtitrarea ca SRT</a>}</div>
+      {c.score > 0 && <div className="explain"><span className="label">De ce a fost ales</span><Score big score={c.score} parts={c.parts} />{why.length > 0 && <p>{why.join(". ")}.</p>}
+        <small className="hint">Scorul compară momentele din acest video între ele. Nu garantează vizualizări.</small></div>}
+    </div>
+  );
+}
+
+/** Text care taie video: apasă un cuvânt ca să sari acolo, selectează mai multe ca să le scoți. */
+function Transcript({ c, now, onSeek, onWords, onBounds }: { c: Clip; now: number; onSeek: (t: number) => void; onWords: (w: Word[]) => void; onBounds: (a: number, b: number) => void }) {
+  const [a, setA] = useState<number | null>(null), [b, setB] = useState<number | null>(null);
+  const [typing, setTyping] = useState<string | null>(null);
+  const W = c.words;
+  useEffect(() => { setA(null); setB(null); setTyping(null); }, [c.start, c.end]);
+  const lo = a === null ? -1 : Math.min(a, b ?? a), hi = a === null ? -1 : Math.max(a, b ?? a);
+  const some = a !== null && lo < W.length && hi < W.length;
+  const allCut = some && W.slice(lo, hi + 1).every((w) => w.cut);
+  const cut = () => some && onWords(W.map((w, i) => (i >= lo && i <= hi ? { ...w, cut: !allCut } : w)));
+  const commit = () => {
+    if (typing === null || !some) return;
+    const parts = typing.trim().split(/\s+/).filter(Boolean);
+    setTyping(null);
+    if (!parts.length) return;
+    const old = W.slice(lo, hi + 1), s = old[0].s, e = old[old.length - 1].e, total = parts.join("").length;
+    let t = s;
+    // același număr de cuvinte: păstrăm timpii; altfel îi împărțim după lungime
+    const made = parts.length === old.length ? old.map((w, i) => ({ ...w, t: parts[i] })) : parts.map((x) => { const d = ((e - s) * x.length) / total; const w = { s: +t.toFixed(3), e: +(t + d).toFixed(3), t: x, cut: false }; t += d; return w; });
+    onWords([...W.slice(0, lo), ...made, ...W.slice(hi + 1)]);
+    setB(lo + made.length - 1); setA(lo);
+  };
+  if (!W.length) return <div className="panel"><p className="dim">Nu se vorbește în acest clip, deci nu are subtitrări. Poți schimba capetele de sub video.</p></div>;
+  return (
+    <div className="panel">
+      <div className="wordbar">
+        {typing !== null ? <form className="inline" onSubmit={(e) => { e.preventDefault(); commit(); }}>
+          <input autoFocus aria-label="Text corectat" value={typing} onChange={(e) => setTyping(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setTyping(null)} /><button className="btn primary">Gata</button></form>
+          : some ? <>
+            <button type="button" className="btn" onClick={() => setTyping(W.slice(lo, hi + 1).map((w) => w.t).join(" "))}><Icon n="edit" />Corectează</button>
+            <button type="button" className="btn" onClick={cut}><Icon n={allCut ? "redo" : "cut"} />{allCut ? "Pune la loc" : "Taie din video"}</button>
+            <button type="button" className="btn quiet" disabled={lo === 0} onClick={() => onBounds(Math.max(0, W[lo].s - 0.12), c.end)}>Începe aici</button>
+            <button type="button" className="btn quiet" disabled={hi === W.length - 1} onClick={() => onBounds(c.start, W[hi].e + 0.3)}>Termină aici</button>
+          </> : <p className="dim">Apasă un cuvânt ca să sari la el. Trage peste mai multe ca să le corectezi sau să le tai din video.</p>}
+      </div>
+      <div className="words" onPointerUp={() => { drag.on = false; }} onPointerLeave={() => { drag.on = false; }}>
+        {W.map((w, i) => (
+          <span key={i} role="button" tabIndex={0} className={`${w.cut ? "cut" : ""} ${i >= lo && i <= hi ? "sel" : ""} ${now >= w.s && now < (W[i + 1]?.s ?? w.e) ? "now" : ""}`}
+            onPointerDown={(e) => { e.preventDefault(); const el = e.currentTarget as HTMLElement; el.focus({ preventScroll: true }); if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId); setTyping(null); if (e.shiftKey && a !== null) return setB(i); drag.on = true; setA(i); setB(i); onSeek(w.s); }}
+            onPointerEnter={() => drag.on && setB(i)} onDoubleClick={() => setTyping(w.t)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") { e.preventDefault(); if (i >= lo && i <= hi) setTyping(W.slice(lo, hi + 1).map((x) => x.t).join(" ")); else { setA(i); setB(i); onSeek(w.s); } }
+              if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); if (some) cut(); }
+            }}>{w.t} </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+const drag = { on: false };
+
+function Trim({ p, c, now, onSeek, onTrim, length }: { p: Project; c: Clip; now: number; onSeek: (t: number) => void; onTrim: (a: number, b: number) => void; length?: number }) {
+  const dur = p.source.duration;
+  const [span, setSpan] = useState<[number, number]>([c.start, c.end]);
+  const [win, setWin] = useState<[number, number]>([0, 1]);
+  const box = useRef<HTMLDivElement>(null), grab = useRef<0 | 1 | null>(null);
+  useEffect(() => {
+    setSpan([c.start, c.end]);
+    const pad = Math.max(8, (c.end - c.start) * 0.35);
+    setWin([Math.max(0, c.start - pad), Math.min(dur, c.end + pad)]);
+  }, [c.start, c.end, dur]);
+  const X = (t: number) => ((t - win[0]) / (win[1] - win[0])) * 100;
+  const T = (e: React.PointerEvent) => { const b = box.current!.getBoundingClientRect(); return win[0] + ((e.clientX - b.left) / b.width) * (win[1] - win[0]); };
+  const move = (k: 0 | 1, t: number): [number, number] => (k === 0 ? [Math.min(Math.max(0, t), span[1] - 1), span[1]] : [span[0], Math.max(Math.min(dur, t), span[0] + 1)]);
+  const nudge = (k: 0 | 1, d: number) => { const s = move(k, span[k] + d); setSpan(s); onTrim(...s); };
+  const e = p.curve?.energy ?? [];
+  const i0 = Math.floor((win[0] / dur) * e.length), i1 = Math.ceil((win[1] / dur) * e.length);
+  const pts = e.slice(i0, i1 + 1).map((y, i) => `${X(((i0 + i + 0.5) / e.length) * dur) * 10},${100 - y * 80}`);
+  const handle = (k: 0 | 1) => (
+    <button type="button" className="t-handle" role="slider" aria-label={k ? "Sfârșitul clipului" : "Începutul clipului"} aria-valuenow={Math.round(span[k])} aria-valuemin={0} aria-valuemax={Math.round(dur)} aria-valuetext={clock(span[k], true)} style={{ left: `${X(span[k])}%` }}
+      onPointerDown={(ev) => { grab.current = k; box.current!.setPointerCapture(ev.pointerId); ev.stopPropagation(); }}
+      onKeyDown={(ev) => { const d = { ArrowLeft: -0.1, ArrowRight: 0.1 }[ev.key]; if (d) { ev.preventDefault(); nudge(k, ev.shiftKey ? d * 10 : d); } }} />
+  );
+  return (
+    <div className="trim">
+      <div className="t-box" ref={box} onPointerDown={(ev) => { if (grab.current === null) onSeek(T(ev)); }}
+        onPointerMove={(ev) => { if (grab.current !== null) { const s = move(grab.current, T(ev)); setSpan(s); } }}
+        onPointerCancel={() => { grab.current = null; setSpan([c.start, c.end]); }}
+        onPointerUp={() => { if (grab.current !== null) { grab.current = null; onTrim(...span); } }}>
+        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden>{pts.length > 1 && <path d={`M${pts[0].split(",")[0]},100 L${pts.join(" L")} L${pts[pts.length - 1].split(",")[0]},100Z`} />}</svg>
+        <span className="t-keep" style={{ left: `${X(span[0])}%`, width: `${X(span[1]) - X(span[0])}%`, "--c": `var(--${topSignal(c)})` } as React.CSSProperties} />
+        <span className="t-now" style={{ left: `${Math.min(100, Math.max(0, X(now)))}%` }} />
+        {handle(0)}{handle(1)}
+      </div>
+      <div className="t-foot"><time>{clock(span[0], true)}</time><span className="dim">{clock(span[1] - span[0], true)}{length && Math.abs(length - (c.end - c.start)) > 0.4 ? ` din sursă, ${clock(length, true)} după tăieturi` : ""}</span><time>{clock(span[1], true)}</time></div>
+    </div>
+  );
+}

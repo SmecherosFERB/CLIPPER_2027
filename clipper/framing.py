@@ -1,0 +1,452 @@
+"""Cadraj inteligent: găsește fețele, vorbitorul și tăieturile, apoi face un plan de decupaj.
+
+Planul e un JSON simplu, folosit identic de randare și de previzualizarea din browser:
+  shots: [{s, e, layout, panels: [{dst:[x,y,w,h], path:[[t,x,y,w,h], ...]}]}]
+Coordonatele sunt normalizate 0..1; `path` e în cadrul sursei, `dst` în cadrul clipului. Timpul e relativ la clip.
+"""
+from __future__ import annotations
+
+import functools
+import json
+import math
+import subprocess
+from pathlib import Path
+
+import numpy as np
+
+from .config import ASSETS
+from .media import Cancelled
+from .models import Frame
+
+ASPECT = {"9:16": 9 / 16, "4:5": 4 / 5, "1:1": 1.0, "16:9": 16 / 9}
+DET_W = 640
+MODEL = ASSETS / "models" / "face_yunet.onnx"
+
+
+def output_size(fr: Frame) -> tuple[int, int]:
+    a, s = ASPECT[fr.aspect], fr.height
+    w, h = (s, s / a) if a <= 1 else (s * a, s)
+    return int(round(w / 2) * 2), int(round(h / 2) * 2)
+
+
+# -- analiză -----------------------------------------------------------------
+
+
+def analyze(src: Path, start: float, end: float, w: int, h: int, fps: float, cancel=None) -> dict:
+    """Un singur parcurs la rezoluție mică: tăieturi de cadru la nivel de cadru + fețe de ~6 ori pe secundă."""
+    import cv2
+    dw = min(DET_W, w)
+    dh = int(round(dw * h / w / 2) * 2)
+    dw = dw // 2 * 2
+    rate = min(30.0, fps)
+    p = subprocess.Popen(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}",
+                          "-i", str(src), "-map", "0:v:0", "-an", "-vf", f"fps={rate},scale={dw}:{dh}:flags=bilinear,format=bgr24",
+                          "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    det = cv2.FaceDetectorYN.create(str(MODEL), "", (dw, dh), 0.72, 0.3, 50)
+    step = max(1, round(rate / 6))
+    faces, cuts = [], []
+    prev_small = prev_hist = None
+    pending = None  # fețele cadrului anterior, pentru mișcarea buzelor
+    diffs: list[float] = []
+    motion = np.zeros((9, 16), np.float32)
+    i = 0
+    try:
+        while True:
+            b = p.stdout.read(dw * dh * 3)
+            if len(b) < dw * dh * 3:
+                break
+            if cancel is not None and cancel.is_set():
+                raise Cancelled()
+            f = np.frombuffer(b, np.uint8).reshape(dh, dw, 3)
+            t = i / rate
+            small = cv2.resize(f, (48, 27), interpolation=cv2.INTER_AREA)
+            hist = cv2.calcHist([small], [0, 1, 2], None, [6, 6, 6], [0, 256] * 3)
+            cv2.normalize(hist, hist, 1, 0, cv2.NORM_L1)
+            is_cut = False
+            if prev_small is not None:
+                d = float(np.abs(small.astype(np.int16) - prev_small.astype(np.int16)).mean())
+                hd = 1 - float(np.minimum(hist, prev_hist).sum())
+                base = float(np.median(diffs[-20:])) if len(diffs) >= 3 else 2.0
+                is_cut = (d > 22 and hd > .3 and d > 3 * base + 6) or (d > 12 and hd > .55 and d > 4 * base + 4)
+                if is_cut and (not cuts or t - cuts[-1] > .25) and t > .1:
+                    cuts.append(round(t, 4))
+                    diffs.clear()
+                else:
+                    diffs.append(d)
+                    g = cv2.resize(cv2.absdiff(small, prev_small).max(2), (16, 9), interpolation=cv2.INTER_AREA)
+                    motion += g
+            if pending and not is_cut:
+                g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
+                for face, patch in pending:
+                    q = _mouth(g, face["m"])
+                    if q is not None and patch is not None:
+                        face["mv"] = round(float(np.abs((q - q.mean()) - (patch - patch.mean())).mean()), 2)
+            pending = None
+            if i % step == 0 or is_cut:
+                _, res = det.detect(f)
+                row = []
+                g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) if res is not None else None
+                for r in res if res is not None else []:
+                    x, y, fw, fh = r[:4]
+                    m = (float((r[10] + r[12]) / 2), float((r[11] + r[13]) / 2), float(fw))
+                    row.append(dict(x=round(float((x + fw / 2) / dw), 4), y=round(float((y + fh / 2) / dh), 4),
+                                    w=round(float(fw / dw), 4), h=round(float(fh / dh), 4), mv=0.0, m=m))
+                pending = [(o, _mouth(g, o["m"])) for o in row]
+                faces.append([round(t, 4), row])
+            prev_small, prev_hist = small, hist
+            i += 1
+    finally:
+        p.kill()
+        p.wait()
+    for _, row in faces:
+        for o in row:
+            o.pop("m", None)
+    motion /= max(1, i)
+    return dict(duration=round(end - start, 3), cuts=cuts, faces=faces, motion=[[round(float(v), 2) for v in r] for r in motion])
+
+
+def _mouth(gray, m):
+    import cv2
+    x, y, fw = m
+    r = fw * .28
+    a, b, c, d = int(x - r), int(x + r), int(y - r * .7), int(y + r * .9)
+    a, c = max(0, a), max(0, c)
+    p = gray[c:d, a:b]
+    if p.shape[0] < 4 or p.shape[1] < 4:
+        return None
+    return cv2.resize(p, (24, 18), interpolation=cv2.INTER_AREA).astype(np.float32)
+
+
+def cached(folder: Path, src: Path, start: float, end: float, w: int, h: int, fps: float, cancel=None) -> dict:
+    folder.mkdir(exist_ok=True)
+    f = folder / f"faces_{int(start * 1000)}_{int(end * 1000)}.json"
+    if f.exists():
+        try:
+            return json.loads(f.read_text())
+        except ValueError:
+            pass
+    d = analyze(src, start, end, w, h, fps, cancel)
+    tmp = f.with_suffix(f".{id(d)}.tmp")
+    tmp.write_text(json.dumps(d))
+    tmp.replace(f)
+    return d
+
+
+# -- planificare -------------------------------------------------------------
+
+
+class Track:
+    def __init__(self, t, o):
+        self.t, self.o = [t], [o]
+
+    def add(self, t, o):
+        self.t.append(t)
+        self.o.append(o)
+
+    @functools.cached_property
+    def a(self):
+        return np.array([[o["x"], o["y"], o["w"], o["h"], o["mv"]] for o in self.o], np.float32)
+
+    @property
+    def x(self):
+        return float(np.median(self.a[:, 0]))
+
+    @property
+    def y(self):
+        return float(np.median(self.a[:, 1]))
+
+    @property
+    def h(self):
+        return float(np.median(self.a[:, 3]))
+
+    @property
+    def w(self):
+        return float(np.median(self.a[:, 2]))
+
+
+def tracks(faces: list) -> list[Track]:
+    out: list[Track] = []
+    for t, row in faces:
+        free = list(out)
+        for o in sorted(row, key=lambda o: -o["w"]):
+            best, bd = None, 1e9
+            for tr in free:
+                q = tr.o[-1]
+                d = math.hypot((q["x"] - o["x"]), (q["y"] - o["y"]) * .7) / max(o["w"], q["w"], 1e-3)
+                if d < 1.6 and t - tr.t[-1] < 1.6 and .5 < o["w"] / max(q["w"], 1e-3) < 2 and d < bd:
+                    best, bd = tr, d
+            if best:
+                best.add(t, o)
+                free.remove(best)
+            else:
+                out.append(Track(t, o))
+    if not out or not faces:
+        return []
+    n = len(faces)
+    keep = [t for t in out if len(t.t) >= max(2 if n > 3 else 1, .3 * n)]
+    if not keep:
+        return []
+    big = max(t.h for t in keep)
+    keep = [t for t in keep if t.h >= .38 * big]  # ignoră publicul și fețele din fundal
+    return sorted(keep, key=lambda t: -(t.h * len(t.t) / n))
+
+
+def build(an: dict, fr: Frame, sw: int, sh: int, genre: str = "talk", beats: list[float] | None = None) -> dict:
+    """Din analiză + setări la planul final."""
+    dur = an["duration"]
+    src_a, out_a = sw / sh, ASPECT[fr.aspect]
+    edges = [0.0, *[c for c in an["cuts"] if .2 < c < dur - .1], dur]
+    spans = [(a, b) for a, b in zip(edges, edges[1:]) if b - a > .01]
+    cam = _facecam(an, spans) if fr.layout in ("auto", "stack") else None
+    shots = []
+    for a, b in spans:
+        rows = [(t, r) for t, r in an["faces"] if a - 1e-3 <= t < b - 1e-3]
+        tr = tracks(rows)
+        shots.append(dict(s=round(a, 4), e=round(b, 4), **_shot(fr, tr, a, b, src_a, out_a, cam, genre, an)))
+    zooms = []
+    if fr.punch > 0 and beats:
+        pts = [0.0, *[x for x in beats if 0 < x < dur], dur]
+        zooms = [[round(a, 3), round(b, 3), round(1 + fr.punch, 3)] for k, (a, b) in enumerate(zip(pts, pts[1:])) if k % 2 and b - a > .4]
+    return dict(duration=dur, aspect=out_a, background=fr.background, background_color=fr.background_color, shots=shots, zooms=zooms)
+
+
+def _facecam(an: dict, spans) -> tuple | None:
+    """O față mică, nemișcată, lipită de o margine pe tot clipul = camera unui streamer."""
+    det = [o for _, row in an["faces"] for o in row]
+    n = len(an["faces"])
+    if n < 4:
+        return None
+    bins: dict = {}
+    for o in det:
+        bins.setdefault((round(o["x"] * 8), round(o["y"] * 6)), []).append(o)
+    best = max(bins.values(), key=len, default=[])
+    if len(best) < .5 * n:
+        return None
+    x, y, w, h = (float(np.median([o[k] for o in best])) for k in "xywh")
+    if h > .24 or h < .035 or (.33 < x < .67) or (.35 < y < .6 and .2 < x < .8):
+        return None
+    others = [o for o in det if o["h"] > 1.3 * h and abs(o["x"] - x) > .15]
+    if len(others) > .25 * n:
+        return None
+    return x, y, w, h
+
+
+def _rect(cx: float, cy: float, w: float, h: float) -> list[float]:
+    """Dreptunghi centrat, împins înapoi în cadru."""
+    w, h = min(1.0, w), min(1.0, h)
+    return [round(min(max(0, cx - w / 2), 1 - w), 5), round(min(max(0, cy - h / 2), 1 - h), 5), round(w, 5), round(h, 5)]
+
+
+def _crop(src_a: float, a: float, zoom: float = 1.0) -> tuple[float, float]:
+    """Cel mai mare decupaj cu raportul `a` care încape în sursă (în unități normalizate)."""
+    w, h = (a / src_a, 1.0) if a < src_a else (1.0, src_a / a)
+    return w / zoom, h / zoom
+
+
+def _still(rect, a):
+    return [[round(a, 4), *rect]]
+
+
+def _shot(fr: Frame, tr: list[Track], a: float, b: float, src_a: float, out_a: float, cam, genre: str, an: dict) -> dict:
+    mode = fr.layout
+    full = [0, 0, 1, 1]
+    cw, ch = _crop(src_a, out_a, fr.zoom)
+
+    def center(cx=.5, cy=.5):
+        return dict(layout="fill", panels=[dict(dst=full, path=_still(_rect(cx, cy, cw, ch), a))])
+
+    if mode == "manual":
+        return center(fr.focus_x, fr.focus_y)
+    if mode == "center":
+        return center()
+    if mode == "fit" or (mode == "auto" and src_a / out_a < 1.02 and src_a / out_a > .98):
+        return _fit(fr, a, src_a, out_a)
+    if cam and (mode == "stack" or genre == "gaming" or cam[3] < .2):
+        return _stack(fr, cam, a, src_a, out_a, an)
+    if mode == "stack":
+        if tr:
+            t = tr[0]
+            return _stack(fr, (t.x, t.y, t.w, t.h), a, src_a, out_a, an)
+        mode = "auto"
+    if not tr:
+        if fr.empty == "blur" and genre not in ("gaming", "sport"):
+            return _fit(fr, a, src_a, out_a)
+        return center(_busy_x(an, cw))
+    # toți cei importanți încap în același decupaj?
+    if mode in ("auto", "follow"):
+        x0 = min(t.x - t.w * .9 for t in tr[:3])
+        x1 = max(t.x + t.w * .9 for t in tr[:3])
+        if len(tr) > 1 and x1 - x0 <= cw:
+            y = float(np.mean([t.y for t in tr[:3]]))
+            return center((x0 + x1) / 2, y + ch * .08)
+    if len(tr) >= 2 and mode in ("auto", "split") and out_a < 1.3:
+        l, r = sorted(tr[:2], key=lambda t: t.x)
+        if mode == "split" or min(l.h, r.h) / max(l.h, r.h) > .5:
+            panels = []
+            for k, t in enumerate((l, r)):
+                pw, ph = _crop(src_a, out_a * 2)
+                # apropiem cât să avem fețe de mărime bună, dar fără să tăiem capul
+                z = min(2.2, max(1.0, .30 / max(t.h, .02) * ph)) if t.h < .30 * ph else 1.0
+                pw, ph = pw / z, ph / z
+                gap_x = abs(l.x - r.x)
+                if pw > gap_x * 1.6:  # nu vrem ca vecinul să apară în ambele jumătăți
+                    k2 = max(gap_x * 1.6 / pw, .45)
+                    pw, ph = pw * k2, ph * k2
+                path = _path(t, a, b, pw, ph, .06)
+                panels.append(dict(dst=[0, k / 2, 1, .5], path=path))
+            return dict(layout="split", panels=panels)
+    main = tr[0]
+    if len(tr) > 1:
+        return dict(layout="follow", panels=[dict(dst=full, path=_speaker_path(tr, a, b, cw, ch))])
+    return dict(layout="follow", panels=[dict(dst=full, path=_path(main, a, b, cw, ch, .08))])
+
+
+def _fit(fr: Frame, a: float, src_a: float, out_a: float) -> dict:
+    z = fr.zoom
+    if src_a >= out_a:  # benzi sus-jos
+        h = min(1.0, out_a / src_a * z)
+        w_src = min(1.0, 1 / z) if h < 1 else out_a / src_a
+        rect = _rect(.5, .5, w_src, 1.0)
+        dst = [0, round((1 - h) / 2, 5), 1, round(h, 5)]
+    else:
+        w = min(1.0, src_a / out_a * z)
+        h_src = min(1.0, 1 / z) if w < 1 else src_a / out_a
+        rect = _rect(.5, .5, 1.0, h_src)
+        dst = [round((1 - w) / 2, 5), 0, round(w, 5), 1]
+    return dict(layout="fit", panels=[dict(dst=dst, path=_still(rect, a))])
+
+
+def _stack(fr: Frame, cam: tuple, a: float, src_a: float, out_a: float, an: dict) -> dict:
+    x, y, w, h = cam
+    k = fr.cam_share
+    # camera: decupaj în jurul feței, cu raportul panoului de sus
+    pa = out_a / k
+    ph = min(1.0, h * 2.3)
+    pw = ph * pa / src_a
+    if pw > .5:
+        pw, ph = .5, .5 * src_a / pa
+    top = _rect(x, y + h * .1, pw, ph)
+    ga = out_a / (1 - k)
+    gw, gh = _crop(src_a, ga, fr.zoom)
+    # jocul: centrul ecranului, ferit de zona camerei
+    gx = .5
+    if fr.layout == "stack" and abs(fr.focus_x - .5) > .01:
+        gx = fr.focus_x
+    return dict(layout="stack", panels=[dict(dst=[0, 0, 1, round(k, 4)], path=_still(top, a)),
+                                        dict(dst=[0, round(k, 4), 1, round(1 - k, 4)], path=_still(_rect(gx, .5, gw, gh), a))])
+
+
+def _busy_x(an: dict, cw: float) -> float:
+    """Fără fețe: decupăm unde e mișcarea."""
+    m = np.array(an["motion"], np.float32).sum(0)
+    if m.sum() < 1:
+        return .5
+    n = len(m)
+    k = max(1, round(cw * n))
+    sums = np.convolve(m, np.ones(k), "valid")
+    i = int(sums.argmax())
+    mid = (n - k) // 2
+    if sums[i] < 1.25 * sums[mid]:
+        return .5
+    return (i + k / 2) / n
+
+
+STEP = .1
+
+
+def _grid(a: float, b: float) -> np.ndarray:
+    return np.arange(a, max(b, a + STEP) + STEP / 2, STEP)
+
+
+def _soft(x: np.ndarray, sigma: float) -> np.ndarray:
+    r = int(3 * sigma / STEP)
+    if r < 1 or len(x) < 3:
+        return x
+    k = np.exp(-.5 * (np.arange(-r, r + 1) * STEP / sigma) ** 2)
+    return np.convolve(np.pad(x, r, mode="edge"), k / k.sum(), "valid")
+
+
+def _camera(x: np.ndarray, dead: float, sigma: float = .55) -> np.ndarray:
+    """Ca un operator bun: stă pe loc până când subiectul iese din zona liberă, apoi îl urmează lin."""
+    if float(np.ptp(x)) <= 2 * dead:
+        return np.full_like(x, (float(x.max()) + float(x.min())) / 2)
+    y = np.empty_like(x)
+    c = float(np.median(x[:10]))
+    for i, v in enumerate(x):
+        if v > c + dead:
+            c = v - dead
+        elif v < c - dead:
+            c = v + dead
+        y[i] = c
+    return _soft(y, sigma)
+
+
+def _simplify(ts, xs, ys, w, h) -> list:
+    out = []
+    n = len(ts)
+    for i in range(n):
+        r = _rect(float(xs[i]), float(ys[i]), w, h)
+        if 0 < i < n - 1 and out and r == out[-1][1:]:
+            nx = _rect(float(xs[i + 1]), float(ys[i + 1]), w, h)
+            if nx == r:
+                continue
+        out.append([round(float(ts[i]), 3), *r])
+    return out if any(o[1:] != out[0][1:] for o in out) else out[:1]
+
+
+def _path(t: Track, a: float, b: float, w: float, h: float, lift: float) -> list:
+    g = _grid(a, b)
+    tt = np.array(t.t)
+    x = _camera(_soft(np.interp(g, tt, t.a[:, 0]), .25), .10 * w)
+    y = _camera(_soft(np.interp(g, tt, t.a[:, 1]), .25), .12 * h) + h * lift  # ochii în treimea de sus
+    return _simplify(g, x, y, w, h)
+
+
+def _speaker_path(tr: list[Track], a: float, b: float, w: float, h: float) -> list:
+    """Mai multe persoane: tăiem pe cine vorbește (mișcarea buzelor), cu minimum 1,6 s pe fiecare."""
+    g = _grid(a, b)
+    act = []
+    for t in tr:
+        v = np.interp(g, t.t, t.a[:, 4])
+        seen = np.interp(g, t.t, np.ones(len(t.t)), left=0, right=0)
+        act.append(_soft(v * seen, .5) * (1 + .15 * (t is tr[0])))
+    act = np.array(act)
+    cur, since, who = int(act[:, :8].sum(1).argmax()), 0.0, []
+    for i in range(len(g)):
+        best = int(act[:, i].argmax())
+        if best != cur and act[best, i] > 1.35 * act[cur, i] + .4 and g[i] - since >= 1.6:
+            cur, since = best, g[i]
+        who.append(cur)
+    out = []
+    i = 0
+    while i < len(g):
+        j = i
+        while j < len(g) and who[j] == who[i]:
+            j += 1
+        seg = _path(tr[who[i]], float(g[i]), float(g[j - 1]), w, h, .08)
+        end = float(g[j - 1])
+        if len(seg) == 1 and j < len(g):
+            seg.append([round(end, 3), *seg[0][1:]])
+        if out:
+            seg[0][0] = round(out[-1][0] + .001, 3)  # salt, nu panoramare
+        out += seg
+        i = j
+    return out
+
+
+def at(path: list, t: float) -> tuple[float, float, float, float]:
+    """Dreptunghiul la momentul t (interpolare liniară)."""
+    if len(path) == 1 or t <= path[0][0]:
+        return tuple(path[0][1:])
+    if t >= path[-1][0]:
+        return tuple(path[-1][1:])
+    lo, hi = 0, len(path) - 1
+    while hi - lo > 1:
+        m = (lo + hi) // 2
+        if path[m][0] <= t:
+            lo = m
+        else:
+            hi = m
+    p, q = path[lo], path[hi]
+    k = (t - p[0]) / max(1e-6, q[0] - p[0])
+    return tuple(p[i] + (q[i] - p[i]) * k for i in range(1, 5))

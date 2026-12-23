@@ -1,0 +1,489 @@
+"""Algoritmul de selecție.
+
+1. Împarte transcrierea în propoziții și generează toate ferestrele care încep și se termină la o propoziție.
+2. Notează fiecare fereastră pe 5 criterii: cârlig, coerență, valoare, energie, audiență.
+3. Alege cele mai bune fără suprapuneri, penalizând clipurile care spun același lucru.
+Fără vorbire (gaming, sport), ferestrele se construiesc în jurul vârfurilor de energie.
+"""
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from . import lexicon as lx
+from .models import Find
+from .signals import HOP, rank01
+
+PARTS = ("hook", "flow", "value", "energy", "audience")
+GENRES = {  # ponderi de bază pe tip de conținut
+    "talk": dict(hook=.30, flow=.22, value=.22, energy=.14, audience=.22),
+    "tutorial": dict(hook=.24, flow=.26, value=.34, energy=.06, audience=.20),
+    "comedy": dict(hook=.18, flow=.18, value=.06, energy=.40, audience=.28),
+    "story": dict(hook=.28, flow=.32, value=.16, energy=.16, audience=.20),
+    "gaming": dict(hook=.10, flow=.08, value=.04, energy=.52, audience=.36),
+    "sport": dict(hook=.06, flow=.06, value=.02, energy=.58, audience=.38),
+}
+
+
+@dataclass
+class Sentence:
+    a: int  # primul cuvânt
+    b: int  # după ultimul cuvânt
+    s: float
+    e: float
+    text: str
+    closed: bool  # se termină cu punctuație sau pauză clară
+
+
+@dataclass
+class Cand:
+    start: float
+    end: float
+    parts: dict = field(default_factory=dict)
+    reasons: list = field(default_factory=list)
+    score: float = 0.0
+    vec: Counter = field(default_factory=Counter)
+    i: int = -1
+    j: int = -1
+    title: str = ""
+    ai: dict | None = None
+
+
+def sentences(words: list[list]) -> list[Sentence]:
+    if not words:
+        return []
+    punct = sum(w[2][-1:] in ".?!…" for w in words) / len(words)
+    gap_end = 0.8 if punct > 0.03 else 0.45  # fără punctuație (subtitrări automate) ne bazăm pe pauze
+    out: list[Sentence] = []
+
+    def emit(a, b, closed):
+        if b - a > 34 and words[b - 1][1] - words[a][0] > 14:  # prea lungă: rupem la cea mai mare pauză din mijloc
+            lo, hi = a + (b - a) // 4, b - (b - a) // 4
+            k = max(range(lo, hi), key=lambda x: words[x][0] - words[x - 1][1] + (0.25 if words[x - 1][2][-1:] in ",;:" else 0))
+            gap = words[k][0] - words[k - 1][1]
+            emit(a, k, gap > 0.3)
+            emit(k, b, closed)
+            return
+        out.append(Sentence(a, b, words[a][0], words[b - 1][1], " ".join(w[2] for w in words[a:b]), closed))
+
+    a = 0
+    for i, w in enumerate(words):
+        nxt = words[i + 1][0] if i + 1 < len(words) else math.inf
+        stop = w[2].rstrip("\"'”’)")[-1:] in (".", "?", "!", "…") and not re.fullmatch(r"(?:\w\.)+|\d+\.|(?:mr|dr|ms|mrs|st|nr|dl|dna)\.", w[2], re.I)
+        if stop or nxt - w[1] >= gap_end:
+            emit(a, i + 1, True)
+            a = i + 1
+    if a < len(words):
+        emit(a, len(words), True)
+    return out
+
+
+def hook_score(text: str) -> tuple[float, list[str]]:
+    """Cât de repede prinde deschiderea. `text` = primele ~4-5 secunde."""
+    found = [(w, r) for rx, w, r in lx.HOOKS.values() if rx.search(text)]
+    if lx.QUESTION.search(text):
+        found.append((.8, "question"))
+    if lx.NUMBER.search(text):
+        found.append((.45, "number"))
+    found.sort(reverse=True)
+    miss = 1.0
+    for k, (w, _) in enumerate(found[:4]):
+        miss *= 1 - w * (0.75 if k == 0 else 0.4)
+    s = 0.22 + 0.78 * (1 - miss)
+    if lx.WEAK.match(text):
+        s -= .22
+    elif lx.DANGLING.match(text):
+        s -= .10
+    fill = sum(lx.is_filler(w) for w in text.split())
+    s -= .08 * fill
+    return min(1, max(0, s)), [r for w, r in found if w >= .45][:2]
+
+
+def _idf(sents: list[Sentence]) -> tuple[list[Counter], dict]:
+    bags = [Counter(lx.tokens(s.text)) for s in sents]
+    df = Counter(t for b in bags for t in b)
+    n = max(1, len(bags))
+    return bags, {t: math.log(1 + n / c) for t, c in df.items()}
+
+
+def _cos(a: Counter, b: Counter, idf: dict) -> float:
+    if not a or not b:
+        return 0.0
+    num = sum(a[t] * b[t] * idf.get(t, 1) ** 2 for t in a.keys() & b.keys())
+    if not num:
+        return 0.0
+    na = math.sqrt(sum((v * idf.get(t, 1)) ** 2 for t, v in a.items()))
+    nb = math.sqrt(sum((v * idf.get(t, 1)) ** 2 for t, v in b.items()))
+    return num / (na * nb)
+
+
+def _stem(w: str) -> str:
+    return w if len(w) < 5 else w[:max(4, len(w) - 2)]
+
+
+def _win(cum: np.ndarray, s: float, e: float) -> float:
+    a = min(len(cum) - 2, max(0, int(s / HOP)))
+    b = min(len(cum) - 1, max(a + 1, int(math.ceil(e / HOP))))
+    return float((cum[b] - cum[a]) / (b - a))
+
+
+class Finder:
+    def __init__(self, words: list[list], duration: float, energy: np.ndarray, react: np.ndarray | None,
+                 heat: np.ndarray | None, cuts: list[float], find: Find, chapters: list | None = None):
+        self.words, self.duration, self.find = words, duration, find
+        self.energy, self.react, self.heat, self.cuts = energy, react, heat, cuts
+        self.chapters = [c[0] for c in chapters or [] if c[0] > 0]
+        self.sents = sentences(words)
+        spoken = sum(w[1] - w[0] for w in words)
+        self.talk = spoken > 0.18 * duration and len(self.sents) >= 4
+        self.genre = find.genre if find.genre != "auto" else ("talk" if self.talk else "gaming")
+        self.lo = max(0.0, find.range_start)
+        self.hi = min(duration, find.range_end) if find.range_end > find.range_start else duration
+
+    # -- generare ------------------------------------------------------------
+
+    def candidates(self) -> list[Cand]:
+        c = self._speech() if self.talk else []
+        if not self.talk or self.genre in ("gaming", "sport"):
+            c += self._peaks()
+        if not c:
+            c = self._fallback()
+        return c
+
+    def _speech(self) -> list[Cand]:
+        S, f = self.sents, self.find
+        out = []
+        for i, s in enumerate(S):
+            if s.s < self.lo or (s.b - s.a) < 2:
+                continue
+            for j in range(i, len(S)):
+                d = S[j].e - s.s
+                if d > f.max_len or S[j].e > self.hi:
+                    break
+                if j > i and S[j].s - S[j - 1].e > 12:  # o pauză lungă înseamnă altă secvență
+                    break
+                if d >= f.min_len:
+                    out.append(Cand(s.s, S[j].e, i=i, j=j))
+        return out
+
+    def _peaks(self) -> list[Cand]:
+        f = self.find
+        sig = self.energy.copy()
+        if self.heat is not None:
+            sig = 0.6 * sig + 0.4 * rank01(self.heat)
+        target = f.min_len + 0.35 * (f.max_len - f.min_len)
+        out = []
+        order = np.argsort(-sig)
+        used = np.zeros(len(sig), bool)
+        for k in order[: max(200, len(sig) // 4)]:
+            t = (k + .5) * HOP
+            if used[k] or not self.lo <= t <= self.hi:
+                continue
+            used[max(0, k - int(4 / HOP)): k + int(4 / HOP)] = True
+            for frac in (.45, .62):  # vârful cade după mijloc: e nevoie de context înainte
+                s = min(max(self.lo, t - target * frac), max(self.lo, self.hi - target))
+                e = min(self.hi, s + target)
+                s, e = self._snap(s, e, t)
+                if e - s >= min(f.min_len, self.hi - self.lo) - .5:
+                    out.append(Cand(s, e))
+        return out
+
+    def _snap(self, s: float, e: float, peak: float) -> tuple[float, float]:
+        """Mută capetele pe o tăietură de cadru apropiată, fără să iasă din limite sau să taie un cuvânt."""
+        for c in self.cuts:
+            if abs(c - s) < 2 and c < peak - 1 and self.find.min_len <= e - c <= self.find.max_len:
+                s = c + .04
+                break
+        for c in self.cuts:
+            if abs(c - e) < 2 and c > peak + 1 and self.find.min_len <= c - s <= self.find.max_len:
+                e = c - .04
+                break
+        for w in self.words:
+            if w[0] < s < w[1]:
+                s = max(0, w[0] - .05)
+            if w[0] < e < w[1]:
+                e = min(self.duration, w[1] + .1)
+        return s, e
+
+    def _fallback(self) -> list[Cand]:
+        f, out, t = self.find, [], self.lo
+        size = min(max(f.min_len, (f.min_len + f.max_len) / 2), self.hi - self.lo)
+        while t + size <= self.hi + .01 and size > 1:
+            out.append(Cand(t, t + size))
+            t += max(1, size / 2)
+        return out
+
+    # -- notare --------------------------------------------------------------
+
+    def score(self, cands: list[Cand]) -> list[Cand]:
+        if not cands:
+            return []
+        bags, idf = _idf(self.sents)
+        cum_e = np.concatenate([[0], np.cumsum(self.energy)])
+        hr = rank01(self.heat) if self.heat is not None else None
+        cum_h = np.concatenate([[0], np.cumsum(hr)]) if hr is not None else None
+        S = self.sents
+        openers = {}
+        cw = {k: getattr(self.find.weights, k) for k in PARTS}
+        base = GENRES[self.genre]
+        w = {k: base[k] * cw[k] for k in PARTS}
+        if cum_h is None:
+            w["audience"] = 0.0
+        if not self.talk:
+            w["value"] = 0.0
+        total = sum(w.values()) or 1.0
+        if sum(w.values()) == 0:
+            w = {k: 1.0 for k in PARTS}
+            total = len(PARTS)
+        q = {_stem(t) for t in lx.tokens(self.find.query)}
+
+        # densitatea de informație, ca percentile între ferestre
+        dens = np.zeros(len(cands), np.float32)
+        for n, c in enumerate(cands):
+            if c.i < 0:
+                continue
+            c.vec = sum_bags(bags, c.i, c.j)
+            rare = sum(sorted((idf[t] for t in c.vec), reverse=True)[:40])
+            dens[n] = rare / math.sqrt(max(5, c.end - c.start))
+        dr = rank01(dens)
+
+        for n, c in enumerate(cands):
+            c.reasons = []
+            p = {}
+            dur = c.end - c.start
+            if c.i >= 0:
+                if c.i not in openers:
+                    openers[c.i] = hook_score(self._opening(c.start))
+                h, why = openers[c.i]
+                c.reasons += why
+                e3 = _win(cum_e, c.start, c.start + 3)
+                p["hook"] = .8 * h + .2 * e3
+                p["flow"], r = self._flow(c, bags, idf)
+                c.reasons += r
+                text = " ".join(S[k].text for k in range(c.i, c.j + 1))
+                per_min = 60 / dur
+                adv = min(1, len(lx.ADVICE.findall(text)) * per_min / 8)
+                emo = min(1, len(lx.EMOTION.findall(text)) * per_min / 5)
+                num = min(1, len(lx.NUMBER.findall(text)) * per_min / 6)
+                p["value"] = min(1, .5 * float(dr[n]) + .22 * adv + .2 * emo + .12 * num)
+                if p["value"] > .72:
+                    c.reasons.append("dense")
+                if emo > .6:
+                    c.reasons.append("emotion")
+            else:
+                p["hook"] = _win(cum_e, c.start, c.start + 3)
+                p["flow"] = .6
+                p["value"] = .5
+            a, b = int(c.start / HOP), max(int(c.start / HOP) + 1, int(math.ceil(c.end / HOP)))
+            seg = self.energy[a:b]
+            peak = float(np.sort(seg)[-max(1, len(seg) // 6):].mean()) if len(seg) else 0
+            p["energy"] = .45 * _win(cum_e, c.start, c.end) + .55 * peak
+            if self.react is not None and len(self.react[a:b]) and float(self.react[a:b].max()) > .3:
+                c.reasons.append("reaction")
+            elif p["energy"] > .78:
+                c.reasons.append("energy")
+            if cum_h is not None:
+                hh = hr[a:b]
+                p["audience"] = .5 * _win(cum_h, c.start, c.end) + .5 * (float(hh.max()) if len(hh) else 0)
+                if p["audience"] > .85:
+                    c.reasons.insert(0, "replayed")
+            raw = sum(w[k] * p.get(k, 0) for k in PARTS) / total
+            raw *= self._length_fit(dur)
+            if q:
+                hit = self._query(c, q, idf)
+                raw = raw * (.55 + .2 * min(1, hit)) + .35 * min(1, hit)
+                if hit > .4:
+                    c.reasons.insert(0, "topic")
+            c.parts = {k: p[k] for k in PARTS if k in p and w[k] > 0}
+            c.score = raw
+            c.reasons = list(dict.fromkeys(c.reasons))[:4]
+        return cands
+
+    def _opening(self, start: float, seconds: float = 4.5) -> str:
+        import bisect
+        k = bisect.bisect_left(self._starts, start - .01)
+        out = []
+        while k < len(self.words) and self.words[k][0] < start + seconds:
+            out.append(self.words[k][2])
+            k += 1
+        return " ".join(out)
+
+    @property
+    def _starts(self):
+        if not hasattr(self, "_st"):
+            self._st = [w[0] for w in self.words]
+        return self._st
+
+    def _flow(self, c: Cand, bags, idf) -> tuple[float, list[str]]:
+        S = self.sents
+        first, last = S[c.i], S[c.j]
+        prev_gap = first.s - S[c.i - 1].e if c.i else 3
+        next_gap = S[c.j + 1].s - last.e if c.j + 1 < len(S) else 3
+        s, why = .42, []
+        prev_closed = S[c.i - 1].closed if c.i else True
+        s += .1 if prev_closed else -.18
+        s += .08 * min(1, prev_gap / .8)
+        s += .1 if last.closed else -.22
+        s += .12 * min(1, next_gap / .9)
+        if lx.DANGLING.match(first.text):
+            s -= .16
+        if lx.PAYOFF.search(last.text) or (c.j > c.i and lx.PAYOFF.search(S[c.j - 1].text)):
+            s += .12
+            why.append("payoff")
+        if last.text.rstrip().endswith("?"):
+            s -= .12  # se termină cu o întrebare fără răspuns
+        if self.react is not None:
+            k = int(last.e / HOP)
+            if len(self.react[k:k + 5]) and float(self.react[k:k + 5].max()) > .25:
+                s += .1
+                why.append("punchline")
+        # schimbarea subiectului la margini e bună, în interior e rea
+        n = c.j - c.i + 1
+        if n >= 4:
+            mid = c.i + n // 2
+            s += .16 * min(1, 3 * _cos(sum_bags(bags, c.i, mid - 1), sum_bags(bags, mid, c.j), idf))
+        if any(c.start + 3 < ch < c.end - 3 for ch in self.chapters):
+            s -= .18
+        elif any(abs(ch - c.start) < 3 for ch in self.chapters):
+            s += .06
+        if s > .8:
+            why.append("complete")
+        return min(1, max(0, s)), why
+
+    def _length_fit(self, d: float) -> float:
+        """Preferință blândă pentru 25-50 s (mediana clipurilor virale), în limitele alese de utilizator."""
+        lo, hi = max(self.find.min_len, 22), min(self.find.max_len, 50)
+        if lo > hi:
+            return 1.0
+        if lo <= d <= hi:
+            return 1.0
+        off = (lo - d) / lo if d < lo else (d - hi) / hi
+        return 1 - .10 * min(1, off)
+
+    def _query(self, c: Cand, q: set, idf: dict) -> float:
+        if c.i < 0:
+            return 0.0
+        have = Counter()
+        for t, n in c.vec.items():
+            have[_stem(t)] += n
+        cov = sum(1 for t in q if any(h.startswith(t) or t.startswith(h) for h in have)) / len(q)
+        return cov
+
+    # -- selecție ------------------------------------------------------------
+
+    def select(self, cands: list[Cand]) -> list[Cand]:
+        f = self.find
+        if not cands:
+            return []
+        _, idf = _idf(self.sents)
+        span = self.hi - self.lo
+        limit = f.count if f.count_mode == "fixed" else int(min(20, max(3, round(span / 60 / 1.6))))
+        pool = sorted(cands, key=lambda c: -c.score)[:1500]
+        chosen: list[Cand] = []
+        best = pool[0].score
+        while pool and len(chosen) < limit:
+            top = max(pool, key=lambda c: c.score - self._dup(c, chosen, idf))
+            if f.count_mode == "auto" and len(chosen) >= 1 and top.score < best * .72:
+                break
+            chosen.append(top)
+            pool = [c for c in pool if overlap(c, top) <= .08]
+        for c in chosen:
+            c.score = calibrate(c.score)
+        chosen = [c for c in chosen if c.score >= f.min_score]
+        return sorted(chosen, key=lambda c: -c.score)
+
+    def _dup(self, c: Cand, chosen: list[Cand], idf: dict) -> float:
+        if not chosen or not self.find.spread:
+            return 0.0
+        sim = max(_cos(c.vec, o.vec, idf) for o in chosen) if c.vec else 0.0
+        near = max(math.exp(-gap(c, o) / 30) for o in chosen)
+        return self.find.spread * (.22 * sim + .05 * near)
+
+    def pad(self, start: float, end: float) -> tuple[float, float]:
+        """Puțin aer la capete, fără să prindem cuvinte vecine; păstrează râsul/aplauzele de la final."""
+        import bisect
+        W = self.words
+        a = bisect.bisect_left(self._starts, start - .01)
+        prev_e = W[a - 1][1] if 0 < a <= len(W) else 0
+        b = bisect.bisect_left(self._starts, end - .001)
+        next_s = W[b][0] if b < len(W) else self.duration
+        s = max(start - .15, min(start, prev_e + .02), 0)
+        tail = .35
+        if self.react is not None:
+            k = int(end / HOP)
+            r = self.react[k:k + 5]
+            if len(r) and float(r.max()) > .25:
+                tail = 1.6
+        e = min(end + tail, max(end, next_s - .04), self.duration)
+        return round(s, 3), round(e, 3)
+
+    def curve(self, cands: list[Cand], points: int = 400) -> list[float]:
+        """Curba de potențial pentru interfață: cât de bun e cel mai bun clip care trece prin fiecare moment."""
+        n = min(points, max(20, int(self.duration)))
+        y = np.zeros(n)
+        step = self.duration / n
+        for c in cands:
+            a, b = int(c.start / step), min(n, int(math.ceil(c.end / step)))
+            np.maximum(y[a:b], c.score, out=y[a:b])
+        idx = np.minimum(len(self.energy) - 1, ((np.arange(n) + .5) * step / HOP).astype(int))
+        local = self.energy[idx]
+        if self.heat is not None:
+            local = .5 * local + .5 * rank01(self.heat)[idx]
+        if y.max() > y.min():
+            y = (y - y.min()) / (y.max() - y.min())
+        z = .6 * y + .4 * local
+        return [round(float(v), 3) for v in z]
+
+
+def calibrate(raw: float) -> int:
+    """0..1 -> 0..99. Media videourilor cade spre 55-65, vârfurile spre 85-95."""
+    return int(round(99 / (1 + math.exp(-7.0 * (raw - .52)))))
+
+
+def sum_bags(bags: list[Counter], i: int, j: int) -> Counter:
+    c = Counter()
+    for k in range(i, j + 1):
+        c.update(bags[k])
+    return c
+
+
+def overlap(a: Cand, b: Cand) -> float:
+    inter = min(a.end, b.end) - max(a.start, b.start)
+    return max(0.0, inter) / min(a.end - a.start, b.end - b.start)
+
+
+def gap(a: Cand, b: Cand) -> float:
+    return max(0.0, max(a.start, b.start) - min(a.end, b.end))
+
+
+# -- texte pentru publicare, fără AI -----------------------------------------
+
+
+def make_title(words: list[list], limit: int = 9) -> str:
+    """Cea mai „cârlig” propoziție din primele 3, scurtată la lungimea unui titlu."""
+    ss = sentences(words)[:3]
+    if not ss:
+        return ""
+    best = max(ss, key=lambda s: hook_score(s.text)[0] + (.1 if 4 <= s.b - s.a <= 12 else 0))
+    t = re.sub(r"^(?:and|so|but|well|yeah|și|si|deci|dar|păi|pai|y|pero|bueno)[, ]+", "", best.text, flags=re.I)
+    ws = [w for w in t.split() if not lx.is_filler(w)]
+    if len(ws) > limit:
+        cut = next((k + 1 for k in range(limit - 1, 3, -1) if ws[k][-1:] in ",;:"), limit)
+        while cut > 3 and ws[cut - 1].lower().strip(",;:") in lx.STOP:
+            cut -= 1
+        ws = ws[:cut]
+        ws[-1] = ws[-1].rstrip(",;:.") + "…"
+    t = " ".join(ws).rstrip(".,;:")
+    return t[:1].upper() + t[1:]
+
+
+def make_tags(words: list[list], genre: str) -> list[str]:
+    c = Counter(lx.tokens(" ".join(w[2] for w in words)))
+    top = [t for t, _ in sorted(c.items(), key=lambda x: (-x[1] * min(len(x[0]), 9), x[0])) if len(t) > 3][:5]
+    base = {"gaming": ["gaming", "gameplay"], "sport": ["sport", "highlights"], "comedy": ["funny", "comedy"],
+            "tutorial": ["howto", "tips"], "story": ["storytime"], "talk": ["podcast"]}.get(genre, [])
+    return list(dict.fromkeys(top + base + ["fyp", "viral"]))[:9]

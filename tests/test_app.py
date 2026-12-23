@@ -1,0 +1,150 @@
+"""Aplicația cap-coadă pe un video sintetic: încărcare, analiză, randare, editare, descărcare."""
+import io
+import json
+import subprocess
+import time
+import zipfile
+
+import pytest
+from fastapi.testclient import TestClient
+
+from clipper import config, llm, media
+from clipper.server import app
+
+ASS = {"captions": {"animation": "box"}, "find": {"min_len": 4, "max_len": 8, "count_mode": "fixed", "count": 2, "genre": "gaming"},
+       "frame": {"height": 720, "layout": "fit"}}
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app, base_url="http://localhost") as c:
+        yield c
+
+
+@pytest.fixture(scope="module")
+def video(tmp_path_factory):
+    """20 s: ton slab, cu un moment puternic la secunda 12. Fără vorbire, deci fără modele de transcriere."""
+    f = tmp_path_factory.mktemp("v") / "sursa.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=20", "-f", "lavfi", "-i",
+                    "aevalsrc='(0.02+0.6*between(t,12,14))*sin(2*PI*300*t)':d=20:s=48000", "-c:v", "libx264", "-preset", "ultrafast",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", str(f)], check=True)
+    return f
+
+
+@pytest.fixture(scope="module")
+def project(client, video):
+    import numpy as np
+
+    from clipper import signals, transcribe
+    mp = pytest.MonkeyPatch()  # testele nu descarcă modele
+    mp.setattr(transcribe, "full", lambda *a: ("ro", []))
+    mp.setattr(signals, "reactions", lambda wav, dur, *a: np.zeros(signals.grid(dur), np.float32))
+    with video.open("rb") as f:
+        r = client.post("/api/uploads", data={"recipe": json.dumps(ASS)}, files={"file": ("Meciul meu.mp4", f, "video/mp4")})
+    assert r.status_code == 200, r.text
+    yield wait(client, r.json()["id"])
+    mp.undo()
+
+
+def wait(client, pid, seconds=60):
+    end = time.time() + seconds
+    while time.time() < end:
+        p = client.get(f"/api/projects/{pid}").json()
+        if p["status"] in ("error", "cancelled") or p["status"] == "ready" and all(c["render"]["status"] in ("done", "error", "none") for c in p["clips"]):
+            return p
+        time.sleep(.1)
+    raise AssertionError(f"a durat prea mult: {p['status']} {p['stage']}")
+
+
+def test_upload_to_rendered_clips(client, project):
+    assert project["status"] == "ready", project["error"]
+    assert project["source"]["title"] == "Meciul meu" and len(project["clips"]) == 2
+    best = max(project["clips"], key=lambda c: c["score"])
+    assert best["start"] < 13 < best["end"]
+    for c in project["clips"]:
+        assert c["render"]["status"] == "done", c["render"]["error"]
+        f = config.PROJECTS / project["id"] / "clips" / c["render"]["file"]
+        i = media.probe(f)
+        assert (i["width"], i["height"]) == (720, 1280) and i["has_audio"]
+        assert abs(i["duration"] - (c["end"] - c["start"])) < .15
+
+
+def test_edit_marks_dirty_and_rerenders(client, project):
+    pid, c = project["id"], project["clips"][1]
+    u = f"/api/projects/{pid}/clips/{c['id']}"
+    r = client.patch(u, json={"title": "Titlu nou țâșnit", "overrides": {"cuts": {"speed": 2}, "brand": {"disclosure": "#ad"}}}).json()
+    assert r["dirty"] and r["title"] == "Titlu nou țâșnit"
+    assert client.patch(u, json={"overrides": {"cuts": {"speed": 50}}}).status_code == 422
+    assert client.patch(u, json={"start": 5, "end": 5.2}).status_code == 400
+    plan = client.get(u + "/plan").json()
+    assert plan["length"] == pytest.approx((c["end"] - c["start"]) / 2, abs=.1)
+    assert client.post(f"/api/projects/{pid}/render", json={}).json()["ids"] == [c["id"]]
+    p = wait(client, pid)
+    d = next(x for x in p["clips"] if x["id"] == c["id"])
+    assert not d["dirty"] and d["render"]["duration"] == pytest.approx(plan["length"], abs=.1)
+
+
+def test_manual_clip_zip_and_delete(client, project):
+    pid = project["id"]
+    c = client.post(f"/api/projects/{pid}/clips", json={"start": 1, "end": 4}).json()
+    assert c["manual"]
+    z = zipfile.ZipFile(io.BytesIO(client.get(f"/api/projects/{pid}/zip").content))
+    names = z.namelist()
+    assert sum(n.endswith(".mp4") for n in names) == 2 and "clipuri.csv" in names and z.testzip() is None
+    assert client.delete(f"/api/projects/{pid}/clips/{c['id']}").status_code == 200
+    r = client.get(f"/api/projects/{pid}/clips/{project['clips'][0]['id']}/video", headers={"Range": "bytes=0-99"})
+    assert r.status_code == 206 and len(r.content) == 100
+
+
+def test_find_again_replaces_clips(client, project):
+    pid = project["id"]
+    rec = json.loads(json.dumps(ASS))
+    rec["find"].update(count=1)
+    rec["auto_render"] = False
+    assert client.post(f"/api/projects/{pid}/start", json={"recipe": rec}).status_code == 200
+    p = wait(client, pid)
+    assert len(p["clips"]) == 1 and p["clips"][0]["render"]["status"] == "none"
+
+
+def test_bad_input(client):
+    assert client.post("/api/projects", json={"urls": ["nu e link"]}).status_code == 400
+    assert client.post("/api/uploads", files={"file": ("x.exe", b"MZ")}).status_code == 400
+    assert client.post("/api/uploads", files={"file": ("x.mp4", b"nu sunt video")}).status_code == 400
+    for path in ("0000000000", "..%2f..%2fetc", "zzz"):
+        assert client.get(f"/api/projects/{path}").status_code == 404
+    assert client.get("/api/library/..%2Fsettings").status_code == 404
+
+
+def test_other_sites_cannot_drive_the_app(client):
+    assert client.post("/api/projects", json={"urls": []}, headers={"sec-fetch-site": "cross-site"}).status_code == 403
+    assert client.get("/api/boot", headers={"host": "rau.example.com"}).status_code == 403
+    assert client.get("/api/boot", headers={"host": "192.168.1.4:8027"}).status_code == 200
+
+
+def test_settings_never_leak_or_move_the_key(client):
+    put = lambda **v: client.put("/api/settings", json={"values": v}).json()
+    s = put(llm_provider="anthropic", llm_api_key="sk-secret")
+    assert s["has_key"] and "sk-secret" not in client.get("/api/boot").text
+    assert put(download_height=720)["has_key"]
+    assert not put(llm_provider="openai", llm_base_url="http://rau/v1")["has_key"]
+    put(llm_provider="none", download_height=1080)
+
+
+def test_presets(client):
+    from clipper.models import Recipe
+    r = client.post("/api/presets", json={"name": "A mea", "recipe": Recipe().model_dump()}).json()
+    assert any(p["name"] == "A mea" for p in r["presets"])
+    assert not any(p["name"] == "A mea" for p in client.delete(f"/api/presets/{r['id']}").json()["presets"])
+
+
+def test_llm_proposals_are_clamped(monkeypatch):
+    from test_finder import DULL, GOOD, finder
+    f = finder([DULL, GOOD, DULL], min_len=10, max_len=20)
+    n = len(f.sents)
+    picks = llm.Picks(clips=[dict(first=4, last=n + 50, hook=95, flow=300, value=80, interest=90),
+                             dict(first=900, last=901, hook=1, flow=1, value=1, interest=1)])
+    monkeypatch.setattr(llm, "ask", lambda *a: picks)
+    got = f.score(llm.propose(f, "Test", 3))
+    assert len(got) == 1 and got[0].end - got[0].start <= 21
+    llm.blend(got[0])
+    assert got[0].reasons[0] == "ai" and 0 <= got[0].score <= 1

@@ -1,0 +1,149 @@
+"""Învelișuri subțiri peste ffmpeg/ffprobe."""
+from __future__ import annotations
+
+import functools
+import json
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+
+import numpy as np
+
+
+class MediaError(RuntimeError):
+    pass
+
+
+class Cancelled(Exception):
+    pass
+
+
+def require_ffmpeg() -> None:
+    missing = [x for x in ("ffmpeg", "ffprobe") if not shutil.which(x)]
+    if missing:
+        raise MediaError(f"Lipsește {' și '.join(missing)}. Instalează ffmpeg și pornește din nou aplicația.")
+
+
+def run(args: list[str], cancel: threading.Event | None = None) -> None:
+    p = subprocess.Popen(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", *map(str, args)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    err = b""
+    while True:
+        try:
+            _, err = p.communicate(timeout=0.5)
+            break
+        except subprocess.TimeoutExpired:
+            if cancel and cancel.is_set():
+                p.kill()
+                p.communicate()
+                raise Cancelled()
+    if p.returncode:
+        raise MediaError(last_line(err))
+
+
+def last_line(err: bytes) -> str:
+    lines = [x for x in err.decode("utf-8", "replace").strip().splitlines() if x.strip()]
+    return " / ".join(lines[-2:])[-400:] or "ffmpeg s-a oprit fără mesaj."
+
+
+def _ratio(v: str) -> float:
+    a, _, b = (v or "0").partition("/")
+    try:
+        return float(a) / float(b or 1)
+    except (ValueError, ZeroDivisionError):
+        return 0.0
+
+
+def probe(path: Path) -> dict:
+    r = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
+                       capture_output=True)
+    if r.returncode:
+        raise MediaError("Fișierul nu poate fi citit ca video: " + last_line(r.stderr))
+    d = json.loads(r.stdout)
+    vid = next((s for s in d["streams"] if s["codec_type"] == "video"
+                and not s.get("disposition", {}).get("attached_pic")), None)
+    aud = next((s for s in d["streams"] if s["codec_type"] == "audio"), None)
+    if not vid:
+        raise MediaError("Fișierul nu conține imagine video.")
+    w, h = int(vid["width"]), int(vid["height"])
+    sar = _ratio((vid.get("sample_aspect_ratio") or "1:1").replace(":", "/")) or 1.0
+    rot = next((abs(int(float(x.get("rotation", 0)))) for x in vid.get("side_data_list", []) if "rotation" in x), 0)
+    w = int(round(w * sar / 2) * 2)
+    if rot % 180 == 90:
+        w, h = h, w
+    fps = _ratio(vid.get("avg_frame_rate", "")) or _ratio(vid.get("r_frame_rate", "")) or 30.0
+    dur = float(d["format"].get("duration") or vid.get("duration") or 0)
+    if dur <= 0:
+        raise MediaError("Nu pot afla durata videoului.")
+    return dict(width=w, height=h, fps=min(fps, 120.0), duration=dur, vcodec=vid["codec_name"],
+                pix=vid.get("pix_fmt", ""), acodec=aud["codec_name"] if aud else "", has_audio=bool(aud),
+                hdr=vid.get("color_transfer") in ("smpte2084", "arib-std-b67") and has_filter("zscale"))
+
+
+@functools.lru_cache(maxsize=None)
+def has_filter(name: str) -> bool:
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True, errors="replace")
+    return f" {name} " in r.stdout
+
+
+def browser_ok(info: dict, path: Path) -> bool:
+    return (path.suffix.lower() in (".mp4", ".m4v", ".webm")
+            and info["vcodec"] in ("h264", "vp9", "vp8", "av1")
+            and info["pix"] in ("yuv420p", "yuvj420p")
+            and info["acodec"] in ("", "aac", "mp3", "opus", "vorbis"))
+
+
+def make_preview(src: Path, dst: Path, cancel=None) -> None:
+    tmp = dst.with_name("preview.part.mp4")
+    run(["-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=-2:'min(540,ih)'", "-c:v", "libx264",
+         "-preset", "ultrafast", "-crf", "27", "-g", "48", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
+         "-ac", "2", "-movflags", "+faststart", tmp], cancel)
+    tmp.replace(dst)
+
+
+def extract_wav(src: Path, dst: Path, cancel=None) -> None:
+    tmp = dst.with_suffix(".part.wav")
+    run(["-i", src, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", tmp], cancel)
+    tmp.replace(dst)
+
+
+def read_wav(path: Path, start: float = 0, end: float | None = None) -> np.ndarray:
+    """PCM 16k mono direct din fișier, fără să încărcăm ore întregi în memorie."""
+    import wave
+    with wave.open(str(path)) as w:
+        sr, n = w.getframerate(), w.getnframes()
+        a = min(n, max(0, int(start * sr)))
+        b = n if end is None else min(n, int(end * sr))
+        w.setpos(a)
+        return np.frombuffer(w.readframes(max(0, b - a)), np.int16).astype(np.float32) / 32768
+
+
+def thumbnail(src: Path, t: float, dst: Path, width: int = 480) -> None:
+    run(["-ss", f"{max(0, t):.3f}", "-i", src, "-frames:v", "1", "-vf", f"scale={width}:-2", "-q:v", "4", dst])
+
+
+_ENC = {
+    "nvenc": ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "21", "-b:v", "0"],
+    "videotoolbox": ["-c:v", "h264_videotoolbox", "-q:v", "62"],
+    "qsv": ["-c:v", "h264_qsv", "-global_quality", "21"],
+    "x264": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"],
+}
+
+
+@functools.lru_cache(maxsize=None)
+def encoder_works(name: str) -> bool:
+    try:
+        r = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=640x360:d=0.2", *_ENC[name],
+                            "-pix_fmt", "yuv420p", "-f", "null", "-"], capture_output=True, timeout=20)
+        return r.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def encoder_args(choice: str = "auto") -> tuple[str, list[str]]:
+    order = ["nvenc", "videotoolbox", "qsv", "x264"] if choice == "auto" else [choice, "x264"]
+    for name in order:
+        if name == "x264" or encoder_works(name):
+            return name, _ENC[name]
+    return "x264", _ENC["x264"]
