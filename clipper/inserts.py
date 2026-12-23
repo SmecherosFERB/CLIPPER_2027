@@ -10,7 +10,7 @@ import numpy as np
 
 from .config import LIBRARY
 from .look import hdr_to_sdr
-from .media import MediaError, probe
+from .media import MediaError, probe, rate
 from .models import Clip
 
 log = logging.getLogger("clipper")
@@ -81,7 +81,7 @@ class Layer:
         if x["kind"] == "video":
             fit = f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=bicubic,crop={w}:{h}" if x["style"] != "card" else f"scale={w}:{h}:flags=bicubic"
             self.p = subprocess.Popen(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", *(["-ss", f"{x['skip']:.3f}"] if x["skip"] else []), "-i", str(asset(x["asset"])), "-map", "0:v:0", "-an",
-                                       "-t", f"{x['b'] - x['a'] + .5:.3f}", "-vf", f"{hdr_to_sdr() + ',' if x['hdr'] else ''}fps={self.fps:.6f},{fit},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                                       "-t", f"{x['b'] - x['a'] + .5:.3f}", "-vf", f"{hdr_to_sdr() + ',' if x['hdr'] else ''}fps={rate(self.fps)},{fit},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
                                        "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             self.buf = np.full(w * h * 3 // 2, 128, np.uint8)
             self.buf[:w * h] = 16

@@ -14,7 +14,7 @@ from clipper import annotate, brain, bumper, captions, compose, effects, fonts, 
 from clipper.captions import build_ass, split, stickers
 from clipper.config import LIBRARY
 from clipper.framing import moments, zoom_at
-from clipper.media import MediaError
+from clipper.media import MediaError, run
 from clipper.models import Brand, Captions, Clip, End, HookTitle, Look, Recipe, Source, Word
 
 ROOT = Path(__file__).parent.parent
@@ -146,15 +146,24 @@ def test_grades_add_up():
     assert look.grade(Look()) == look.NEUTRAL and look.look_filter(Look()) == ""
 
 
+def _ramp(f: Path, a: tuple, b: tuple) -> Path:
+    """From one color to the other, left to right. The gradients filter does not draw the same thing on every system."""
+    t = np.linspace(0, 1, 320)[None, :, None]
+    row = np.array(a) * (1 - t) + np.array(b) * t
+    raw = np.broadcast_to(row.round().astype(np.uint8), (180, 320, 3)).tobytes() * 50
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "320x180", "-r", "25", "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(f)], input=raw, check=True)
+    return f
+
+
 def _video(f: Path, src: str) -> Path:
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", src, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(f)], check=True)
     return f
 
 
 def test_automatic_correction_helps_bad_footage_and_leaves_good_alone(tmp_path):
-    good = look.measure(_video(tmp_path / "good.mp4", "gradients=s=320x180:d=2:c0=0x050505:c1=0xF5F5F5:x0=0:y0=0:x1=320:y1=0:speed=0.00001"), 0, 2)
+    good = look.measure(_ramp(tmp_path / "good.mp4", (5, 5, 5), (245, 245, 245)), 0, 2)
     assert abs(good[0] - 1) < .12 and abs(good[3]) < 1 and abs(good[4]) < 1
-    bad = look.measure(_video(tmp_path / "bad.mp4", "gradients=s=320x180:d=2:c0=0x181C28:c1=0x50586A:x0=0:y0=0:x1=320:y1=0:speed=0.00001"), 0, 2)
+    bad = look.measure(_ramp(tmp_path / "bad.mp4", (24, 28, 40), (80, 88, 106)), 0, 2)
     assert bad[0] > 1.15 and bad[3] < -1 and bad[1] > -.1  # more contrast, less blue
     assert look.measure(_video(tmp_path / "black.mp4", "color=black:s=320x180:d=2"), 0, 2) == look.NEUTRAL
 
@@ -361,6 +370,25 @@ def test_own_intro_and_ending(client, movie):
         assert client.delete(f"/api/library/{x}").status_code == 200
     assert not list(bumper.READY.glob("*.mp4"))
     assert render.render(d, src, c, r, "talk", lambda v: None, threading.Event())["duration"] < 5.5  # deleted from the library: the clip renders without them
+
+
+@pytest.mark.parametrize("fps", [24000 / 1001, 25, 29.97, 60000 / 1001])
+def test_intro_joins_at_every_frame_rate(tmp_path, fps, monkeypatch):
+    from clipper.media import encoder_args, probe, rate
+    enc = encoder_args("x264")[1]
+    src, clip, out = tmp_path / "in.mp4", tmp_path / "clip.mp4", tmp_path / "out.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=320x240:r=30:d=1.3", "-pix_fmt", "yuv420p", str(src)], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=180x320:r=30:d=2", "-f", "lavfi", "-i", "sine=d=2:r=48000", "-r", rate(fps), *enc, "-pix_fmt", "yuv420p", "-colorspace", "bt709",
+                    "-color_primaries", "bt709", "-color_trc", "bt709", "-g", str(int(fps * 2)), "-c:a", "aac", "-ac", "2", str(clip)], check=True)
+    parts = [bumper.convert(src, 180, 320, fps, enc, 128, None), clip]
+    ran = []
+    monkeypatch.setattr(bumper, "run", lambda a, *k: (ran.append(a), run(a, *k)))
+    bumper.join(parts, out, fps, enc, 128)
+    assert len(ran) == 1 and probe(out)["fps"] == pytest.approx(fps, rel=.01)  # not encoded a second time
+    monkeypatch.setattr(bumper, "_plays", lambda *_: False)
+    bumper.join(parts, out, fps, enc, 128)
+    assert len(ran) == 3 and probe(out)["fps"] == pytest.approx(fps, rel=.001) and probe(out)["duration"] == pytest.approx(3.3, abs=.12)
+    parts[0].unlink()
 
 
 def test_studio_voice_is_used_kept_and_never_silences_a_clip(movie, monkeypatch):

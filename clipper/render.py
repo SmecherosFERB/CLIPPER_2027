@@ -22,7 +22,7 @@ from .compose import Compositor, planes
 from .config import LIBRARY, load_settings, swap
 from .framing import build, cached, moments, output_size
 from .look import NEUTRAL, BadLut, hdr_to_sdr, look_filter, lut_file, lut_filter, measure
-from .media import Cancelled, MediaError, draws_sd_colors, encoder_args, filter_path, last_line, probe, quick, seek_opts
+from .media import Cancelled, MediaError, draws_sd_colors, encoder_args, filter_path, last_line, probe, quick, rate, seek_opts
 from .models import Clip, HookTitle, Recipe, Source
 from .safe import Watch, explain_exit, need_disk
 from .signals import voice
@@ -210,7 +210,7 @@ def preview(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str) -> dic
 
 
 def _decode_filter(grid: float, dw: int, dh: int, hdr: bool) -> str:
-    f = f"fps={grid:.6f},scale={dw}:{dh}:flags=bicubic"
+    f = f"fps={rate(grid)},scale={dw}:{dh}:flags=bicubic"
     return f + "," + hdr_to_sdr() if hdr else f + ":out_color_matrix=bt709:out_range=tv,format=yuv420p"
 
 
@@ -483,7 +483,7 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     dec = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", *seek_opts(source), "-ss", f"{clip.start:.3f}", "-t", f"{clip.end - clip.start + .2:.3f}",
            "-i", str(source), "-map", "0:v:0", "-an", "-vf", _decode_filter(grid, dw, dh, src.hdr) + look, "-f", "rawvideo", "-"]
     cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{W}x{H}",
-           "-r", f"{fps:.6f}", "-i", "-", *_voice_input(source, clip, voice)]
+           "-r", rate(fps), "-i", "-", *_voice_input(source, clip, voice)]
     if music:
         cmd += ["-stream_loop", "-1", *(["-ss", f"{r.audio.music_start:.2f}"] if r.audio.music_start else []), "-i", str(music)]
     if sfx:
@@ -578,7 +578,7 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
         raise MediaError("The render came out incomplete.")
     if before or after:
         try:
-            bumper.join([*before, tmp, *after], tmp, enc, r.export.audio_kbps, cancel)
+            bumper.join([*before, tmp, *after], tmp, fps, enc, r.export.audio_kbps, cancel)
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise

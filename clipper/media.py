@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import uuid
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -119,6 +120,14 @@ def steady_fps(avg: float, base: float) -> float:
     if avg and base and avg < .9 * base and abs(avg - base / 2) > .02 * base:  # exactly half = interlaced, the average is right
         return base if base <= 60 else max(avg, 30.0)
     return avg or base or 30.0
+
+
+def rate(fps: float) -> str:
+    """The frame rate as ffmpeg wants it: 29.97 is exactly 30000/1001. Written as a decimal, every file gets another clock and they cannot be joined."""
+    f = min((Fraction(n * 1000, 1001) for n in (24, 30, 48, 60, 120)), key=lambda f: abs(f - fps))
+    if abs(f - fps) > .004:
+        f = Fraction(fps).limit_denominator(1001)
+    return f"{f.numerator}/{f.denominator}"
 
 
 def probe(path: Path) -> dict:
