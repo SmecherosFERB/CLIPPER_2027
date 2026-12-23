@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from clipper import annotate, brain, compose, effects, fonts, look, render, translate
+from clipper import annotate, brain, bumper, compose, effects, fonts, look, render, translate
 from clipper.captions import build_ass, split, stickers
 from clipper.config import LIBRARY
 from clipper.framing import moments, zoom_at
@@ -307,6 +307,27 @@ def test_text_has_the_exact_color(movie):
     raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", "2", "-i", str(d / "clips" / out["file"]), "-frames:v", "1", "-vf", "scale=in_color_matrix=bt709:in_range=tv,format=rgb24", "-f", "rawvideo", "-"], capture_output=True).stdout
     px = np.frombuffer(raw, np.uint8).reshape(1280, 720, 3)[630:650, 340:380].reshape(-1, 3).mean(0)
     assert np.abs(px - [0xE5, 0x48, 0x4D]).max() < 9, px
+
+
+def test_own_intro_and_ending(client, movie):
+    d, src = movie
+    from clipper.media import probe
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=320x240:r=30:d=1.5", "-pix_fmt", "yuv420p", str(d / "in.mp4")], check=True)  # another shape, rate and no sound
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=360x640:r=24:d=1", "-f", "lavfi", "-i", "sine=500:d=1", "-pix_fmt", "yuv420p", str(d / "out.mov")], check=True)
+    ids = [client.post("/api/library", files={"file": (n, (d / n).read_bytes())}).json()["id"] for n in ("in.mp4", "out.mov")]
+    assert client.post("/api/library", files={"file": ("x.mp4", b"nothing")}).status_code == 400
+    c, r = Clip(**CLIP), Recipe(frame=dict(height=720), brand=dict(intro=ids[0], outro=ids[1]), cuts=dict(remove_silence=False))
+    out = render.render(d, src, c, r, "talk", lambda v: None, threading.Event())
+    i = probe(d / "clips" / out["file"])
+    assert i["duration"] == pytest.approx(7.5, abs=.15) and out["duration"] == pytest.approx(7.5, abs=.15) and i["has_audio"]
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(d / "clips" / out["file"]), "-vf", "fps=2,scale=4:4", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], capture_output=True)
+    px = np.frombuffer(raw.stdout, np.uint8).reshape(-1, 16, 3).mean(1)
+    assert not raw.stderr and px[1][0] > 150 > 60 > px[1][2] and px[-1][2] > 150 > 60 > px[-1][0]
+    assert (d / "clips" / f"{c.id}.srt").read_text().split("\n")[1].startswith("00:00:01,6")
+    for x in ids:
+        assert client.delete(f"/api/library/{x}").status_code == 200
+    assert not list(bumper.READY.glob("*.mp4"))
+    assert render.render(d, src, c, r, "talk", lambda v: None, threading.Event())["duration"] < 5.5  # deleted from the library: the clip renders without them
 
 
 def test_studio_voice_is_used_kept_and_never_silences_a_clip(movie, monkeypatch):

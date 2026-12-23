@@ -92,6 +92,18 @@ def test_edit_marks_dirty_and_rerenders(client, project):
     assert not d["dirty"] and d["render"]["duration"] == pytest.approx(plan["length"], abs=.1)
 
 
+def test_look_of_one_clip_for_all(client, project):
+    pid, (a, b) = project["id"], project["clips"][:2]
+    u = f"/api/projects/{pid}/clips/"
+    find = client.get(f"/api/projects/{pid}").json()["recipe"]["find"]
+    client.patch(u + a["id"], json={"overrides": {"captions": {"color": "#112233"}, "find": {"count": 1}}})
+    client.patch(u + b["id"], json={"overrides": {"captions": {"size": 9}}})
+    p = client.post(u + a["id"] + "/share").json()
+    x, y = (next(c for c in p["clips"] if c["id"] == k["id"]) for k in (a, b))
+    assert p["recipe"]["captions"]["color"] == "#112233" and p["recipe"]["find"] == find
+    assert x["overrides"] == {} and y["overrides"] == {"captions": {"size": 9}} and y["dirty"]
+
+
 def test_rejected_edit_leaves_nothing_behind(client, project):
     pid, cid = project["id"], project["clips"][0]["id"]
     u = f"/api/projects/{pid}/clips/{cid}"

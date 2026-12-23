@@ -78,7 +78,7 @@ function note(t: Tab, r: Recipe): string {
     case "moves": return [MOVES[c.transition], c.fade_in > 0 && "fade in", c.fade_out > 0 && "fade out"].filter(Boolean).join(", ") || "Straight cuts";
     case "cuts": return [c.remove_silence && "no pauses", c.remove_fillers && "no filler words", c.speed !== 1 && `${c.speed.toFixed(2)}×`].filter(Boolean).join(", ") || "Nothing cut";
     case "audio": return [a.normalize ? `${a.loudness} LUFS` : "original volume", a.clean > 0 && (a.cleaner === "studio" ? "studio voice" : "cleaned up"), a.music && "music", a.sfx !== "none" && "effects"].filter(Boolean).join(", ");
-    case "brand": return [b.handle.trim(), b.logo && "logo", b.progress && "bar", b.disclosure.trim()].filter(Boolean).join(", ") || "Nothing added";
+    case "brand": return [b.handle.trim(), b.logo && "logo", b.intro && "intro", b.outro && "ending", b.progress && "bar", b.disclosure.trim()].filter(Boolean).join(", ") || "Nothing added";
     case "export": return `${CODEC[r.export.codec]}, ${r.frame.height}p${r.export.also.length ? `, ${r.export.also.length + 1} formats` : ""}`;
   }
 }
@@ -495,7 +495,7 @@ function CutsTab({ r, set }: T) {
   );
 }
 
-const ASSET = { music: { t: "Background music", none: "No music", accept: "audio/*" }, image: { t: "Logo", none: "None", accept: "image/png,image/jpeg,image/webp" }, lut: { t: "LUT", none: "No LUT", accept: ".cube" } };
+const ASSET = { music: { t: "Background music", none: "No music", accept: "audio/*" }, image: { t: "Logo", none: "None", accept: "image/png,image/jpeg,image/webp" }, lut: { t: "LUT", none: "No LUT", accept: ".cube" }, video: { t: "Video", none: "None", accept: "video/*" } };
 function AssetPick({ kind, name, value, onChange }: { kind: Asset["kind"]; name?: string; value: string; onChange: (v: string) => void }) {
   const { boot, setBoot, toast } = useStore();
   const file = useRef<HTMLInputElement>(null);
@@ -569,6 +569,10 @@ function BrandTab({ r, set }: T) {
       {b.progress && <><div className="row-fields"><Seg label="Bar position" value={b.progress_pos} onChange={(v) => set("brand", { progress_pos: v })} options={[{ v: "top", t: "Top" }, { v: "bottom", t: "Bottom" }]} />
         <Slider label="Thickness" value={b.progress_height} min={0.2} max={3} step={0.1} show={(v) => `${v.toFixed(1)}%`} onChange={(v) => set("brand", { progress_height: v })} /></div>
         <ColorField label="Bar color" value={b.progress_color} onChange={(v) => set("brand", { progress_color: v })} /></>}
+      <Group title="Intro and ending" hint="Your own videos, up to a minute long, added to every clip in its format. You will see them after rendering.">
+        <AssetPick kind="video" name="Before the clip" value={b.intro} onChange={(v) => set("brand", { intro: v })} />
+        <AssetPick kind="video" name="After the clip" value={b.outro} onChange={(v) => set("brand", { outro: v })} />
+      </Group>
       <Text label="Ad disclosure" value={b.disclosure} placeholder="#ad" onChange={(v) => set("brand", { disclosure: v })}
         hint="Shown for the first 10 seconds and at the start of the description. Paid campaigns usually require it." />
     </>

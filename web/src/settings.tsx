@@ -210,7 +210,7 @@ function DiskPart() {
   useEffect(() => { load(); }, []);
   if (!d) return <p className="dim">Measuring</p>;
   const videos = d.projects.reduce((a, p) => a + p.bytes, 0), total = videos + d.models + d.library || 1, top = d.projects[0]?.bytes || 1;
-  const parts: [string, number, string][] = [["Videos and clips", videos, "var(--accent)"], ["Transcription models", d.models, "var(--audience)"], ["Music and logos", d.library, "var(--value)"]];
+  const parts: [string, number, string][] = [["Videos and clips", videos, "var(--accent)"], ["Transcription models", d.models, "var(--audience)"], ["Music, logos and intros", d.library, "var(--value)"]];
   return (
     <>
       <div className="disk"><p><strong>{size(total)}</strong> used, {size(d.free)} free</p>

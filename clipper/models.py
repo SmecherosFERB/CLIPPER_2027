@@ -189,6 +189,8 @@ class Brand(Part):
     logo_x: float = Field(0.5, ge=0, le=1)  # center of the logo, when the position is free
     logo_y: float = Field(0.5, ge=0, le=1)
     logo_opacity: float = Field(0.9, ge=0.1, le=1)
+    intro: str = ""  # your own videos, from the library: before and after every clip
+    outro: str = ""
     handle: str = Field("", max_length=60)
     handle_y: float = Field(0.925, ge=0.03, le=0.97)
     progress: bool = False

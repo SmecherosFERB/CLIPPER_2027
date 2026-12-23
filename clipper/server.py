@@ -31,7 +31,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 
-from . import __version__, brain, config, download, effects, fonts, jobs, llm, look, media, presets, report, store, transcribe, translate
+from . import __version__, brain, bumper, config, download, effects, fonts, jobs, llm, look, media, presets, report, store, transcribe, translate
 from . import lexicon as lx
 from .annotate import EMOJI
 from .models import Clip, Project, Recipe, Source, Word
@@ -381,15 +381,15 @@ def library() -> list[dict]:
             name = json.loads(f.with_suffix(".json").read_text("utf-8"))["name"]
         except (OSError, ValueError, KeyError):
             name = f.name
-        out.append(dict(id=f.stem, name=name, kind="music" if f.suffix in MUSIC else "lut" if f.suffix in LUT else "image"))
+        out.append(dict(id=f.stem, name=name, kind="music" if f.suffix in MUSIC else "lut" if f.suffix in LUT else "video" if f.suffix in VIDEO else "image"))
     return out
 
 
 @app.post("/api/library")
 async def add_asset(file: UploadFile = File(...)):
     ext = Path(file.filename or "").suffix.lower()
-    if ext not in MUSIC | IMAGE | LUT:
-        raise HTTPException(400, "Upload an image (PNG, JPG, WebP), a song (MP3, WAV, M4A, OGG, FLAC) or a LUT (CUBE).")
+    if ext not in MUSIC | IMAGE | LUT | VIDEO:
+        raise HTTPException(400, "Upload an image (PNG, JPG, WebP), a song (MP3, WAV, M4A, OGG, FLAC), a video (MP4, MOV, WebM) or a LUT (CUBE).")
     aid = uuid.uuid4().hex[:10]
     f = config.LIBRARY / f"{aid}{ext}"
     await _save(file, f, (10 if ext in LUT else 200) * 2**20)
@@ -397,6 +397,13 @@ async def add_asset(file: UploadFile = File(...)):
         try:
             await run_in_threadpool(look.read_cube, f)
         except look.BadLut as e:
+            f.unlink(missing_ok=True)
+            raise HTTPException(400, str(e)) from None
+    if ext in VIDEO:
+        try:
+            if (await run_in_threadpool(media.probe, f))["duration"] > bumper.LONGEST + 1:
+                raise media.MediaError(f"An intro or ending can be at most {bumper.LONGEST} seconds long.")
+        except media.MediaError as e:
             f.unlink(missing_ok=True)
             raise HTTPException(400, str(e)) from None
     write_json(f.with_suffix(".json"), {"name": Path(file.filename or aid).name[:120]})
@@ -414,6 +421,7 @@ def del_asset(aid: str):
     f = _asset(aid)
     f.with_suffix(".json").unlink(missing_ok=True)
     f.unlink()
+    bumper.forget(aid)
     return dict(library=library())
 
 
@@ -691,6 +699,20 @@ def patch_clip(pid: str, cid: str, body: ClipPatch):
     for part in rough:
         jobs.refine_later(pid, cid, *part)
     return out
+
+
+@app.post("/api/projects/{pid}/clips/{cid}/share")
+def share_look(pid: str, cid: str):
+    """The look of this clip becomes the look of the project. Clips with their own settings keep them."""
+    with store.edit(pid) as p:
+        c = _clip(p, cid)
+        new = c.recipe(p.recipe).model_copy(update=dict(find=p.recipe.find, auto_render=p.recipe.auto_render))
+        changed = new.model_dump() != p.recipe.model_dump()
+        p.recipe, c.overrides = new, {}
+        for x in p.clips:
+            if changed and x is not c and x.render.status in ("done", "running", "queued"):
+                x.dirty = True
+    return project(pid)
 
 
 class NewClip(BaseModel):

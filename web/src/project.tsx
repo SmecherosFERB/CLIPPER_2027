@@ -50,7 +50,7 @@ export function ProjectPage({ id, clip }: { id: string; clip?: string }) {
   if (!view) return null;
   const s = view.source;
   const current = clip ? view.clips.find((c) => c.id === clip) : undefined;
-  if (current) return <Editor key={current.id} p={view} c={current} onChange={(c) => setP((x) => x && { ...x, clips: x.clips.map((y) => (y.id === c.id ? { ...c, render: y.render } : y)) })} />;
+  if (current) return <Editor key={current.id} p={view} c={current} onProject={setP} onChange={(c) => setP((x) => x && { ...x, clips: x.clips.map((y) => (y.id === c.id ? { ...c, render: y.render } : y)) })} />;
 
   const act = async (f: () => Promise<unknown>, ok?: string) => { try { await f(); if (ok) toast(ok); await load(); } catch (e) { toast((e as Error).message, true); } };
   const working = view.status === "running" || view.status === "queued";

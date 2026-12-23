@@ -6,7 +6,7 @@ import { type Change, RecipeEditor } from "./recipe";
 import type { Translation, Clip, Preview, Project, Section, Word } from "./types";
 import { Dialog, Icon, reasonText, Score, Text, useStore } from "./ui";
 
-export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onChange: (c: Clip) => void }) {
+export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: Clip; onChange: (c: Clip) => void; onProject: (p: Project) => void }) {
   const { toast } = useStore();
   const [c, setC] = useState(initial);
   const [plan, setPlan] = useState<Preview | null>(null);
@@ -101,6 +101,20 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
   };
   const setRecipe: Change = (s, v) => edit({ overrides: { ...c.overrides, [s]: { ...c.overrides[s as Section], ...v } } });
 
+  const share = async () => {
+    await flush();
+    if (Object.keys(pending.current).length) return; // not saved yet; the message about it is already on screen
+    try {
+      const x = await post<Project>(`${url}/share`), mine = x.clips.find((k) => k.id === c.id), own = x.clips.filter((k) => Object.keys(k.overrides).length).length;
+      onProject(x);
+      if (mine) setC((old) => ({ ...mine, render: old.render }));
+      past.current = [];
+      setUndos(0);
+      refresh();
+      toast(own ? `All clips look like this one now, except ${own} with ${own > 1 ? "their" : "its"} own settings` : "All clips look like this one now");
+    } catch (e) { toast((e as Error).message, true); }
+  };
+
   const undoRef = useRef(undo), keys = useRef({ c, now, edit, hop: (_: number) => location.hash });
   Object.assign(keys.current, { c, now, edit });
   undoRef.current = undo;
@@ -162,7 +176,7 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
           {tab === "text" && <Transcript c={c} now={now} onSeek={(t) => api.current?.seek(t)} onWords={(words, emoji) => edit(emoji && !r.captions.emoji ? { words, overrides: { ...c.overrides, captions: { ...c.overrides.captions, emoji: true } } } : { words })} onBounds={(start, end) => edit({ start, end }, 0)} />}
           {tab === "text" && plan?.translation && <Translated x={plan.translation} c={c} onSeek={(t) => api.current?.seek(t)} onLines={(lines) => edit({ lines })} onAgain={() => refresh(true)} />}
           {tab === "look" && <>
-            {custom && <div className="notice"><p>This clip has its own settings.</p><button type="button" className="btn" onClick={() => edit({ overrides: {} }, 0)}>Use the shared settings</button></div>}
+            {custom && <div className="notice own"><p>This clip has its own settings.</p>{p.clips.length > 1 && <button type="button" className="btn" onClick={share}>Use this look for all clips</button>}<button type="button" className="btn" onClick={() => edit({ overrides: {} }, 0)}>Go back to the shared look</button></div>}
             <RecipeEditor key={custom ? "c" : "d"} r={r} set={setRecipe} skipFind initial="captions" />
           </>}
           {tab === "post" && <Post key={tick} c={c} edit={edit} disclosure={r.brand.disclosure} srt={fresh && c.words.length ? `${url}/srt` : undefined} />}

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import brain, effects, fonts, translate
+from . import brain, bumper, effects, fonts, translate
 from . import lexicon as lx
 from .captions import build_ass, build_srt, for_sd, ink, keyword, level, shown, split, stickers
 from .compose import Compositor, planes
@@ -456,8 +456,6 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     ass.parent.mkdir(exist_ok=True)
     sm = seams(pl, tl) if r.captions.smart else []
     _write_ass(ass, build_ass(words, tl.duration, W, H, r.captions, r.hook, clip.title, r.brand, r.audio.censor != "off", sm, r.end))
-    if not aspect:
-        (out_dir / f"{clip.id}.srt").write_text(build_srt(words), "utf-8")
     look = look_filter(r.look, auto_look(folder, src, clip, r))
     try:
         look = lut_filter(lut_file(r.look, folder / "cache")) + look
@@ -475,6 +473,11 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
         raise Cancelled()
     graph, label = audio_graph(tl, clip, r, src.has_audio, bool(music), gain, bool(sfx), voice is not None)
     _, enc = encoder_args("x264" if plain else st.encoder, r.export.codec, r.export.quality)
+    lufs = r.audio.loudness if r.audio.normalize else None
+    before, after = ([bumper.convert(f, W, H, fps, enc, r.export.audio_kbps, lufs, cancel)] if (f := bumper.asset(x)) else [] for x in (r.brand.intro, r.brand.outro))
+    late = sum(probe(x)["duration"] for x in before)
+    if not aspect:
+        (out_dir / f"{clip.id}.srt").write_text(build_srt([w | dict(s=w["s"] + late, e=w["e"] + late) for w in words]), "utf-8")
     tmp = out_dir / f"{stem}.{os.getpid()}.part.mp4"
     dec = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", *seek_opts(source), "-ss", f"{clip.start:.3f}", "-t", f"{clip.end - clip.start + .2:.3f}",
            "-i", str(source), "-map", "0:v:0", "-an", "-vf", _decode_filter(grid, dw, dh, src.hdr) + look, "-f", "rawvideo", "-"]
@@ -569,6 +572,12 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     if abs(got - n_out / fps) > max(1, .05 * n_out / fps):
         tmp.unlink(missing_ok=True)
         raise MediaError("The render came out incomplete.")
+    if before or after:
+        try:
+            bumper.join([*before, tmp, *after], tmp, enc, r.export.audio_kbps, cancel)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
     final = out_dir / f"{stem}.mp4"
     swap(tmp, final)
     if aspect:
@@ -581,4 +590,4 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
                    next((v for u, w, v in seams(pl, Timeline([(0, clip.end - clip.start)], 1, grid)) if u <= best[2] <= w), .74))  # not over a face
         except (OSError, subprocess.SubprocessError) as x:  # the clip itself is fine
             log.warning("cover of clip %s: %s", clip.id, x)
-    return dict(cover=cover.exists(), file=final.name, size=final.stat().st_size, duration=round(n_out / fps, 2), took=round(time.time() - t_start, 1), at=time.time())
+    return dict(cover=cover.exists(), file=final.name, size=final.stat().st_size, duration=round(n_out / fps + late + sum(probe(x)["duration"] for x in after), 2), took=round(time.time() - t_start, 1), at=time.time())

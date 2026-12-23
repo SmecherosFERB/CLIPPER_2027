@@ -29,7 +29,7 @@ export interface Recipe {
   cuts: { remove_silence: boolean; max_pause: number; remove_fillers: boolean; breath: number; speed: number; transition: string; transition_gap: number; fade_in: number; fade_out: number };
   audio: { normalize: boolean; loudness: number; clean: number; cleaner: string; clarity: number; music: string; music_volume: number; music_start: number; duck: boolean; censor: string; sfx: string; sfx_volume: number };
   brand: {
-    logo: string; logo_size: number; logo_pos: string; logo_x: number; logo_y: number; logo_opacity: number; handle: string; handle_y: number; progress: boolean;
+    intro: string; outro: string; logo: string; logo_size: number; logo_pos: string; logo_x: number; logo_y: number; logo_opacity: number; handle: string; handle_y: number; progress: boolean;
     progress_pos: string; progress_height: number; progress_color: string; disclosure: string;
   };
   export: { codec: string; quality: string; audio_kbps: number; name: string; srt: boolean; txt: boolean; cover: boolean; also: string[] };
@@ -71,7 +71,7 @@ export interface Preview {
 }
 export interface Translation { to: string; lines: { text: string; out: string; mine: boolean }[]; left: number; busy?: boolean; error?: string; arriving?: number }
 export interface Preset { id: string; name: string; builtin: boolean; recipe: Recipe }
-export interface Asset { id: string; name: string; kind: "music" | "image" | "lut" }
+export interface Asset { id: string; name: string; kind: "music" | "image" | "lut" | "video" }
 export interface Font { name: string; file: string; line: number; wide: number; mine: boolean }
 export interface Settings {
   llm_provider: "none" | "anthropic" | "openai"; llm_model: string; llm_api_key: string; llm_base_url: string; speech_quality: string;
