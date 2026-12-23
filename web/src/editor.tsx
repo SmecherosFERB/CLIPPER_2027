@@ -273,7 +273,7 @@ function Transcript({ c, now, onSeek, onWords, onBounds, onCover, onNote, onScen
           <input autoFocus aria-label="Corrected text" value={typing} onChange={(e) => setTyping(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setTyping(null)} /><button className="btn primary">Done</button></form>
           : some ? <>
             <button type="button" className="btn" onClick={() => setTyping(W.slice(lo, hi + 1).map((w) => w.t).join(" "))}><Icon n="edit" />Correct</button>
-            <button type="button" className="btn" onClick={cut}><Icon n={allCut ? "redo" : "cut"} />{allCut ? "Put back" : "Cut from video"}</button>
+            <button type="button" className="btn" onClick={cut} title={allCut ? "Put these words back" : "Cut these words from the video"}><Icon n={allCut ? "redo" : "cut"} />{allCut ? "Put back" : "Cut"}</button>
             <button type="button" className="btn" aria-pressed={allHi} title="Color these words for as long as they are shown" onClick={() => onWords(W.map((w, i) => (i >= lo && i <= hi ? { ...w, hi: !allHi } : w)))}><Icon n="brush" />Highlight</button>
             <button type="button" className="btn" onClick={() => setFaces(true)}>{W[lo].em ? <span aria-hidden>{W[lo].em}</span> : <Icon n="smile" />}Emoji</button>
             <button type="button" className="btn" title="Cover these words with a picture or a video" onClick={() => onCover(W[lo].s, Math.min(c.end, Math.max(W[hi].e, W[lo].s + 1.5)))}><Icon n="image" />Picture</button>
