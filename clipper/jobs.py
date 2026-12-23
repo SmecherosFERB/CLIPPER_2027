@@ -346,13 +346,20 @@ def _listen(pid, p: Project, d: Path, src: Path, wav: Path, info: dict, prog, ev
         return np.array(r["m"], np.float32), r["c"]
 
     # cu memorie puțină, pe rând: transcrierea la urmă, când celelalte au terminat
-    with ThreadPoolExecutor(1 if tight(2) else 3) as ex:
-        fv, fr, fw = ex.submit(visual), ex.submit(react), ex.submit(words)
-        try:
-            w, r, (m, c) = fw.result(), fr.result(), fv.result()
-        except BaseException:
-            ev.set()  # oprim și celelalte etape
-            raise
+    ours = False
+    try:
+        with ThreadPoolExecutor(1 if tight(2) else 3) as ex:
+            fv, fr, fw = ex.submit(visual), ex.submit(react), ex.submit(words)
+            try:
+                w, r, (m, c) = fw.result(), fr.result(), fv.result()
+            except BaseException:
+                ours = not ev.is_set()
+                ev.set()  # oprim și celelalte etape
+                raise
+    except BaseException:
+        if ours:
+            ev.clear()  # s-au oprit toate; nu omul a anulat, deci eroarea trebuie să ajungă la el
+        raise
     db = signals.loudness(wav, dur) if info["has_audio"] else np.full(signals.grid(dur), -60, np.float32)
     with store.edit(pid) as q:
         q.source.transcript = w["kind"] if w["words"] else "none"

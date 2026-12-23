@@ -603,3 +603,35 @@ def test_deleted_while_working_is_not_an_error(monkeypatch, caplog):
     jobs._run(pid, threading.Event())
     jobs._render(pid, cid, threading.Event())
     assert not [r for r in caplog.records if r.levelname == "ERROR"]
+
+
+@pytest.mark.parametrize("part, err", [("full", media.MediaError("Transcrierea are nevoie de memorie")), ("full", RuntimeError("ceva")), ("visual", media.MediaError("Imaginea nu merge"))])
+def test_error_in_one_stage_reaches_the_user(monkeypatch, part, err):
+    """O etapă care dă greș le oprește pe celelalte; asta nu trebuie să arate ca o anulare."""
+    pid = put("queued")
+    d = store.folder(pid)
+    (d / "source.mp4").write_bytes(b"x")
+
+    def broken(*a, **k):
+        raise err
+
+    def slow(result):
+        def go(*a, **k):
+            for _ in range(100):
+                if any(isinstance(x, threading.Event) and x.is_set() for x in [*a, *k.values()]):
+                    raise media.Cancelled()
+                time.sleep(.02)
+            return result
+        return go
+    info = {"duration": 60.0, "width": 640, "height": 360, "fps": 30.0, "has_audio": True, "hdr": False}
+    monkeypatch.setattr(media, "probe", lambda *a, **k: info)
+    monkeypatch.setattr(media, "extract_wav", lambda src, dst, ev: dst.write_bytes(b"x"))
+    monkeypatch.setattr(media, "wav_ok", lambda f: True)
+    monkeypatch.setattr(signals, "reactions", slow({}))
+    monkeypatch.setattr(signals, "visual", slow(([], [])))
+    monkeypatch.setattr(transcribe, "full", slow(([], "ro")))
+    monkeypatch.setattr(transcribe if part == "full" else signals, part, broken)
+    ev = threading.Event()
+    jobs._run(pid, ev)
+    p = store.get(pid)
+    assert p.status == "error" and p.error == (str(err) if isinstance(err, media.MediaError) else safe.explain(err)), (p.status, p.error)
