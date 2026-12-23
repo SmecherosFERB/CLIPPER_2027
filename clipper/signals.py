@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import functools
+import logging
 import subprocess
 import threading
 import wave
@@ -13,6 +14,7 @@ import numpy as np
 from .config import ASSETS, MODELS
 from .media import Cancelled
 
+log = logging.getLogger("clipper")
 HOP = 0.5  # rezoluția semnalelor, în secunde
 _YAMNET = "https://huggingface.co/zeropointnine/yamnet-onnx/resolve/main/yamnet.onnx"
 _REACT = {  # clase AudioSet -> cât spun despre o reacție puternică
@@ -67,6 +69,24 @@ def quiet_point(wav: Path, t: float, lo: float, hi: float) -> float:
     k = int(cost.argmin())
     now = int(np.abs(at - t).argmin())
     return round(float(at[k]), 3) if db[k] < db[now] - 3 else t  # sub 3 dB diferența nu se aude
+
+
+@functools.lru_cache(maxsize=256)
+def voice(wav: Path, start: float, end: float) -> tuple[tuple[float, float], ...]:
+    """Unde vorbește cineva între start și end (timp relativ la start), după sunet, nu după transcriere."""
+    try:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+        with wave.open(str(wav)) as w:
+            sr = w.getframerate()
+            w.setpos(min(int(start * sr), w.getnframes()))
+            x = np.frombuffer(w.readframes(int((end - start) * sr)), np.int16).astype(np.float32) / 32768
+        if sr != 16000 or len(x) < 1024:
+            return ()
+        found = get_speech_timestamps(x, VadOptions(min_silence_duration_ms=100, speech_pad_ms=30, min_speech_duration_ms=100))
+        return tuple((v["start"] / sr, v["end"] / sr) for v in found)
+    except Exception as e:  # fără detector tăiem doar după transcriere
+        log.warning("detectorul de voce: %s", e)
+        return ()
 
 
 @functools.lru_cache(maxsize=1)

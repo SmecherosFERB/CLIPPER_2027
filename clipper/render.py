@@ -17,30 +17,60 @@ from .config import FONTS, LIBRARY, load_settings, swap
 from .framing import at, build, cached, output_size
 from .media import Cancelled, MediaError, encoder_args, last_line, seek_opts
 from .models import Clip, Look, Recipe, Source
+from .signals import voice
 
 
 # -- cronologia clipului -----------------------------------------------------
 
 
-def keep_segments(clip: Clip, r: Recipe, has_speech: bool = True) -> list[tuple[float, float]]:
+def _spoken(a: float, b: float, speech, fillers: bool, gone: tuple[bool, bool]) -> list[tuple[float, float]]:
+    """Ce se aude totuși vorbit într-o pauză din transcriere: coada unui cuvânt, începutul următorului sau vorbă ratată.
+    gone: cuvântul dinainte sau de după e el însuși tăiat, deci nu îi păstrăm marginile."""
+    out = []
+    for s, e in speech:
+        s, e = max(a, s), min(b, e)
+        if e - s < .05:
+            continue
+        if e - s >= .7:
+            out.append((s, e))
+        elif s < a + .1:
+            if not gone[0]:
+                out.append((a, min(e, a + .4)))
+        elif e > b - .1:
+            if not gone[1]:
+                out.append((max(s, b - .3), b))
+        elif not fillers:  # un „ăă” izolat, netranscris, cade odată cu bâlbele
+            out.append((s, e))
+    return out
+
+
+def keep_segments(clip: Clip, r: Recipe, speech=()) -> list[tuple[float, float]]:
     """Ce păstrăm din clip (timp relativ la clip): fără pauze lungi, bâlbe sau cuvintele tăiate manual."""
     dur = clip.end - clip.start
     words = [(w.s - clip.start, w.e - clip.start, w.t, w.cut) for w in clip.words]
+    gone = [cut or (r.cuts.remove_fillers and lx.is_filler(t)) for _, _, t, cut in words]
     drop: list[tuple[float, float]] = []
     for i, (s, e, t, cut) in enumerate(words):
-        if cut or (r.cuts.remove_fillers and lx.is_filler(t)):
+        if gone[i]:
             p = words[i - 1][1] if i else 0.0
             n = words[i + 1][0] if i + 1 < len(words) else dur
             drop.append((max(p, s - .03), min(n, e + .04)))
-    if r.cuts.remove_silence and words and has_speech:
+    if r.cuts.remove_silence and words:
         pad = min(r.cuts.breath, r.cuts.max_pause / 2)
         marks = [0.0] + [x for s, e, _, _ in words for x in (s, e)] + [dur]
         for k in range(0, len(marks), 2):
-            a, b = marks[k], marks[k + 1]
-            if b - a > r.cuts.max_pause:
-                a2 = a + (pad if k else 0)
-                b2 = b - (pad if k + 2 < len(marks) else -0.0)
-                if k + 2 >= len(marks):
+            x = marks[k]
+            quiet = []
+            near = (k > 0 and gone[k // 2 - 1], k // 2 < len(gone) and gone[k // 2])
+            for s, e in _spoken(x, marks[k + 1], speech, r.cuts.remove_fillers, near):
+                quiet.append((x, s))
+                x = e
+            quiet.append((x, marks[k + 1]))
+            for n, (a, b) in enumerate(quiet):
+                if b - a <= r.cuts.max_pause:
+                    continue
+                a2, b2 = a + (pad if k or n else 0), b - pad
+                if k + 2 >= len(marks) and n + 1 == len(quiet):
                     a2, b2 = a + .35, b  # la final lăsăm puțină respirație
                     if b - a < 1.7:  # probabil râs sau aplauze păstrate intenționat
                         continue
@@ -56,6 +86,12 @@ def keep_segments(clip: Clip, r: Recipe, has_speech: bool = True) -> list[tuple[
     if dur - t > .06:
         keep.append((t, dur))
     return keep or [(0.0, dur)]
+
+
+def heard(folder: Path, clip: Clip, r: Recipe) -> tuple[tuple[float, float], ...]:
+    """Vorba din sunetul clipului, când trebuie să știm ce pauze sunt pauze cu adevărat."""
+    wav = folder / "audio.wav"
+    return voice(wav, clip.start, clip.end) if r.cuts.remove_silence and clip.words and wav.exists() else ()
 
 
 class Timeline:
@@ -133,7 +169,7 @@ def preview(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str) -> dic
     """Tot ce îi trebuie browserului ca să arate clipul exact cum va fi randat, fără să îl randeze."""
     from .captions import groups, keyword, max_chars, shown
     pl = plan(folder, src, clip, r, genre)
-    tl = Timeline(keep_segments(clip, r), r.cuts.speed, min(60.0, src.fps))
+    tl = Timeline(keep_segments(clip, r, heard(folder, clip, r)), r.cuts.speed, min(60.0, src.fps))
     W, H = output_size(r.frame)
     st, censor = r.captions, r.audio.censor != "off"
     gs = groups(tl.words(clip, r.cuts.remove_fillers), 1 if st.animation == "word" else st.max_words, max_chars(st, W, H))
@@ -435,7 +471,7 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     W, H = output_size(r.frame)
     grid = min(60.0, src.fps)  # ritmul la care citim sursa
     fps = float(r.frame.fps or grid)
-    keep = keep_segments(clip, r)
+    keep = keep_segments(clip, r, heard(folder, clip, r))
     tl = Timeline(keep, r.cuts.speed, grid)
     if tl.duration < .3:
         raise MediaError("Clipul ar fi gol: ai tăiat tot textul din el.")

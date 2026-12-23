@@ -43,6 +43,7 @@ Aplicația se deschide la <http://localhost:8027>. Prima pornire instalează dep
 
 3. Scade nota clipurilor cu porțiuni moarte la mijloc și a celor cu reclame sau îndemnuri la abonare.
 4. Combină notele după tipul de conținut și după ponderile tale, apoi alege momente care nu se suprapun și nu repetă același subiect.
+5. Așază începutul și sfârșitul în pauza reală din sunet. Când scoate pauzele, ascultă și sunetul, nu doar transcrierea, ca să nu taie vorba cuiva.
 
 Scorul 0-99 compară momentele din același video. Nu este o garanție de vizualizări. Unde nu se vorbește (gaming, sport), alege după energie.
 

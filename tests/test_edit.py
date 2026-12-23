@@ -236,3 +236,21 @@ def test_peaky_voice_still_reaches_the_target(tmp_path):
     o = tmp_path / "o.wav"
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=d=0.1", "-i", str(f), "-filter_complex", g, "-map", f"[{out}]", str(o)], check=True)
     assert abs(_lufs(o) - want) < 1.2
+
+
+def test_pauses_with_untranscribed_speech_are_kept():
+    ws = [Word(s=0, e=1, t="Unu"), Word(s=4, e=5, t="doi"), Word(s=5, e=6, t="trei")]
+    c = Clip(id="v", start=0, end=6, words=ws)
+    r = Recipe()
+    r.cuts.remove_silence, r.cuts.max_pause, r.cuts.breath, r.cuts.remove_fillers = True, .5, .1, True
+    gone = lambda k, t: not any(a <= t < b for a, b in k)
+    assert gone(keep_segments(c, r), 2.5)
+    k = keep_segments(c, r, [(2, 3)])  # cineva vorbește, dar transcrierea a ratat
+    assert not gone(k, 2.5) and gone(k, 1.5) and gone(k, 3.5)
+    k = keep_segments(c, r, [(0, 1.3), (3.8, 6)])  # cuvintele țin mai mult decât zice transcrierea
+    assert not gone(k, 1.25) and not gone(k, 3.85) and gone(k, 2.5)
+    assert gone(keep_segments(c, r, [(2.3, 2.7)]), 2.5)  # un „ăă” scurt cade odată cu bâlbele
+    r.cuts.remove_fillers = False
+    assert not gone(keep_segments(c, r, [(2.3, 2.7)]), 2.5)
+    ws[0].cut = True  # coada unui cuvânt tăiat nu rămâne în urmă
+    assert gone(keep_segments(c, r, [(0, 1.3)]), 1.2)
