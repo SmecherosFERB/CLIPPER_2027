@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -282,11 +283,15 @@ def _fetch(yt_dlp, url: str, dest: Path, progress, cancel: threading.Event) -> d
 
 
 def _meta(i: dict) -> dict:
-    return dict(title=i.get("title") or "", channel=i.get("channel") or i.get("uploader") or "",
-                duration=i.get("duration") or 0, language=(i.get("language") or "").split("-")[0],
-                heatmap=[[h["start_time"], h["end_time"], h["value"]] for h in i.get("heatmap") or [] if {"start_time", "end_time", "value"} <= h.keys()],
-                chapters=[[c["start_time"], c.get("end_time") or 0, c.get("title") or ""] for c in i.get("chapters") or [] if c.get("start_time") is not None],
-                tags=(i.get("tags") or [])[:20])
+    """Doar ce folosim, în forma pe care o așteptăm: site-urile lasă des câmpuri goale sau de alt tip."""
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    text = lambda x: x if isinstance(x, str) else ""
+    rows = lambda k: [x for x in i.get(k) or [] if isinstance(x, dict)] if isinstance(i.get(k), list) else []
+    return dict(title=text(i.get("title")), channel=text(i.get("channel")) or text(i.get("uploader")),
+                duration=i["duration"] if num(i.get("duration")) else 0, language=text(i.get("language")).split("-")[0],
+                heatmap=sorted([h["start_time"], h["end_time"], h["value"]] for h in rows("heatmap") if all(num(h.get(k)) for k in ("start_time", "end_time", "value"))),
+                chapters=[[c["start_time"], c["end_time"] if num(c.get("end_time")) else 0, text(c.get("title"))] for c in rows("chapters") if num(c.get("start_time"))],
+                tags=[x for x in i.get("tags") or [] if isinstance(x, str)][:20] if isinstance(i.get("tags"), list) else [])
 
 
 def _captions(y, info: dict, dest: Path) -> str:

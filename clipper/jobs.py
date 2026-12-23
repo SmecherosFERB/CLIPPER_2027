@@ -369,6 +369,26 @@ def _listen(pid, p: Project, d: Path, src: Path, wav: Path, info: dict, prog, ev
     return w["words"], w["lang"], r, db, m, c
 
 
+def _wait_for(ev: threading.Event, fn, *args):
+    """O cerere pe internet poate dura minute întregi; butonul Oprește nu are de ce să o aștepte."""
+    box: dict = {}
+
+    def go():
+        try:
+            box["ok"] = fn(*args)
+        except BaseException as e:
+            box["err"] = e
+    t = threading.Thread(target=go, name="ai", daemon=True)
+    t.start()
+    while t.is_alive():
+        if ev.is_set():
+            raise media.Cancelled()
+        t.join(.3)
+    if "err" in box:
+        raise box["err"]
+    return box["ok"]
+
+
 def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, ev) -> None:
     prog("find", 0)
     p = store.get(pid)
@@ -386,13 +406,15 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
     want = r.find.count if r.find.count_mode == "fixed" else max(4, min(20, round((f.hi - f.lo) / 90)))
     if use_ai:
         try:
-            ai = f.score(llm.propose(f, p.source.title, want))
+            ai = f.score(_wait_for(ev, llm.propose, f, p.source.title, want))
             for c in ai:
                 llm.blend(c)
             if ai:
                 for c in cands:
                     c.score *= .88  # restul rămân ca rezervă dacă AI-ul propune prea puține
                 cands += ai
+        except media.Cancelled:
+            raise
         except Exception as e:
             if not isinstance(e, llm.LLMError):
                 log.exception("propunerile AI")
@@ -410,8 +432,10 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
     copy = {}
     if chosen and use_ai and not notes:
         try:
-            copy = llm.write_copy([(i, " ".join(w[2] for w in words if c.start - .05 <= (w[0] + w[1]) / 2 <= c.end + .05))
+            copy = _wait_for(ev, llm.write_copy, [(i, " ".join(w[2] for w in words if c.start - .05 <= (w[0] + w[1]) / 2 <= c.end + .05))
                                    for i, c in enumerate(chosen)], p.source.title)
+        except media.Cancelled:
+            raise
         except Exception as e:
             if not isinstance(e, llm.LLMError):
                 log.exception("titlurile AI")

@@ -666,3 +666,51 @@ def test_one_app_per_data_folder(tmp_path):
     a.kill()
     a.wait()
     assert b.communicate(timeout=30)[0].strip() == "True"
+
+
+def test_strange_site_data_is_cleaned():
+    odd = [None, [], {}, "x", 5, -1, True, float("nan"), [None], [{}], [{"start_time": None, "end_time": 1, "value": 2}], [{"start_time": 1, "end_time": 2, "value": .5}], ["a"], {"a": 1}]
+    for k in ("title", "channel", "uploader", "duration", "language", "heatmap", "chapters", "tags"):
+        for v in odd:
+            m = download._meta({k: v})
+            assert isinstance(m["title"] + m["channel"] + m["language"], str) and all(len(x) == 3 for x in m["heatmap"] + m["chapters"])
+            signals.heat(m["heatmap"], 60)
+            safe.json.dumps(m, allow_nan=False)
+
+
+def test_stop_works_while_the_ai_is_thinking():
+    ev = threading.Event()
+    threading.Timer(.2, ev.set).start()
+    t = time.time()
+    with pytest.raises(media.Cancelled):
+        jobs._wait_for(ev, time.sleep, 20)
+    assert time.time() - t < 3
+    assert jobs._wait_for(threading.Event(), lambda a: a + 1, 1) == 2
+    with pytest.raises(ZeroDivisionError):
+        jobs._wait_for(threading.Event(), lambda: 1 / 0)
+
+
+def test_claude_answer_in_the_wrong_shape_is_asked_again(monkeypatch):
+    import anthropic
+    from types import SimpleNamespace as N
+
+    from clipper import llm
+    good = llm.Picks(clips=[])
+
+    def client(answers):
+        def parse(**k):
+            a = answers.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return a
+        monkeypatch.setattr(anthropic, "Anthropic", lambda **k: N(beta=N(messages=N(parse=parse))))
+    st = config.Settings(llm_provider="anthropic", llm_api_key="x")
+    for first in (N(stop_reason="schema_enforcement_failed", parsed_output=None), json.JSONDecodeError("x", "y", 0)):
+        client([first, N(stop_reason="end_turn", parsed_output=good)])
+        assert llm.ask("s", "u", llm.Picks, st) is good
+        client([first, first])
+        with pytest.raises(llm.LLMError):
+            llm.ask("s", "u", llm.Picks, st)
+    client([N(stop_reason="refusal", parsed_output=None)])
+    with pytest.raises(llm.LLMError, match="refuzat"):
+        llm.ask("s", "u", llm.Picks, st)
