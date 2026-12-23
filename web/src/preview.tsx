@@ -182,11 +182,11 @@ export function LivePlayer({ src, start, end, plan, r, title, logo, onTime, api 
         if (shot.layout === "fit") {
           if (plan.background === "color") { x.fillStyle = plan.background_color; x.fillRect(0, 0, W, H); }
           else {
-            const a = W / H, sw = Math.min(vw, vh * a), sh = Math.min(vh, vw / a);
+            const [bx, by, bw, bh] = plan.box, a = W / H, sw = Math.min(vw * bw, vh * bh * a), sh = Math.min(vh * bh, (vw * bw) / a);
             small.width = 20; small.height = Math.max(8, Math.round(20 / a));
             const y = small.getContext("2d")!;
             y.imageSmoothingQuality = "high";
-            y.drawImage(v, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, small.width, small.height);
+            y.drawImage(v, bx * vw + (vw * bw - sw) / 2, by * vh + (vh * bh - sh) / 2, sw, sh, 0, 0, small.width, small.height);
             x.imageSmoothingQuality = "high";
             x.drawImage(small, 0, 0, W, H);
             x.fillStyle = "rgba(0,0,0,.4)"; x.fillRect(0, 0, W, H);

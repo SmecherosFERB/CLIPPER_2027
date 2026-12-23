@@ -60,6 +60,7 @@ class Frame(Part):
     background_color: str = Field("#101418", pattern=r"^#[0-9a-fA-F]{6}$")
     cam_share: float = Field(0.36, ge=0.2, le=0.6)  # cât ocupă camera în layout-ul gaming
     height: Literal[720, 1080] = 1080  # latura scurtă a clipului
+    trim_bars: bool = True  # taie benzile negre care fac parte din sursă
     fps: Literal[0, 24, 30, 60] = 0  # 0 = ca în sursă (max 60)
 
 
@@ -193,6 +194,7 @@ class Source(BaseModel):
     fps: float = 0
     has_audio: bool = True
     hdr: bool = False
+    box: list[float] = [0, 0, 1, 1]  # imaginea propriu-zisă, fără benzile negre din sursă
     language: str = ""
     heatmap: bool = False
     transcript: Literal["", "captions", "whisper", "none"] = ""

@@ -69,6 +69,12 @@ def test_upload_to_rendered_clips(client, project):
         assert abs(i["duration"] - (c["end"] - c["start"])) < .15
 
 
+def test_black_bar_detection(tmp_path):
+    f = tmp_path / "bars.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:d=3,pad=640:480:0:60", "-pix_fmt", "yuv420p", str(f)], check=True)
+    assert media.picture_box(f, 3) == pytest.approx([0, .125, 1, .75], abs=.01)
+
+
 def test_edit_marks_dirty_and_rerenders(client, project):
     pid, c = project["id"], project["clips"][1]
     u = f"/api/projects/{pid}/clips/{c['id']}"
@@ -148,3 +154,62 @@ def test_llm_proposals_are_clamped(monkeypatch):
     assert len(got) == 1 and got[0].end - got[0].start <= 21
     llm.blend(got[0])
     assert got[0].reasons[0] == "ai" and 0 <= got[0].score <= 1
+
+
+@pytest.fixture
+def ai_server():
+    """Imită API-ul Claude și unul compatibil OpenAI; păstrează cererile primite."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        reply = {"clips": [{"id": 0, "title": "Titlu", "description": "Descriere?", "hashtags": ["bani"]}]}
+        stop = "end_turn"
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            seen.append((self.path, dict(self.headers), body))
+            text = json.dumps(H.reply)
+            if "messages" in self.path:
+                out = {"id": "msg_1", "type": "message", "role": "assistant", "model": body["model"], "stop_reason": H.stop, "stop_sequence": None,
+                       "content": [{"type": "text", "text": text}] if H.stop == "end_turn" else [], "usage": {"input_tokens": 1, "output_tokens": 1}}
+            else:
+                out = {"choices": [{"message": {"content": "```json\n" + text + "\n```"}}]}
+            raw = json.dumps(out).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *a):
+            pass
+    s = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{s.server_port}", seen, H
+    s.shutdown()
+
+
+def test_claude_request_and_refusal(ai_server, monkeypatch):
+    url, seen, H = ai_server
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", url)
+    s = config.Settings(llm_provider="anthropic", llm_api_key="k")
+    assert llm.ask("s", "u", llm.Copies, s).clips[0].title == "Titlu"
+    body = seen[0][2]
+    assert body["output_config"]["format"]["type"] == "json_schema" and body["fallbacks"] == "default"
+    H.stop = "refusal"
+    with pytest.raises(llm.LLMError):
+        llm.ask("s", "u", llm.Copies, s)
+
+
+def test_openai_compatible_request(ai_server):
+    url, seen, H = ai_server
+    s = config.Settings(llm_provider="openai", llm_base_url=url + "/v1", llm_model="qwen")
+    assert llm.ask("s", "u", llm.Copies, s).clips[0].hashtags == ["bani"]
+    assert seen[0][0] == "/v1/chat/completions" and "Authorization" not in seen[0][1]
+    H.reply = {"altceva": 1}
+    with pytest.raises(llm.LLMError):
+        llm.ask("s", "u", llm.Copies, s)
+    with pytest.raises(llm.LLMError):
+        llm.ask("s", "u", llm.Copies, config.Settings(llm_provider="openai", llm_base_url="http://127.0.0.1:9/v1", llm_model="x"))

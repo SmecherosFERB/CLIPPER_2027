@@ -1,0 +1,12 @@
+services:
+  clipper:
+    build: .
+    ports:
+      # doar de pe calculatorul acesta; pentru rețea scoate 127.0.0.1 și setează o parolă
+      - "127.0.0.1:8027:8027"
+    environment:
+      CLIPPER_PASSWORD: ${CLIPPER_PASSWORD:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - ./data:/data
+    restart: unless-stopped

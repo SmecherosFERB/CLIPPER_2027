@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from .config import ASSETS
-from .media import Cancelled
+from .media import Cancelled, seek_opts
 from .models import Frame
 
 ASPECT = {"9:16": 9 / 16, "4:5": 4 / 5, "1:1": 1.0, "16:9": 16 / 9}
@@ -39,7 +39,7 @@ def analyze(src: Path, start: float, end: float, w: int, h: int, fps: float, can
     dh = int(round(dw * h / w / 2) * 2)
     dw = dw // 2 * 2
     rate = min(30.0, fps)
-    p = subprocess.Popen(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}",
+    p = subprocess.Popen(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", *seek_opts(src), "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}",
                           "-i", str(src), "-map", "0:v:0", "-an", "-vf", f"fps={rate},scale={dw}:{dh}:flags=bilinear,format=bgr24",
                           "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     det = cv2.FaceDetectorYN.create(str(MODEL), "", (dw, dh), 0.72, 0.3, 50)
@@ -191,9 +191,18 @@ def tracks(faces: list) -> list[Track]:
     return sorted(keep, key=lambda t: -(t.h * len(t.t) / n))
 
 
-def build(an: dict, fr: Frame, sw: int, sh: int, genre: str = "talk", beats: list[float] | None = None) -> dict:
-    """Din analiză + setări la planul final."""
+def build(an: dict, fr: Frame, sw: int, sh: int, genre: str = "talk", beats: list[float] | None = None,
+          box: list[float] = (0, 0, 1, 1)) -> dict:
+    """Din analiză + setări la planul final. Calculele se fac în imaginea fără benzi, apoi se traduc în cadrul întreg."""
     dur = an["duration"]
+    bx, by, bw, bh = box if fr.trim_bars else (0, 0, 1, 1)
+    if (bw, bh) != (1, 1):
+        sw, sh = sw * bw, sh * bh
+        mo = np.array(an["motion"])
+        rows, cols = mo.shape
+        an = an | dict(faces=[[t, [o | dict(x=(o["x"] - bx) / bw, y=(o["y"] - by) / bh, w=o["w"] / bw, h=o["h"] / bh) for o in r]]
+                              for t, r in an["faces"]],
+                       motion=mo[int(by * rows):max(1, round((by + bh) * rows)), int(bx * cols):max(1, round((bx + bw) * cols))].tolist())
     src_a, out_a = sw / sh, ASPECT[fr.aspect]
     edges = [0.0, *[c for c in an["cuts"] if .2 < c < dur - .1], dur]
     spans = [(a, b) for a, b in zip(edges, edges[1:]) if b - a > .01]
@@ -203,11 +212,15 @@ def build(an: dict, fr: Frame, sw: int, sh: int, genre: str = "talk", beats: lis
         rows = [(t, r) for t, r in an["faces"] if a - 1e-3 <= t < b - 1e-3]
         tr = tracks(rows)
         shots.append(dict(s=round(a, 4), e=round(b, 4), **_shot(fr, tr, a, b, src_a, out_a, cam, genre, an)))
+    if (bw, bh) != (1, 1):
+        for s in shots:
+            for p in s["panels"]:
+                p["path"] = [[t, round(bx + x * bw, 5), round(by + y * bh, 5), round(w * bw, 5), round(h * bh, 5)] for t, x, y, w, h in p["path"]]
     zooms = []
     if fr.punch > 0 and beats:
         pts = [0.0, *[x for x in beats if 0 < x < dur], dur]
         zooms = [[round(a, 3), round(b, 3), round(1 + fr.punch, 3)] for k, (a, b) in enumerate(zip(pts, pts[1:])) if k % 2 and b - a > .4]
-    return dict(duration=dur, aspect=out_a, background=fr.background, background_color=fr.background_color, shots=shots, zooms=zooms)
+    return dict(duration=dur, aspect=out_a, box=[bx, by, bw, bh], background=fr.background, background_color=fr.background_color, shots=shots, zooms=zooms)
 
 
 def _facecam(an: dict, spans) -> tuple | None:

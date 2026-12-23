@@ -134,3 +134,15 @@ def test_recipe_rejects_bad_values_and_overrides_merge():
     c = Clip(start=0, end=5, overrides={"captions": {"size": 6}, "nimic": {"a": 1}})
     r = c.recipe(Recipe(captions=dict(uppercase=False)))
     assert r.captions.size == 6 and not r.captions.uppercase
+
+
+@pytest.mark.parametrize("layout", ["auto", "fit", "center"])
+def test_black_bars_are_left_out(layout):
+    box = [0, .125, 1, .75]
+    pl = build(analysis([(.5, .45, .15, .25, 1.)]), Frame(layout=layout), 640, 480, box=box)
+    for sh in pl["shots"]:
+        for p in sh["panels"]:
+            for _, x, y, w, h in p["path"]:
+                assert y >= .1249 and y + h <= .8751
+    kept = build(analysis([]), Frame(layout="center", trim_bars=False), 640, 480, box=box)
+    assert kept["shots"][0]["panels"][0]["path"][0][4] == 1

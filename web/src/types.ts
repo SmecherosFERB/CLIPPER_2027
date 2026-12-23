@@ -8,7 +8,7 @@ export interface Recipe {
   };
   frame: {
     aspect: "9:16" | "4:5" | "1:1" | "16:9"; layout: string; empty: string; focus_x: number; focus_y: number; zoom: number;
-    punch: number; background: string; background_color: string; cam_share: number; height: number; fps: number;
+    punch: number; background: string; background_color: string; cam_share: number; height: number; fps: number; trim_bars: boolean;
   };
   captions: {
     enabled: boolean; animation: string; font: string; size: number; color: string; accent: string; outline: string;
@@ -51,7 +51,7 @@ export interface Project {
 export type Rect = [number, number, number, number];
 export interface Preview {
   duration: number; length: number; width: number; height: number; background: string; background_color: string;
-  keep: [number, number][]; zooms: [number, number, number][];
+  keep: [number, number][]; zooms: [number, number, number][]; box: Rect;
   shots: { s: number; e: number; layout: string; panels: { dst: Rect; path: [number, number, number, number, number][] }[] }[];
   groups: { y: number | null; words: { s: number; e: number; t: string; key: boolean }[] }[];
 }

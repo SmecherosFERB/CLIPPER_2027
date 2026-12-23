@@ -137,6 +137,9 @@ def analyze(pid: str, ev: threading.Event) -> None:
             media.thumbnail(src, min(info["duration"] * .15, 60), d / "poster.jpg")
         except media.MediaError:
             pass
+        box = media.picture_box(src, info["duration"])
+        with store.edit(pid) as q:
+            q.source.box = box
     wav = d / "audio.wav"
     if info["has_audio"] and not wav.exists():
         media.extract_wav(src, wav, ev)

@@ -13,7 +13,7 @@ from . import lexicon as lx
 from .captions import build_ass, build_srt
 from .config import FONTS, LIBRARY, load_settings
 from .framing import at, build, cached, output_size
-from .media import Cancelled, MediaError, encoder_args, last_line
+from .media import Cancelled, MediaError, encoder_args, last_line, seek_opts
 from .models import Clip, Recipe, Source
 
 
@@ -124,7 +124,7 @@ def plan(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, cancel=No
         an = cached(folder / "cache", folder / src.file, clip.start, clip.end, src.width, src.height, src.fps, cancel)
     else:
         an = dict(duration=clip.end - clip.start, cuts=[], faces=[], motion=[[0] * 16] * 9)
-    return build(an, r.frame, src.width, src.height, genre, sentence_beats(clip))
+    return build(an, r.frame, src.width, src.height, genre, sentence_beats(clip), src.box)
 
 
 def preview(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str) -> dict:
@@ -249,7 +249,9 @@ class Compositor:
                 o[:] = c
             return
         a = W / H
+        bx, by, bw, bh = self.pl["box"]
         for k, (f, o) in enumerate(zip(src, self.out)):
+            f = f[int(by * f.shape[0]):round((by + bh) * f.shape[0]), int(bx * f.shape[1]):round((bx + bw) * f.shape[1])]
             fh, fw = f.shape
             sw, sh = min(fw, int(fh * a)), min(fh, int(fw / a))
             x, y = (fw - sw) // 2, (fh - sh) // 2
@@ -370,7 +372,7 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     graph, label = audio_graph(tl, clip, r, src.has_audio, bool(music))
     _, enc = encoder_args(load_settings().encoder)
     tmp = out_dir / f"{clip.id}.part.mp4"
-    dec = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-ss", f"{clip.start:.3f}", "-t", f"{clip.end - clip.start + .2:.3f}",
+    dec = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", *seek_opts(source), "-ss", f"{clip.start:.3f}", "-t", f"{clip.end - clip.start + .2:.3f}",
            "-i", str(source), "-map", "0:v:0", "-an", "-vf", _decode_filter(grid, dw, dh, src.hdr), "-f", "rawvideo", "-"]
     cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{W}x{H}",
            "-r", f"{fps:.6f}", "-i", "-", "-ss", f"{clip.start:.3f}", "-t", f"{clip.end - clip.start + .2:.3f}", "-vn", "-i", str(source)]

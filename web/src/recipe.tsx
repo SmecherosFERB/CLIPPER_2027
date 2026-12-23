@@ -123,6 +123,7 @@ function FrameTab({ r, set }: T) {
       {f.layout === "stack" && <Slider label="Cât ocupă camera" value={f.cam_share} min={0.2} max={0.6} step={0.02} show={pct} onChange={(v) => set("frame", { cam_share: v })} />}
       <Slider label="Apropiere" value={f.zoom} min={1} max={3} step={0.05} show={(v) => `${v.toFixed(2)}×`} onChange={(v) => set("frame", { zoom: v })} />
       <Slider label="Zoom alternant pe propoziții" value={f.punch} min={0} max={0.4} step={0.02} show={(v) => (v ? `+${Math.round(v * 100)}%` : "oprit")} onChange={(v) => set("frame", { punch: v })} />
+      <Toggle label="Taie benzile negre" hint="Doar dacă fac parte din videoul sursă." value={f.trim_bars} onChange={(v) => set("frame", { trim_bars: v })} />
       {f.layout === "auto" && <Seg label="Când nu e nicio față" value={f.empty} onChange={(v) => set("frame", { empty: v })} options={[{ v: "blur", t: "Imaginea întreagă" }, { v: "crop", t: "Decupaj pe acțiune" }]} />}
       <div className="row-fields">
         <Seg label="Fundal" value={f.background} onChange={(v) => set("frame", { background: v })} options={[{ v: "blur", t: "Blur" }, { v: "color", t: "Culoare" }]} />

@@ -159,7 +159,7 @@ function Card({ p, c, picked, onPick, act }: { p: Project; c: Clip; picked: bool
       </div>
       <div className="body">
         <div className="line">{c.score > 0 ? <Score score={c.score} parts={c.parts} /> : <span className="dim">Ales de tine</span>}<span className="dim at">{clock(c.start)}</span></div>
-        <h3><a href={`#/p/${p.id}/${c.id}`}>{c.title || "Fără titlu"}</a></h3>
+        <h3><a href={`#/p/${p.id}/${c.id}`}>{c.title || `Momentul de la ${clock(c.start)}`}</a></h3>
         {why.length > 0 && <p className="why">{why.join(". ")}.</p>}
         {r.status === "error" && <p className="bad">{r.error}</p>}
         {c.dirty && !waiting && <p className="warn">Modificat după randare.</p>}

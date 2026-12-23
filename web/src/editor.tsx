@@ -37,7 +37,7 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
         const x = await patch<Clip>(url, body);
         setC((old) => ({ ...x, ...pending.current, render: old.render }) as Clip);
         onChange(x);
-        if (body.start !== undefined || body.end !== undefined || body.words || body.overrides) await refresh();
+        if (body.start !== undefined || body.end !== undefined || body.words || body.overrides) refresh(); // fără await: previzualizarea poate dura, salvarea nu o așteaptă
       } catch (e) { toast((e as Error).message, true); }
       if (!Object.keys(pending.current).length) setSaving(false);
     });

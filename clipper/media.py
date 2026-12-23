@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 import shutil
 import subprocess
 import threading
@@ -120,7 +121,49 @@ def read_wav(path: Path, start: float = 0, end: float | None = None) -> np.ndarr
 
 
 def thumbnail(src: Path, t: float, dst: Path, width: int = 480) -> None:
-    run(["-ss", f"{max(0, t):.3f}", "-i", src, "-frames:v", "1", "-vf", f"scale={width}:-2", "-q:v", "4", dst])
+    run([*seek_opts(Path(src)), "-ss", f"{max(0, t):.3f}", "-i", src, "-frames:v", "1", "-vf", f"scale={width}:-2", "-q:v", "4", dst])
+
+
+@functools.lru_cache(maxsize=256)
+def seek_opts(src: Path) -> tuple[str, ...]:
+    """Opțiuni puse înainte de -ss. H.264 4:4:4 făcut cu x264 vechi se decodează greșit după un salt dacă
+    ffmpeg nu vede versiunea codorului, scrisă o singură dată, la începutul fișierului."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,pix_fmt", "-of", "csv=p=0", str(src)],
+                       capture_output=True, text=True)
+    if not r.stdout.startswith("h264,yuv444"):
+        return ()
+    with open(src, "rb") as f:
+        m = re.search(rb"x264 - core (\d+)", f.read(4_000_000))
+    return ("-x264_build", m[1].decode()) if m else ()
+
+
+def picture_box(src: Path, duration: float) -> list[float]:
+    """Unde e imaginea, dacă sursa are benzi negre: [x, y, lățime, înălțime] ca fracții din cadru."""
+    import cv2
+    peak = None
+    for k in range(12):
+        r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", *seek_opts(src), "-ss", f"{duration * (k + .5) / 12:.2f}", "-i", str(src), "-frames:v", "1",
+                            "-vf", "scale=640:-2,format=gray", "-f", "image2pipe", "-c:v", "png", "-"], capture_output=True)
+        im = cv2.imdecode(np.frombuffer(r.stdout, np.uint8), cv2.IMREAD_GRAYSCALE) if r.stdout else None
+        if im is not None and (peak is None or im.shape == peak.shape):
+            peak = im if peak is None else np.maximum(peak, im)
+    full = [0, 0, 1, 1]
+    if peak is None:
+        return full
+    out = []
+    for axis in (1, 0):
+        lit = np.flatnonzero(np.percentile(peak, 98, axis=axis) > 32)
+        n = peak.shape[1 - axis]
+        if not len(lit):
+            return full
+        a, b = int(lit[0]), n - 1 - int(lit[-1])
+        # benzile reale sunt simetrice; altfel e doar o scenă întunecată la margine
+        if min(a, b) < .012 * n or abs(a - b) > .03 * n or a + b > .7 * n:
+            out.append((0.0, 1.0))
+        else:
+            out.append(((a + 1) / n, (n - a - b - 2) / n))
+    (y, h), (x, w) = out
+    return [round(v, 4) for v in (x, y, w, h)]
 
 
 _ENC = {
