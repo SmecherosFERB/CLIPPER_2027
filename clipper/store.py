@@ -54,6 +54,8 @@ def load_all() -> None:
                 if c.render.status in ("queued", "running"):
                     c.render.status = "none"
             _cache[p.id] = p
+            for x in f.parent.glob("export_*.zip"):  # descărcări ZIP întrerupte
+                x.unlink(missing_ok=True)
         for d in PROJECTS.iterdir():  # resturi de la proiecte șterse sau încărcări întrerupte
             if d.is_dir() and _ID.match(d.name) and not (d / "project.json").exists():
                 shutil.rmtree(d, ignore_errors=True)

@@ -277,3 +277,11 @@ def test_openai_compatible_request(ai_server):
         llm.ask("s", "u", llm.Copies, s)
     with pytest.raises(llm.LLMError):
         llm.ask("s", "u", llm.Copies, config.Settings(llm_provider="openai", llm_base_url="http://127.0.0.1:9/v1", llm_model="x"))
+
+
+def test_startup_removes_interrupted_exports(client, project):
+    from clipper import store
+    f = store.folder(project["id"]) / "export_abc123.zip"
+    f.write_bytes(b"x")
+    store.load_all()
+    assert not f.exists() and (store.folder(project["id"]) / "project.json").exists()
