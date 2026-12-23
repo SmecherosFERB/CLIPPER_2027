@@ -110,7 +110,7 @@ fieldset { border: 0; display: grid; gap: 10px; min-width: 0; } legend { margin-
 .sections { container-type: inline-size; min-width: 0; } .sec-grid { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .sec-grid > .rail { display: flex; gap: 4px; padding: 6px; overflow-x: auto; scrollbar-width: none; border-radius: var(--r) var(--r) 0 0; background: var(--panel); position: sticky; top: 56px; z-index: 4; } .dialog-body .rail { top: 0 !important; }
 .rail button { position: relative; display: flex; align-items: center; gap: 9px; flex: none; min-height: 40px; padding: 6px 12px; border: 0; border-radius: var(--r-s); background: none; color: var(--dim); text-align: left; transition: background .14s, color .14s; }
-.rail button:hover { background: var(--raise); color: var(--ink); } .rail b { font-weight: 580; display: block; white-space: nowrap; } .rail small { display: none; }
+@media (hover: hover) { .rail button:hover { background: var(--raise); color: var(--ink); } } .rail b { font-weight: 580; display: block; white-space: nowrap; } .rail small { display: none; }
 .rail [aria-selected=true] { background: var(--raise); color: var(--ink); } .rail [aria-selected=true] .icon { color: var(--act); }
 .rail .dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--accent); }
 .sec-grid > .panel { border-radius: 0 0 var(--r) var(--r); align-content: start; animation: settle .24s var(--ease); }
@@ -130,7 +130,7 @@ fieldset { border: 0; display: grid; gap: 10px; min-width: 0; } legend { margin-
 .presets { display: grid; gap: 10px; }
 .shelf { position: relative; display: flex; gap: 10px; overflow-x: auto; padding: 3px 3px 8px; margin: -3px; scrollbar-width: thin; scroll-snap-type: x proximity; }
 .preset { flex: none; width: 126px; display: grid; gap: 8px; align-content: start; padding: 7px 7px 10px; border: 2px solid transparent; border-radius: var(--r); background: var(--panel); text-align: left; scroll-snap-align: start; transition: background .14s, border-color .14s, transform .18s var(--spring); }
-.preset:hover { background: var(--raise); } .preset[aria-pressed=true] { border-color: var(--accent); background: var(--raise); } .preset > b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding: 0 3px; font-size: 13.5px; font-weight: 580; line-height: 1.25; }
+@media (hover: hover) { .preset:hover { background: var(--raise); } } .preset[aria-pressed=true] { border-color: var(--accent); background: var(--raise); } .preset > b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding: 0 3px; font-size: 13.5px; font-weight: 580; line-height: 1.25; }
 .p-box { display: grid; place-items: center; aspect-ratio: 9/12; } .mini-frame { position: relative; display: block; height: 100%; max-width: 100%; overflow: hidden; border-radius: 7px; background: #000; } .mini-frame[style*="100%"] { height: auto; }
 .mini-frame svg { position: absolute; inset: 0; width: 100%; height: 100%; } .mini-frame .two { position: absolute; inset: 0; display: grid; grid-template-rows: 1fr 1fr; } .mini-frame .two svg { position: static; min-height: 0; }
 .m-hook { position: absolute; left: 16%; right: 16%; top: 11%; height: 7px; border-radius: 2px; } .m-bar { position: absolute; left: 0; bottom: 0; width: 45%; height: 3px; }
