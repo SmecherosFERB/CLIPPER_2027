@@ -178,7 +178,7 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
         {undos > 0 && <button type="button" className="btn quiet" onClick={undo} title="Undo the last change (Ctrl+Z)"><Icon n="undo" />Undo</button>}
         <button type="button" className="btn icon-only quiet" onClick={copy} aria-label="Make a copy of the clip" title="Make a copy, to try another version"><Icon n="copy" /></button>
         {fresh && (state.cover || state.also?.length > 0) && <More base={url} r={state} />}
-        {fresh ? <a className="btn primary" href={`${url}/video?download=true`}><Icon n="down" />Download clip</a>
+        {fresh ? <a className="btn primary" href={`${url}/video?download=true`}><Icon n="down" /><span>Download<span className="wide"> clip</span></span></a>
           : <button type="button" className="btn primary" disabled={waiting} onClick={render}>{state.file ? "Render again" : "Render clip"}</button>}
       </div>
       <div className="edit-grid">
