@@ -654,6 +654,35 @@ def render_clips(pid: str, body: RenderIn):
     return dict(ids=ids)
 
 
+class JoinIn(BaseModel):
+    ids: list[str] = Field(min_length=2, max_length=100)
+
+
+@app.post("/api/projects/{pid}/join")
+def join_clips(pid: str, body: JoinIn):
+    """The rendered clips one after another, in the given order, as a single video."""
+    p = store.get(pid)
+    d = store.folder(pid)
+    clips = [_clip(p, x) for x in body.ids]
+    files = [d / "clips" / c.render.file for c in clips]
+    if any(not c.render.file or not f.is_file() for c, f in zip(clips, files)):
+        raise HTTPException(409, "Render all the selected clips first.")
+    info = [media.probe(f) for f in files]
+    if len({(i["width"], i["height"], i["vcodec"], round(i["fps"], 2)) for i in info}) > 1:
+        raise HTTPException(409, "The selected clips do not have the same format. Render them again with the same picture settings, then join them.")
+    need_disk(d, sum(2 * f.stat().st_size for f in files), "the joined video")
+    ex = p.recipe.export
+    _, enc = media.encoder_args(config.load_settings().encoder, {"hevc": "hevc", "av1": "av1"}.get(info[0]["vcodec"], "h264"), ex.quality)
+    bumper.join(files, d / "joined.mp4", info[0]["fps"], enc, ex.audio_kbps)
+    return dict(url=f"/api/projects/{pid}/joined?v={int(time.time())}", duration=round(sum(i["duration"] for i in info), 1))
+
+
+@app.get("/api/projects/{pid}/joined")
+def joined(pid: str):
+    p = store.get(pid)
+    return _file(store.folder(pid) / "joined.mp4", Path(_source_name(p)).stem + "_joined.mp4")
+
+
 # -- clips -----------------------------------------------------------------------
 
 

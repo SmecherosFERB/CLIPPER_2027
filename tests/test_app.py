@@ -122,6 +122,23 @@ def test_a_clip_can_be_copied(client, project):
     assert client.post(base + "missing0/copy").status_code == 404
 
 
+def test_clips_joined_into_one(client, project):
+    from clipper import media, store
+    pid = project["id"]
+    clips = client.get(f"/api/projects/{pid}").json()["clips"]
+    a = next(c for c in clips if c["render"]["file"])
+    assert client.post(f"/api/projects/{pid}/join", json={"ids": [a["id"]]}).status_code == 422
+    r = client.post(f"/api/projects/{pid}/join", json={"ids": [a["id"], a["id"]]})
+    assert r.status_code == 200, r.text
+    f = client.get(r.json()["url"])
+    assert f.status_code == 200 and "_joined.mp4" in f.headers["content-disposition"]
+    got, one = media.probe(store.folder(pid) / "joined.mp4"), media.probe(store.folder(pid) / "clips" / a["render"]["file"])
+    assert got["duration"] == pytest.approx(2 * one["duration"], abs=.2) and got["width"] == one["width"]
+    b = client.post(f"/api/projects/{pid}/clips/{a['id']}/copy").json()
+    assert client.post(f"/api/projects/{pid}/join", json={"ids": [a["id"], b["id"]]}).status_code == 409  # not rendered yet
+    client.delete(f"/api/projects/{pid}/clips/{b['id']}")
+
+
 def test_other_titles(client, project, monkeypatch):
     from clipper import brain
     monkeypatch.setattr(brain, "ready", lambda: dict(meaning=False))

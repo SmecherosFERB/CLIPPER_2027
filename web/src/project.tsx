@@ -33,6 +33,7 @@ export function ProjectPage({ id, clip }: { id: string; clip?: string }) {
   const [gone, setGone] = useState("");
   const [dialog, setDialog] = useState<"" | "find" | "look">("");
   const [sort, setSort] = useState<"score" | "time">("score");
+  const [joining, setJoining] = useState(false);
   const [ticked, setPicked] = useState<Set<string>>(new Set());
   const load = useCallback(() => get<Project>(`/api/projects/${id}`).then((x) => { setP(x); setGone(""); }).catch((e) => (e.status === 404 ? setGone("missing") : setP((old) => { if (!old) setGone(e.message); return old; }))), [id]);
   const ev = live[id];
@@ -92,6 +93,11 @@ export function ProjectPage({ id, clip }: { id: string; clip?: string }) {
           <span className="grow" />
           {busy > 0 && !working && <button type="button" className="btn quiet" onClick={() => act(() => post(`/api/projects/${id}/cancel`))}><Icon n="stop" />Stop rendering</button>}
           {todo.length > 0 && !working && <button type="button" className="btn" onClick={() => act(() => post(`/api/projects/${id}/render`, { ids: todo.map((c) => c.id) }))}>Render {todo.length === 1 ? "1 clip" : `${todo.length} clips`}</button>}
+          {picked.size > 1 && !working && done.length === picked.size && !busy && <button type="button" className="btn" disabled={joining} title="One after another, in the order shown here" onClick={async () => {
+            setJoining(true);
+            await act(async () => { location.href = (await post<{ url: string }>(`/api/projects/${id}/join`, { ids: clips.filter((c) => picked.has(c.id)).map((c) => c.id) })).url; });
+            setJoining(false);
+          }}>{joining ? "Joining" : "Join into one video"}</button>}
           {done.length > 0 && !working && <a className="btn primary" href={`/api/projects/${id}/zip${picked.size ? `?ids=${[...picked].join(",")}` : ""}`}><Icon n="down" />Download {picked.size ? "selected" : "all"}</a>}
         </div>
         <div className="clips">

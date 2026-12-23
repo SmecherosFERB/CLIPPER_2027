@@ -661,6 +661,19 @@ def test_titles_break_like_in_the_browser():
     assert balance("Supercalifragilistic word", "Inter", 3) == ["Supercalifragilistic", "word"]
 
 
+def test_own_texts_use_an_uploaded_font(client, movie, tmp_path, monkeypatch):
+    from clipper.models import Note
+    d, src = movie
+    f = client.post("/api/fonts", files={"file": ("mine.ttf", _own_font(tmp_path))}).json()
+    asked = []
+    monkeypatch.setattr(render.fonts, "folder", lambda names, real=fonts.folder: asked.append(names) or real(names))
+    c = Clip(**CLIP)
+    c.notes = [Note(text="Alpha", s=c.start, e=c.start + 1, font=f["name"])]
+    render.render(d, src, c, Recipe(frame=dict(height=720), captions=dict(enabled=False)), "talk", lambda v: None, threading.Event())
+    assert f["name"] in asked[0]
+    client.delete(f"/api/fonts/{next(x for x in f['fonts'] if x['mine'])['file']}")
+
+
 def test_own_texts_follow_the_cuts(client, movie):
     from clipper.models import Note
     d, src = movie

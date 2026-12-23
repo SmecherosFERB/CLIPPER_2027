@@ -493,7 +493,7 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
         cmd += ["-stream_loop", "-1", *(["-ss", f"{r.audio.music_start:.2f}"] if r.audio.music_start else []), "-i", str(music)]
     if sfx:
         cmd += ["-i", str(sfx)]
-    where = fonts.folder({r.captions.font, r.hook.font, r.end.font})
+    where = fonts.folder({r.captions.font, r.hook.font, r.end.font, *(x.font for x in clip.notes)})
     f_in = min(r.cuts.fade_in, tl.duration / 2)
     f_out = min(r.cuts.fade_out, tl.duration / 2)
     dim = f",fade=t=out:st={tl.duration - f_out:.3f}:d={f_out:.3f}" if f_out else ""
