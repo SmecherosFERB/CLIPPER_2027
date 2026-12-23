@@ -284,6 +284,10 @@ def _decode_filter(grid: float, dw: int, dh: int, hdr: bool) -> str:
 # -- sunet -------------------------------------------------------------------
 
 
+# scris explicit după fiecare schimbare de ritm: ffmpeg 5 (Debian 12, imaginea Docker) nu îl deduce singur după loudnorm
+STEREO = "aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
+
+
 def audio_graph(tl: Timeline, clip: Clip, r: Recipe, has_audio: bool, music: bool) -> tuple[str, str]:
     """Întoarce (filter_complex, eticheta finală). Intrarea 1 = sursa, 2 = muzica."""
     D = tl.duration
@@ -291,7 +295,7 @@ def audio_graph(tl: Timeline, clip: Clip, r: Recipe, has_audio: bool, music: boo
     if has_audio:
         parts = []
         n = len(tl.keep)
-        g.append("[1:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo" + (f",asplit={n}" if n > 1 else "")
+        g.append(f"[1:a:0]{STEREO}" + (f",asplit={n}" if n > 1 else "")
                  + "".join(f"[s{i}]" for i in range(n)))
         for i, (a, b) in enumerate(tl.keep):
             d = b - a
@@ -315,13 +319,13 @@ def audio_graph(tl: Timeline, clip: Clip, r: Recipe, has_audio: bool, music: boo
                     g.append(f"[{cur}][bp]amix=inputs=2:duration=first:normalize=0[cen2]")
                     cur = "cen2"
         if r.audio.normalize:
-            g.append(f"[{cur}]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[nrm]")
+            g.append(f"[{cur}]loudnorm=I=-14:TP=-1.5:LRA=11,{STEREO}[nrm]")
             cur = "nrm"
     else:
         g.append(f"anullsrc=r=48000:cl=stereo:d={D:.3f}[voice0]")
         cur = "voice0"
     if music:
-        g.append(f"[2:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=0:{D:.3f},"
+        g.append(f"[2:a:0]{STEREO},atrim=0:{D:.3f},"
                  f"volume={r.audio.music_volume:.3f},afade=t=out:st={max(0, D - 1.2):.3f}:d=1.2[mus]")
         if has_audio and r.audio.duck:
             g.append(f"[{cur}]asplit=2[v1][v2]")

@@ -39,7 +39,7 @@ def loudness(wav: Path, duration: float) -> np.ndarray:
                 break
             rms = np.sqrt((x[:k * step].reshape(k, step) ** 2).mean(1) + 1e-9)
             out[i:i + k] = (20 * np.log10(rms))[:max(0, n - i)]
-    return out
+    return np.round(out, 1)  # diferențele inaudibile dintre versiuni de ffmpeg nu schimbă clasamentul
 
 
 @functools.lru_cache(maxsize=1)

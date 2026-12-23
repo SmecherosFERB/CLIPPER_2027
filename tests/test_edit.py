@@ -171,3 +171,13 @@ def test_swap_waits_for_a_busy_file(tmp_path, monkeypatch):
     monkeypatch.setattr(config.time, "sleep", lambda s: None)
     config.swap(a, b)
     assert b.read_text() == "nou" and len(tries) == 3
+
+
+def test_loudnorm_output_layout_is_explicit():
+    """ffmpeg 5 (imaginea Docker) nu deduce canalele după loudnorm: fără ele, randarea fără muzică pică."""
+    c = clip()
+    r = Recipe()
+    for music in (False, True):
+        g, _ = audio_graph(Timeline(keep_segments(c, r), 1, 30), c, r, True, music)
+        after = g.split("loudnorm", 1)[1].split("[nrm]")[0]
+        assert "channel_layouts=stereo" in after and "sample_rates=48000" in after
