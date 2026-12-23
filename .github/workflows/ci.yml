@@ -8,6 +8,27 @@ permissions:
   contents: read
 
 jobs:
+  # Style, types, and whether the compiled interface in the repository matches its source.
+  code:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: python -m pip install ruff
+      - run: ruff check
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci && npm run build
+        working-directory: web
+      - name: The compiled interface is up to date
+        run: test -z "$(git status --porcelain clipper/static)" || { git status --short; echo "::error::Run npm run build in web/ and commit clipper/static"; exit 1; }
+
   tests:
     strategy:
       fail-fast: false

@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from clipper import config, download, jobs, media, report, safe, server, signals, store, transcribe
+from clipper import config, download, jobs, media, safe, server, signals, store, transcribe
 from clipper.models import Clip, Project, Recipe, Source
 
 GB = 2**30
@@ -700,8 +700,9 @@ def test_stop_works_while_the_ai_is_thinking():
 
 
 def test_claude_answer_in_the_wrong_shape_is_asked_again(monkeypatch):
-    import anthropic
     from types import SimpleNamespace as N
+
+    import anthropic
 
     from clipper import llm
     good = llm.Picks(clips=[])

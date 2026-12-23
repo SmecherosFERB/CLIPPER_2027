@@ -22,7 +22,6 @@ from .models import Clip, Look, Recipe, Source
 from .safe import Watch, explain_exit, need_disk
 from .signals import voice
 
-
 # -- clip timeline ------------------------------------------------------------
 
 log = logging.getLogger("clipper")
@@ -55,7 +54,7 @@ def keep_segments(clip: Clip, r: Recipe, speech=()) -> list[tuple[float, float]]
     words = [(w.s - clip.start, w.e - clip.start, w.t, w.cut) for w in clip.words]
     gone = [cut or (r.cuts.remove_fillers and lx.is_filler(t)) for _, _, t, cut in words]
     drop: list[tuple[float, float]] = []
-    for i, (s, e, t, cut) in enumerate(words):
+    for i, (s, e, _, _) in enumerate(words):
         if gone[i]:
             p = words[i - 1][1] if i else 0.0
             n = words[i + 1][0] if i + 1 < len(words) else dur

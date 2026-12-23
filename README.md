@@ -131,7 +131,7 @@ CLIPPER_PASSWORD=your-password ./start.sh --host 0.0.0.0
 ## Development
 
 ```bash
-.venv/bin/pip install -e ".[dev]" && .venv/bin/python -m pytest
+.venv/bin/pip install -e ".[dev]" && .venv/bin/ruff check && .venv/bin/python -m pytest
 ```
 
 ```bash

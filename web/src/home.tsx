@@ -36,7 +36,7 @@ export function Presets({ r, setR }: { r: Recipe; setR: (r: Recipe) => void }) {
     try {
       const x = await post<{ presets: Preset[] }>("/api/presets", { name, recipe: r });
       setBoot((b) => ({ ...b, presets: x.presets }));
-      toast("Saved recipe");
+      toast("Recipe saved");
       setName(null);
     } catch (e) { toast((e as Error).message, true); }
   };

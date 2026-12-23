@@ -155,7 +155,7 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
           </div>
           {tab === "text" && <Transcript c={c} now={now} onSeek={(t) => api.current?.seek(t)} onWords={(words) => edit({ words })} onBounds={(start, end) => edit({ start, end }, 0)} />}
           {tab === "look" && <>
-            {custom && <div className="notice"><p>This clip has its own settings.</p><button type="button" className="btn" onClick={() => edit({ overrides: {} }, 0)}>Back to the shared ones</button></div>}
+            {custom && <div className="notice"><p>This clip has its own settings.</p><button type="button" className="btn" onClick={() => edit({ overrides: {} }, 0)}>Use the shared settings</button></div>}
             <RecipeEditor key={custom ? "c" : "d"} r={r} set={setRecipe} skipFind initial="captions" />
           </>}
           {tab === "post" && <Post key={tick} c={c} edit={edit} disclosure={r.brand.disclosure} srt={fresh && c.words.length ? `${url}/srt` : undefined} />}

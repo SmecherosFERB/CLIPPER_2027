@@ -56,6 +56,7 @@ def _ffmpeg() -> str:
 
 def _faces() -> str:
     import cv2
+
     from . import framing
     n = len(framing.analyze(_sample(), 0, 2, 640, 360, 30)["faces"])
     if not n:
@@ -82,6 +83,7 @@ def _speech() -> str:
 
 def _download() -> str:
     import shutil
+
     from . import download
     y = download._ytdlp()
     y.YoutubeDL({"quiet": True}).close()

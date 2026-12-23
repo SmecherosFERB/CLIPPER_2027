@@ -6,7 +6,7 @@ os.environ["CLIPPER_DATA"] = tempfile.mkdtemp(prefix="clipper-test-")
 os.environ.pop("CLIPPER_PASSWORD", None)
 os.environ.pop("ANTHROPIC_API_KEY", None)
 
-import pytest  # noqa: E402
+import pytest
 
 
 @pytest.fixture(scope="session", autouse=True)

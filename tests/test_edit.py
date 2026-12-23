@@ -6,7 +6,8 @@ import threading
 import numpy as np
 import pytest
 
-from clipper import lexicon as lx, render
+from clipper import lexicon as lx
+from clipper import render
 from clipper.captions import build_ass, build_srt, esc, groups, max_chars, shown
 from clipper.download import check_url, parse_json3
 from clipper.framing import at, build, output_size
@@ -145,7 +146,7 @@ def test_black_bars_are_left_out(layout):
     pl = build(analysis([(.5, .45, .15, .25, 1.)]), Frame(layout=layout), 640, 480, box=box)
     for sh in pl["shots"]:
         for p in sh["panels"]:
-            for _, x, y, w, h in p["path"]:
+            for _, _, y, _, h in p["path"]:
                 assert y >= .1249 and y + h <= .8751
     kept = build(analysis([]), Frame(layout="center", trim_bars=False), 640, 480, box=box)
     assert kept["shots"][0]["panels"][0]["path"][0][4] == 1

@@ -22,7 +22,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, Form, File
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
@@ -31,7 +31,8 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 
-from . import __version__, config, download, jobs, lexicon as lx, llm, media, presets, report, store, transcribe
+from . import __version__, config, download, jobs, llm, media, presets, report, store, transcribe
+from . import lexicon as lx
 from .captions import FONT_INFO
 from .models import Clip, Project, Recipe, Source, Word
 from .render import preview as frame_preview
@@ -322,7 +323,7 @@ def test_ai():
 @app.put("/api/cookies")
 async def put_cookies(file: UploadFile = File(...)):
     raw = await file.read(3_000_000)
-    if b"\t" not in raw or b"youtube" not in raw.lower() and b"# netscape" not in raw.lower():
+    if b"\t" not in raw or (b"youtube" not in raw.lower() and b"# netscape" not in raw.lower()):
         raise HTTPException(400, "This does not look like a cookies.txt file in Netscape format.")
     config.COOKIES.write_bytes(raw)
     try:
@@ -789,7 +790,7 @@ async def events(request: Request):
             while not await request.is_disconnected():
                 try:
                     yield f"data: {await asyncio.wait_for(q.get(), 15)}\n\n"
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     yield ": ping\n\n"
         finally:
             _subs.discard(q)

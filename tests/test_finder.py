@@ -183,6 +183,7 @@ def test_topics_match_without_diacritics():
 
 def test_clip_edges_move_into_the_real_pause(tmp_path):
     import wave
+
     from clipper.signals import quiet_point
     sr = 16000
     t = np.arange(4 * sr) / sr
@@ -200,6 +201,7 @@ def test_clip_edges_move_into_the_real_pause(tmp_path):
 
 def test_voice_detector_ignores_tones_and_bad_files(tmp_path):
     import wave
+
     from clipper.signals import voice
     f = tmp_path / "ton.wav"
     x = .3 * np.sin(2 * np.pi * 440 * np.arange(3 * 16000) / 16000)

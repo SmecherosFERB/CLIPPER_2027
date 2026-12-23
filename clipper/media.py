@@ -156,7 +156,7 @@ def _read_probe(d: dict) -> dict:
                 hdr=vid.get("color_transfer") in ("smpte2084", "arib-std-b67") and has_filter("zscale"))
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def has_filter(name: str) -> bool:
     return f" {name} ".encode() in quick(["ffmpeg", "-hide_banner", "-filters"]).stdout
 
@@ -271,7 +271,7 @@ def _enc(name: str, codec: str = "h264", quality: str = "balanced") -> list[str]
     return [*base, flag, str(scale[q])]
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def encoder_works(name: str, codec: str = "h264") -> bool:
     try:
         r = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=black:s=640x360:d=0.2", *_enc(name, codec),

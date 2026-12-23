@@ -229,7 +229,7 @@ class Watch:
                         p.kill()
                 return
 
-    def __enter__(self) -> "Watch":
+    def __enter__(self) -> Watch:
         for p in self.procs:  # out of memory, let the system stop a render, which is retried, not the whole app
             try:
                 Path(f"/proc/{p.pid}/oom_score_adj").write_text("900")

@@ -290,15 +290,15 @@ def _shot(fr: Frame, tr: list[Track], a: float, b: float, src_a: float, out_a: f
             y = float(np.mean([t.y for t in tr[:3]]))
             return center((x0 + x1) / 2, y + ch * .08)
     if len(tr) >= 2 and mode in ("auto", "split") and out_a < 1.3:
-        l, r = sorted(tr[:2], key=lambda t: t.x)
-        if mode == "split" or min(l.h, r.h) / max(l.h, r.h) > .5:
+        left, right = sorted(tr[:2], key=lambda t: t.x)
+        if mode == "split" or min(left.h, right.h) / max(left.h, right.h) > .5:
             panels = []
-            for k, t in enumerate((l, r)):
+            for k, t in enumerate((left, right)):
                 pw, ph = _crop(src_a, out_a * 2)
                 # move in until faces have a good size, without cutting off heads
                 z = min(2.2, max(1.0, .30 / max(t.h, .02) * ph)) if t.h < .30 * ph else 1.0
                 pw, ph = pw / z, ph / z
-                gap_x = abs(l.x - r.x)
+                gap_x = abs(left.x - right.x)
                 if pw > gap_x * 1.6:  # the neighbour should not appear in both halves
                     k2 = max(gap_x * 1.6 / pw, .45)
                     pw, ph = pw * k2, ph * k2
@@ -327,7 +327,7 @@ def _fit(fr: Frame, a: float, src_a: float, out_a: float) -> dict:
 
 
 def _stack(fr: Frame, cam: tuple, a: float, src_a: float, out_a: float, an: dict) -> dict:
-    x, y, w, h = cam
+    x, y, _, h = cam
     k = fr.cam_share
     # camera: crop around the face, with the ratio of the top panel
     pa = out_a / k

@@ -427,7 +427,7 @@ class Finder:
         have = Counter()
         for t, n in c.vec.items():
             have[_stem(t)] += n
-        cov = sum(1 for t in q if t in have or len(t) >= 4 and any(len(h) >= 4 and (h.startswith(t) or t.startswith(h)) for h in have)) / len(q)
+        cov = sum(1 for t in q if t in have or (len(t) >= 4 and any(len(h) >= 4 and (h.startswith(t) or t.startswith(h)) for h in have))) / len(q)
         return cov
 
     # -- selection -----------------------------------------------------------------
@@ -523,6 +523,7 @@ class Finder:
     def settle(self, wav, s: float, e: float, words) -> tuple[float, float]:
         """Places the edges in the real pause between words, at most up to the middle of the neighbouring words."""
         import bisect
+
         from .signals import quiet_point
         if not words:
             return s, e

@@ -23,7 +23,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=9"]
+dev = ["pytest>=9", "ruff>=0.16"]
 
 [project.scripts]
 clipper = "clipper.__main__:main"
@@ -36,3 +36,12 @@ clipper = ["assets/**/*", "static/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 180
+extend-exclude = ["clipper/static"]
+
+[tool.ruff.lint]
+select = ["F", "W", "E", "B", "I", "UP", "SIM", "RUF"]
+# long lines hold prose or data; the rest are choices made on purpose in this code
+ignore = ["E501", "E731", "B008", "B905", "SIM105", "SIM905", "RUF001", "RUF005", "RUF007", "RUF012", "RUF046"]

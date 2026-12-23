@@ -310,10 +310,9 @@ def _listen(pid, p: Project, d: Path, src: Path, wav: Path, info: dict, prog, ev
         want = p.recipe.find.language
         cap = d / "captions.json"
         c = read_json(cap)
-        if _good(c) and c["words"]:
-            if want in ("auto", c["lang"]):
-                part("words")(1)
-                return dict(lang=c["lang"], words=c["words"], kind="captions")
+        if _good(c) and c["words"] and want in ("auto", c["lang"]):
+            part("words")(1)
+            return dict(lang=c["lang"], words=c["words"], kind="captions")
 
         def make():
             lang, w = transcribe.full(wav, dur, want, part("words"), ev, d / "words.part.json")
@@ -731,7 +730,7 @@ def _render_one(pid: str, cid: str, ev: threading.Event) -> None:
             log.warning("render %s/%s, retrying: %s", pid, cid, e, exc_info=not isinstance(e, media.MediaError))
             with _alone:
                 if ev.is_set():
-                    raise media.Cancelled()
+                    raise media.Cancelled() from None
                 _make_room(2)
                 res = render(store.folder(pid), p.source, c, c.recipe(p.recipe), genre_of(p), progress, ev, plain=True)
         try:

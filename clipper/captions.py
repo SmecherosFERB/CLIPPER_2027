@@ -57,7 +57,7 @@ def groups(words: list[dict], max_words: int, max_chars: int) -> list[list[dict]
     """Breaks at pauses, at the end of a sentence and when the line would fill up."""
     out: list[list[dict]] = []
     cur: list[dict] = []
-    for i, w in enumerate(words):
+    for w in words:
         if cur:
             chars = sum(len(x["t"]) + 1 for x in cur) + len(w["t"])
             if (len(cur) >= max_words or chars > max_chars or w["s"] - cur[-1]["e"] > .6

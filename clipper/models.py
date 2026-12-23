@@ -154,7 +154,7 @@ class Export(Part):
     def _old_names(cls, v: str) -> str:
         """Recipes saved before version 1.2 used Romanian placeholders."""
         old = {"titlu": "title", "scor": "score", "sursa": "source", "data": "date"}
-        return re.sub(r"\{(\w+)\}", lambda m: "{%s}" % old.get(m[1], m[1]), v)
+        return re.sub(r"\{(\w+)\}", lambda m: "{" + old.get(m[1], m[1]) + "}", v)
 
 
 class Recipe(Part):

@@ -51,7 +51,7 @@ def wait(client, pid, seconds=60):
     end = time.time() + seconds
     while time.time() < end:
         p = client.get(f"/api/projects/{pid}").json()
-        if p["status"] in ("error", "cancelled") or p["status"] == "ready" and all(c["render"]["status"] in ("done", "error", "none") for c in p["clips"]):
+        if p["status"] in ("error", "cancelled") or (p["status"] == "ready" and all(c["render"]["status"] in ("done", "error", "none") for c in p["clips"])):
             return p
         time.sleep(.1)
     raise AssertionError(f"took too long: {p['status']} {p['stage']}")

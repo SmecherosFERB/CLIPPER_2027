@@ -63,6 +63,7 @@ def main() -> None:
     report.begin()  # after the lock: the log belongs to the running app, not to a check started next to it
     download.keep_fresh()
     import uvicorn
+
     from .server import PASSWORD, app
     url = f"http://{'localhost' if a.host in ('127.0.0.1', '0.0.0.0') else a.host}:{a.port}"
     if a.host not in ("127.0.0.1", "localhost", "::1") and not PASSWORD:
