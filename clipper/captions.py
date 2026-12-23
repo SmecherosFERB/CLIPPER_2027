@@ -8,7 +8,7 @@ import numpy as np
 
 from . import annotate, fonts
 from . import lexicon as lx
-from .models import Brand, Captions, End, HookTitle
+from .models import Brand, Captions, End, HookTitle, Note
 
 
 def ass_size(font: str, em_px: float) -> float:
@@ -89,7 +89,7 @@ def keyword(w: str) -> bool:
 
 
 def build_ass(words: list[dict], dur: float, W: int, H: int, st: Captions, hook: HookTitle, title: str,
-              brand: Brand, censor: bool, seams: list[tuple[float, float, float]] = (), end: End | None = None) -> str:
+              brand: Brand, censor: bool, seams: list[tuple[float, float, float]] = (), end: End | None = None, notes: list[dict] = ()) -> str:
     unit = min(H, W * 16 / 9) / 100  # sizes stay visually equal in any format
     fs = st.size * unit  # em size, in pixels
     k = unit / 19.2  # 1.0 at 1080x1920
@@ -128,6 +128,10 @@ def build_ass(words: list[dict], dur: float, W: int, H: int, st: Captions, hook:
         gs = split(words, st, W, H) if st.enabled else []
         near = [level(g[0]["s"], st, seams) for g, b in zip(gs, ends(gs, dur)) if b > a]
         _title(add, "End", end, end.text, a, dur, W, H, unit, k, mx, at=end_height(end, st, near, W, H))
+    for i, x in enumerate(notes):
+        t = x["note"]
+        head.append(_title_style(f"Note{i}", t, unit, k, mx))
+        _title(add, f"Note{i}", t, t.text, x["a"], x["b"], W, H, unit, k, mx, cx=t.x)
     if brand.handle.strip():
         add(4, 0, dur, "Small", f"{{\\pos({W // 2},{int(brand.handle_y * H)})}}" + esc(brand.handle.strip()))
     if brand.disclosure.strip():
@@ -135,7 +139,7 @@ def build_ass(words: list[dict], dur: float, W: int, H: int, st: Captions, hook:
     return "\n".join([*head, "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text", *ev]) + "\n"
 
 
-def _title_style(name: str, t: HookTitle | End, unit: float, k: float, mx: int) -> str:
+def _title_style(name: str, t: HookTitle | End | Note, unit: float, k: float, mx: int) -> str:
     face, bold = _face(t.font)
     em = t.size * unit
     kind = {"box": f"3,{16 * k:.1f},0", "outline": f"1,{em * .11:.1f},0", "plain": f"1,0,{em * .06:.1f}"}[t.style]
@@ -144,28 +148,29 @@ def _title_style(name: str, t: HookTitle | End, unit: float, k: float, mx: int) 
             f"{bold},0,0,0,100,100,0,0,{kind},5,{mx},{mx},0,1")
 
 
-def per_line(t: HookTitle | End, W: int, unit: float) -> int:
-    return max(10, int((W - 2 * int(W * .07) - 40 * unit / 19.2) / (t.size * unit * .64)))
+def rows_of(t: HookTitle | End | Note, text: str, W: int, unit: float) -> list[str]:
+    room = W * .86 - (32 * unit / 19.2 if t.style == "box" else 0)
+    return balance(text, t.font, room / (t.size * unit))
 
 
 def end_height(end: End, st: Captions, levels: list[float], W: int, H: int) -> float:
     """Where the closing text goes: where it was asked to, or just above the subtitles if it would cover them. Same rule in preview.tsx."""
     unit, y = min(H, W * 16 / 9) / 100, end.y
-    need = (st.lines * st.size * .62 + len(balance(end.text.strip(), per_line(end, W, unit))) * end.size * .75 + 1.4) * unit / H
+    need = (st.lines * st.size * .62 + len(rows_of(end, end.text, W, unit)) * end.size * .75 + 1.4) * unit / H
     for at in levels:
         if abs(y - at) < need:
             y = at - need if at - need > .06 else at + need
     return y
 
 
-def _title(add, style: str, t: HookTitle | End, text: str, a: float, b: float, W, H, unit, k, mx, upper=False, at: float | None = None) -> None:
+def _title(add, style: str, t: HookTitle | End | Note, text: str, a: float, b: float, W, H, unit, k, mx, upper=False, at: float | None = None, cx: float = .5) -> None:
     text = text.strip().upper() if upper else text.strip()
-    lines = balance(esc(text), per_line(t, W, unit))
-    x, y = W // 2, int((t.y if at is None else at) * H)
+    lines = [esc(x) for x in rows_of(t, text, W, unit)]
+    x, y = int(cx * W), int((t.y if at is None else at) * H)
     pos = f"\\pos({x},{y})"
     go = {"none": pos, "fade": pos + "\\fad(220,160)", "pop": pos + "\\fad(0,160)\\fscx88\\fscy88\\t(0,140,\\fscx100\\fscy100)",
           "slide": f"\\move({x - W},{y},{x},{y},0,260)\\fad(0,160)"}[t.entrance]
-    add(5, a, b, style, "{" + go + "}" + "\\N".join(lines))
+    add(5, a, b, style, "{\\q2" + go + "}" + "\\N".join(lines))
 
 
 def max_chars(st: Captions, W: int, H: int) -> int:
@@ -307,21 +312,27 @@ def _caption_events(add, words, dur, W, H, st, fs, k, mx, censor, seams):
             add(2, t0, t1, "Cap", "{" + lead + ink_ + "}" + lay(row))
 
 
-def balance(text: str, width: int) -> list[str]:
-    """Lines of similar length, 3 at most."""
+def balance(text: str, font: str, room: float) -> list[str]:
+    """As few rows as fit, of similar length: the same rule as `text-wrap: balance` in the browser. `room` is in units of the letter size."""
     ws = text.split()
-    n = min(3, max(1, -(-len(text) // max(1, width))))
-    if n == 1:
-        return [text]
-    target = len(text) / n
-    lines, cur = [], ""
-    for w in ws:
-        if cur and len(lines) < n - 1 and len(cur) + len(w) / 2 > target:
-            lines.append(cur)
-            cur = w
-        else:
-            cur = f"{cur} {w}".strip()
-    return lines + [cur]
+    size, space = [fonts.width(font, w) for w in ws], fonts.width(font, " ")
+
+    def fill(most: float) -> list[list[int]]:
+        rows, used = [], 0.0
+        for k, w in enumerate(size):
+            if rows and used + space + w <= most:
+                rows[-1].append(k)
+                used += space + w
+            else:
+                rows.append([k])
+                used = w
+        return rows
+    best = fill(room)
+    for most in sorted({round(sum(size[a:b]) + space * (b - a - 1) + 1e-4, 5) for a in range(len(ws)) for b in range(a + 1, len(ws) + 1)}):
+        if most <= room and most >= max(size) and len(rows := fill(most)) == len(best):
+            best = rows
+            break
+    return [" ".join(ws[k] for k in r) for r in best]
 
 
 def build_srt(words: list[dict]) -> str:

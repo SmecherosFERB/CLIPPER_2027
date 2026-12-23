@@ -3,7 +3,7 @@ import { setPrefs, usePrefs } from "./prefs";
 import { backdrop, fxAt, type GradeValues, lookMatrix, STILL, useLut, vignette, zoomAt } from "./effects";
 import { boxOf, Inserted } from "./inserts";
 import type { Change } from "./recipe";
-import type { Preview, Recipe, Shown, Sticker, Titled } from "./types";
+import type { Note, Preview, Recipe, Shown, Sticker, Titled } from "./types";
 import { Icon, useStore } from "./ui";
 
 export const RATIO: Record<string, number> = { "9:16": 9 / 16, "4:5": 4 / 5, "1:1": 1, "16:9": 16 / 9 };
@@ -37,25 +37,38 @@ const unit = (W: number, H: number) => Math.min(H, (W * 16) / 9) / 100;
 /** The text color of whoever is speaking. */
 const inkOf = (c: Recipe["captions"], sp: number) => (c.by_speaker ? [c.color, c.color2, c.color3][Math.max(0, sp) % 3] : c.color);
 
+/** How many rows a title takes. */
+function rowsOf(text: string, font: string, size: number, room: number) {
+  pen.font = `${size}px "${font}"`;
+  let rows = 1, used = 0;
+  for (const w of text.trim().split(/\s+/)) {
+    const add = pen.measureText(w).width, more = used ? used + pen.measureText(" ").width + add : add;
+    if (used && more > room) { rows++; used = add; } else used = more;
+  }
+  return rows;
+}
+const pen = document.createElement("canvas").getContext("2d")!;
+
 /** Where the closing text goes: just above the subtitles if it would cover them. The same rule as end_height in captions.py. */
 function endHeight(r: Recipe, levels: number[], W: number, H: number) {
-  const u = unit(W, H), e = r.end, per = Math.max(10, Math.floor((W * 0.86 - (40 * u) / 19.2) / (e.size * u * 0.64)));
-  const need = ((r.captions.lines * r.captions.size * 0.62 + Math.min(3, Math.max(1, Math.ceil(e.text.trim().length / per))) * e.size * 0.75 + 1.4) * u) / H;
+  if (!levels.length) return r.end.y;
+  const u = unit(W, H), e = r.end, rows = rowsOf(e.text, e.font, e.size * u, W * 0.86 - (e.style === "box" ? (32 * u) / 19.2 : 0));
+  const need = ((r.captions.lines * r.captions.size * 0.62 + rows * e.size * 0.75 + 1.4) * u) / H;
   return levels.reduce((y, at) => (Math.abs(y - at) >= need ? y : at - need > 0.06 ? at - need : at + need), e.y);
 }
 
-function Title({ x, at, text, from, to, t, upper, W, H, move, tap }: { x: Titled; at?: number; text: string; from: number; to: number; t: number; upper?: boolean; W: number; H: number; move?: (y: number) => void; tap?: () => void }) {
+function Title({ x, at, cx = 0.5, text, from, to, t, upper, W, H, move, tap }: { x: Omit<Titled, "seconds">; at?: number; cx?: number; text: string; from: number; to: number; t: number; upper?: boolean; W: number; H: number; move?: (y: number, x: number) => void; tap?: () => void }) {
   const { boot } = useStore(), u = unit(W, H), k = u / 19.2, fs = x.size * u;
   if (!x.enabled || !text.trim() || t < from || t >= to) return null;
   const dt = t - from, p = Math.min(1, dt / 0.14);
   const style: React.CSSProperties = {
     top: `${(at ?? x.y) * 100}%`, fontFamily: `"${x.font}"`, fontSize: fs, lineHeight: boot.fonts.find((f) => f.name === x.font)?.line ?? 1.5, color: x.color, textTransform: upper ? "uppercase" : "none",
     opacity: x.entrance === "none" ? 1 : Math.min(1, (to - t) / 0.16, x.entrance === "fade" ? dt / 0.22 : 1),
-    transform: `translate(${x.entrance === "slide" ? -W * (1 - Math.min(1, dt / 0.26)) : 0}px, -50%) scale(${x.entrance === "pop" ? 0.88 + 0.12 * p : 1})`,
+    transform: `translate(${(cx - 0.5) * W + (x.entrance === "slide" ? -W * (1 - Math.min(1, dt / 0.26)) : 0)}px, -50%) scale(${x.entrance === "pop" ? 0.88 + 0.12 * p : 1})`,
   };
   const pad = 16 * k;
   return (
-    <div className="hooktitle" style={style} {...grip(move && ((_, y) => move(within(y, 0.03, 0.95))), tap)}>
+    <div className="hooktitle" style={style} {...grip(move && ((x, y) => move(within(y, 0.03, 0.95), within(x, 0, 1))), tap)}>
       {x.style === "box" ? <><span style={{ background: x.box, color: "transparent", padding: `${0.18 * fs + pad}px ${pad}px` }}>{text}</span><span className="ink" style={{ padding: `0 ${pad}px` }}>{text}</span></>
         : <span style={x.style === "outline" ? { WebkitTextStroke: `${0.22 * fs}px ${x.box}`, paintOrder: "stroke fill" } : { textShadow: `${0.06 * fs}px ${0.06 * fs}px 0 rgba(0,0,0,.57)` }}>{text}</span>}
     </div>
@@ -101,8 +114,8 @@ function Caption({ r, g, end, t, W, H, move, tap }: { r: Recipe; g: Group; end: 
 }
 
 /** Text layers with the same proportions as the render. `t` is the time in the final clip. With `set`, everything can be dragged into place. */
-export function Overlay({ r, title, groups, stickers, t, length, W, H, logo, set, tap, cards, onCard }: {
-  cards?: Shown[]; onCard?: (k: number, y: number) => void; r: Recipe; title: string; groups: Group[]; stickers: Sticker[]; t: number; length: number; W: number; H: number; logo?: string; set?: Change; tap?: () => void;
+export function Overlay({ notes, onNote, r, title, groups, stickers, t, length, W, H, logo, set, tap, cards, onCard }: {
+  notes?: (Note & { k: number; a: number; b: number })[]; onNote?: (k: number, x: number, y: number) => void; cards?: Shown[]; onCard?: (k: number, y: number) => void; r: Recipe; title: string; groups: Group[]; stickers: Sticker[]; t: number; length: number; W: number; H: number; logo?: string; set?: Change; tap?: () => void;
 }) {
   const u = unit(W, H), c = r.captions, b = r.brand, size = Math.min(1.7 * u);
   const gi = groups.findIndex((g, i) => t >= g.words[0].s && t < Math.min(groups[i + 1]?.words[0].s ?? length, g.words[g.words.length - 1].e + 0.35)), g = groups[gi];
@@ -125,6 +138,7 @@ export function Overlay({ r, title, groups, stickers, t, length, W, H, logo, set
       {c.enabled && g && <Caption key={gi} r={r} g={g} end={length} t={t} W={W} H={H} tap={tap} move={set && ((y) => set("captions", g.y === null ? { y } : { y, smart: false }))} />}
       <Title x={r.hook} text={title} from={0} to={r.hook.seconds || length + 1} t={t} upper={r.hook.uppercase} W={W} H={H} tap={tap} move={set && ((y) => set("hook", { y }))} />
       <Title x={r.end} at={endHeight(r, near, W, H)} text={r.end.text} from={from} to={length + 1} t={t} W={W} H={H} tap={tap} move={set && ((y) => set("end", { y }))} />
+      {notes?.map((x) => <Title key={x.k} x={{ ...x, enabled: true }} cx={x.x} text={x.text} from={x.a} to={x.b} t={t} W={W} H={H} tap={tap} move={onNote && ((y, at) => onNote(x.k, at, y))} />)}
       {b.handle.trim() && <div className="stamp" style={{ top: `${b.handle_y * 100}%`, fontSize: size }} {...grip(set && ((_, y) => set("brand", { handle_y: within(y, 0.03, 0.97) })), tap)}>{b.handle}</div>}
       {b.disclosure.trim() && t < 10 && <div className="stamp left" style={{ top: "4.5%", fontSize: size }}>{b.disclosure}</div>}
       {dark > 0 && <div className="fade" style={{ opacity: Math.min(1, dark) }} />}
@@ -305,8 +319,8 @@ const at = (p: number[][], t: number) => {
 export interface PlayerApi { seek: (src: number) => void; toggle: () => void }
 
 /** Plays straight from the source with the clip's crop, cuts and text, without rendering. */
-export function LivePlayer({ src, start, end, plan, r, set, title, logo, onTime, api, onCard }: {
-  onCard?: (k: number, y: number) => void;
+export function LivePlayer({ src, start, end, plan, r, set, title, logo, onTime, api, onCard, notes, onNote }: {
+  onCard?: (k: number, y: number) => void; notes?: (Note & { k: number; a: number; b: number })[]; onNote?: (k: number, x: number, y: number) => void;
   src: string; start: number; end: number; plan: Preview | null; r: Recipe; set?: Change; title: string; logo?: string;
   onTime?: (srcTime: number, playing: boolean) => void; api?: React.RefObject<PlayerApi | null>;
 }) {
@@ -419,7 +433,7 @@ export function LivePlayer({ src, start, end, plan, r, set, title, logo, onTime,
       <button type="button" className={`playpad ${playing ? "on" : ""}`} onClick={toggle} aria-label={playing ? "Pause" : "Play"}>
         {!playing && <span><svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor" /></svg></span>}
       </button>
-      {w > 0 && plan && <Overlay r={r} title={title} groups={plan.groups} stickers={plan.stickers} t={out} length={plan.length} W={w} H={h} logo={logo} set={set} tap={toggle} cards={plan.inserts} onCard={onCard} />}
+      {w > 0 && plan && <Overlay r={r} title={title} groups={plan.groups} stickers={plan.stickers} t={out} length={plan.length} W={w} H={h} logo={logo} set={set} tap={toggle} cards={plan.inserts} onCard={onCard} notes={notes} onNote={onNote} />}
       {!plan && <div className="stage-note">Working out the framing</div>}
       {bad && <div className="stage-note">The browser cannot play the source yet. A compatible copy is being prepared.</div>}
     </div>

@@ -35,7 +35,7 @@ from starlette.datastructures import Headers
 from . import __version__, brain, bumper, config, download, effects, fonts, inserts, jobs, llm, look, media, presets, report, store, transcribe, translate
 from . import lexicon as lx
 from .annotate import EMOJI
-from .models import Clip, Insert, Project, Recipe, Source, Word
+from .models import Clip, Insert, Note, Project, Recipe, Source, Word
 from .render import preview as frame_preview
 from .safe import FULL, explain, free_disk, need_disk, read_json, write_json
 
@@ -663,6 +663,7 @@ class ClipPatch(BaseModel):
     words: list[Word] | None = None
     lines: dict[str, str] | None = Field(None, max_length=2000)
     inserts: list[Insert] | None = Field(None, max_length=60)
+    notes: list[Note] | None = Field(None, max_length=60)
     overrides: dict[str, dict[str, Any]] | None = None
 
 
@@ -700,7 +701,7 @@ def patch_clip(pid: str, cid: str, body: ClipPatch):
         words = [w for w in head if (w.s + w.e) / 2 < lo] + mine + [w for w in tail if (w.s + w.e) / 2 > hi]
     with store.edit(pid) as q:
         c = _clip(q, cid)
-        before = (c.start, c.end, c.title, [w.model_dump() for w in c.words], c.lines, c.inserts, c.overrides)
+        before = (c.start, c.end, c.title, [w.model_dump() for w in c.words], c.lines, c.inserts, c.notes, c.overrides)
         c.start, c.end = a, b
         if words is not None:
             c.words = sorted((w for w in words if w.e > w.s and w.t.strip() and w.e > a and w.s < b), key=lambda w: w.s)
@@ -714,12 +715,14 @@ def patch_clip(pid: str, cid: str, body: ClipPatch):
             c.lines = {k[:600]: " ".join(v.split())[:600] for k, v in body.lines.items() if v.strip()}
         if body.inserts is not None:
             c.inserts = sorted((x for x in body.inserts if x.e > x.s), key=lambda x: x.s)
+        if body.notes is not None:
+            c.notes = sorted((x for x in body.notes if x.e > x.s), key=lambda x: x.s)
         if body.overrides is not None:
             trial = c.model_copy(update=dict(overrides=body.overrides))
             trial.recipe(q.recipe)  # reject invalid values before saving
             c.overrides = body.overrides
             jobs.forgive(cid)
-        after = (c.start, c.end, c.title, [w.model_dump() for w in c.words], c.lines, c.inserts, c.overrides)
+        after = (c.start, c.end, c.title, [w.model_dump() for w in c.words], c.lines, c.inserts, c.notes, c.overrides)
         if before != after and c.render.status != "none":
             c.dirty = True
         out = c.model_dump() | dict(post=_post(q, c))

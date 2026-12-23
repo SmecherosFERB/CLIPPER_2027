@@ -44,7 +44,7 @@ export interface RenderState {
 }
 export interface Clip {
   id: string; start: number; end: number; score: number; parts: Partial<Record<Signal, number>>; reasons: string[]; title: string;
-  description: string; hashtags: string[]; words: Word[]; lines: Record<string, string>; inserts: Insert[]; post?: { title: string; description: string }; refined: boolean; manual: boolean; ai: boolean;
+  description: string; hashtags: string[]; words: Word[]; lines: Record<string, string>; inserts: Insert[]; notes: Note[]; post?: { title: string; description: string }; refined: boolean; manual: boolean; ai: boolean;
   overrides: Partial<Record<Section, Record<string, unknown>>>; dirty: boolean; rev: number; render: RenderState;
 }
 export interface Summary {
@@ -67,10 +67,12 @@ export interface Preview {
   shots: { s: number; e: number; layout: string; area?: Rect; panels: { dst: Rect; path: [number, number, number, number, number][] }[] }[];
   groups: { y: number | null; color?: string; rows?: number[]; fit?: number; words: { s: number; e: number; t: string; key: boolean }[] }[];
   smooth: boolean; drift: number; divider: number; divider_color: string; beats: number[]; auto: [number, number, number, number, number]; stickers: Sticker[];
-  inserts: Shown[]; title: string; translation: Translation | null;
+  inserts: Shown[]; notes: { k: number; a: number; b: number }[]; title: string; translation: Translation | null;
 }
 /** A picture or video over a part of the clip; s and e are seconds in the source. */
 export interface Insert { asset: string; s: number; e: number; style: "full" | "top" | "card"; y: number; size: number; move: boolean; skip: number }
+/** A line of your own over a part of the clip. */
+export interface Note { text: string; s: number; e: number; font: string; size: number; color: string; box: string; x: number; y: number; style: string; entrance: string }
 /** The same, as it appears in the finished clip, between a and b. */
 export interface Shown extends Omit<Insert, "s" | "e"> { k: number; a: number; b: number; kind: "image" | "video"; ratio: number }
 export interface Translation { to: string; lines: { text: string; out: string; mine: boolean; of: "" | "title" | "post" }[]; left: number; busy?: boolean; error?: string; arriving?: number }

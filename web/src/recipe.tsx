@@ -410,8 +410,8 @@ function CaptionsTab({ r, set }: T) {
   );
 }
 
-/** The controls that the title and the ending share. */
-function TitleFields({ x, change }: { x: Titled; change: (v: Partial<Titled>) => void }) {
+/** The controls that the title, the ending and your own texts share. */
+export function TitleFields({ x, change }: { x: Omit<Titled, "enabled" | "seconds">; change: (v: Partial<Titled>) => void }) {
   return (
     <>
       <FontPick value={x.font} onChange={(font) => change({ font })} />

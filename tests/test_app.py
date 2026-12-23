@@ -100,6 +100,10 @@ def test_inserts_are_saved_in_order(client, project):
     assert [x["style"] for x in got["inserts"]] == ["card", "full"] and got["dirty"]
     assert client.patch(u, json={"inserts": [one | dict(asset="../../etc")]}).status_code == 422
     assert client.patch(u, json={"inserts": []}).json()["inserts"] == []
+    note = dict(text="Alpha", s=c["start"] + 1, e=c["start"] + 2)
+    assert [x["text"] for x in client.patch(u, json={"notes": [note, note | dict(text="First", s=c["start"])]}).json()["notes"]] == ["First", "Alpha"]
+    assert client.patch(u, json={"notes": [note | dict(color="red")]}).status_code == 422
+    client.patch(u, json={"notes": []})
 
 
 def test_look_of_one_clip_for_all(client, project):

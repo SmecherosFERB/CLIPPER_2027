@@ -643,3 +643,33 @@ def test_light_that_changes_is_not_a_cut(tmp_path):
     s = _scene(3)
     f = _film(tmp_path / "a.mp4", [s * (.35 + .65 * min(1, max(0, (k - 40) / 20))) for k in range(100)])
     assert framing.analyze(f, 0, 4, 480, 270, 25)["cuts"] == []
+
+
+# -- your own texts ---------------------------------------------------------------
+
+
+def test_titles_break_like_in_the_browser():
+    from clipper.captions import balance
+    from clipper.fonts import width
+    text = "You were born in Los Angeles and never told anyone about it"
+    for room in (6, 9, 14, 40):
+        rows = balance(text, "Inter", room)
+        assert " ".join(rows) == text and all(width("Inter", r) <= room + 1e-3 for r in rows)
+    assert len(balance(text, "Inter", 40)) == 1
+    a, b = (width("Inter", r) for r in balance("one two three four five six", "Inter", 10))
+    assert abs(a - b) < 3
+    assert balance("Supercalifragilistic word", "Inter", 3) == ["Supercalifragilistic", "word"]
+
+
+def test_own_texts_follow_the_cuts(client, movie):
+    from clipper.models import Note
+    d, src = movie
+    c = Clip(**CLIP)
+    c.words = [Word(s=c.start + .2, e=c.start + 1, t="one"), Word(s=c.start + 1.1, e=c.start + 2, t="two", cut=True), Word(s=c.start + 2.1, e=c.start + 3, t="three")]
+    c.notes = [Note(text="{\\b1}Alpha", s=c.start + 2.2, e=c.start + 3, x=.25, y=.4), Note(text=" ", s=c.start, e=c.start + 1), Note(text="gone", s=c.end + 1, e=c.end + 2)]
+    r = Recipe(frame=dict(height=720), hook=dict(enabled=False), captions=dict(enabled=False), cuts=dict(remove_silence=False))
+    got = render.preview(d, src, c, r, "talk")["notes"]
+    assert len(got) == 1 and got[0]["k"] == 0 and .8 < got[0]["a"] < 1.6 and got[0]["b"] - got[0]["a"] == pytest.approx(.8, abs=.02)  # earlier, by what was cut
+    render.render(d, src, c, r, "talk", lambda v: None, threading.Event())
+    ass = (d / "cache" / f"{c.id}.ass").read_text()
+    assert ass.count("Dialogue") == 1 and "\\pos(180,512)" in ass and "{\\b1}" not in ass and "gone" not in ass

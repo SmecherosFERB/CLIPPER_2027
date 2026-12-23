@@ -272,6 +272,21 @@ class Insert(BaseModel):
     skip: float = Field(0, ge=0, le=600)  # videos: where to start from
 
 
+class Note(Part):
+    """A line of your own over a part of the clip."""
+    text: str = Field("", max_length=200)
+    s: float = Field(ge=0)  # seconds in the source, like the words
+    e: float = Field(ge=0)
+    font: str = "Montserrat ExtraBold"
+    size: float = Field(3.0, ge=1.2, le=8)
+    color: str = Field("#111111", pattern=r"^#[0-9a-fA-F]{6}$")
+    box: str = Field("#FFD23F", pattern=r"^#[0-9a-fA-F]{6}$")
+    x: float = Field(.5, ge=0, le=1)  # its middle
+    y: float = Field(.32, ge=.03, le=.95)
+    style: Literal["box", "outline", "plain"] = "box"
+    entrance: Literal["none", "pop", "fade", "slide"] = "pop"
+
+
 class Clip(BaseModel):
     id: str = Field(default_factory=lambda: uuid.uuid4().hex[:8])
     start: float
@@ -285,6 +300,7 @@ class Clip(BaseModel):
     words: list[Word] = []
     lines: dict[str, str] = {}  # translations corrected by hand: "language:original" -> text
     inserts: list[Insert] = []
+    notes: list[Note] = []
     refined: bool = False  # transcribed again with the good model
     manual: bool = False
     ai: bool = False

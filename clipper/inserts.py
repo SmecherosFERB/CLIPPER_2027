@@ -52,6 +52,17 @@ def timeline(clip: Clip, tl) -> list[dict]:
     return out
 
 
+def notes(clip: Clip, tl) -> list[dict]:
+    """The texts of your own, in the time of the finished clip."""
+    out = []
+    for k, x in enumerate(clip.notes):
+        if x.text.strip() and x.e > clip.start and x.s < clip.end:
+            a, b = (tl.to_out(min(max(t, clip.start), clip.end) - clip.start) for t in (x.s, x.e))
+            if b - a >= .1:
+                out.append(dict(k=k, a=round(a, 3), b=round(b, 3), note=x))
+    return out
+
+
 def box(x: dict, W: int, H: int) -> tuple[int, int, int, int]:
     """Left, top, width, height in pixels. The preview has the same rule."""
     if x["style"] == "full":

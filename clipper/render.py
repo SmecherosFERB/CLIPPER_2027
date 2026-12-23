@@ -200,7 +200,7 @@ def preview(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str) -> dic
         words, title = translate.apply(words, table), translate.posted(folder, clip, r, src.language).title
     gs = split(words, st, W, H)
     sm = seams(pl, tl) if st.smart else []
-    return pl | dict(keep=tl.keep, length=round(tl.duration, 3), width=W, height=H, title=title, translation=tr, inserts=inserts.timeline(clip, tl), auto=auto_look(folder, src, clip, r),
+    return pl | dict(keep=tl.keep, length=round(tl.duration, 3), width=W, height=H, title=title, translation=tr, inserts=inserts.timeline(clip, tl), notes=[dict(k=x["k"], a=x["a"], b=x["b"]) for x in inserts.notes(clip, tl)], auto=auto_look(folder, src, clip, r),
                      stickers=stickers(gs, tl.duration, W, H, st, sm, r.end, censor), groups=[
         dict(y=level(g[0]["s"], st, sm) if sm else None, color=ink(st, g[0]["sp"]), rows=(at := layout(texts := [shown(w["t"], st, censor) for w in g], st, W, H))[0], fit=round(at[1], 4),
              words=[dict(s=w["s"], e=w["e"], t=t, key=keyword(w["t"])) for w, t in zip(g, texts)]) for g in gs])
@@ -456,7 +456,7 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     ass = folder / "cache" / f"{stem}.ass"
     ass.parent.mkdir(exist_ok=True)
     sm = seams(pl, tl) if r.captions.smart else []
-    _write_ass(ass, build_ass(words, tl.duration, W, H, r.captions, r.hook, clip.title, r.brand, r.audio.censor != "off", sm, r.end))
+    _write_ass(ass, build_ass(words, tl.duration, W, H, r.captions, r.hook, clip.title, r.brand, r.audio.censor != "off", sm, r.end, inserts.notes(clip, tl)))
     look = look_filter(r.look, auto_look(folder, src, clip, r))
     try:
         look = lut_filter(lut_file(r.look, folder / "cache")) + look
