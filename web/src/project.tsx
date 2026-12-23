@@ -118,12 +118,12 @@ function Strip({ p, onAdd }: { p: Project; onAdd: (a: number, b: number) => void
         onPointerDown={(e) => { if ((e.target as Element).closest("a,button")) return; drag.current = time(e); setSel(null); e.currentTarget.setPointerCapture(e.pointerId); }}
         onPointerMove={(e) => { const t = time(e); setHover(t); if (drag.current !== null && Math.abs(t - drag.current) > dur / 300) setSel([Math.min(t, drag.current), Math.max(t, drag.current)]); }}
         onPointerUp={() => { drag.current = null; }} onPointerLeave={() => setHover(null)}>
-        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden>
+        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden className="s-wave">
           <defs>{p.clips.map((c) => <clipPath id={`k${c.id}`} key={c.id}><rect x={(c.start / dur) * 1000} width={Math.max(2, ((c.end - c.start) / dur) * 1000)} y="0" height="100" /></clipPath>)}</defs>
           <path d={area} className="s-base" />
           {p.clips.map((c) => <path key={c.id} d={area} clipPath={`url(#k${c.id})`} style={{ fill: `var(--${topSignal(c)})` }} />)}
-          {heat && <path d={`M${line(heat, 88)}`} className="s-heat" vectorEffect="non-scaling-stroke" />}
         </svg>
+        {heat && <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden className="s-line"><path d={`M${line(heat, 88)}`} className="s-heat" vectorEffect="non-scaling-stroke" /></svg>}
         {p.clips.map((c) => <a key={c.id} href={`#/p/${p.id}/${c.id}`} className="s-clip" style={{ left: `${(c.start / dur) * 100}%`, width: `${((c.end - c.start) / dur) * 100}%` }}
           aria-label={`${c.title || "Clip"}, scor ${c.score}, de la ${clock(c.start)}`} title={`${c.title}\n${clock(c.start)} – ${clock(c.end)}`}>{c.score > 0 && <b>{c.score}</b>}</a>)}
         {hover !== null && <span className="s-hover" style={{ left: `${(hover / dur) * 100}%` }}><time>{clock(hover)}</time></span>}

@@ -1,8 +1,19 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Preview, Recipe } from "./types";
 
 export const RATIO: Record<string, number> = { "9:16": 9 / 16, "4:5": 4 / 5, "1:1": 1, "16:9": 16 / 9 };
 type Group = Preview["groups"][number];
+
+/** Aceeași formulă ca la randare (YUV BT.709), scrisă ca matrice RGB pentru filtrul din browser. */
+export function lookMatrix(k: Recipe["look"]): string | null {
+  const { brightness: b, contrast: c, saturation: s, warmth } = k;
+  if (b === 0 && c === 1 && s === 1 && warmth === 0) return null;
+  const Y = [0.2126, 0.7152, 0.0722], w = (14 * warmth) / 224, dr = 1.5748 * w, db = -1.8556 * w, dg = -(Y[0] * dr + Y[2] * db) / Y[1];
+  return [dr, dg, db].map((d, i) => [...Y.map((y, j) => (c - s) * y + (i === j ? s : 0)), 0, 0.5 - 0.5 * c + b + d].map((v) => v.toFixed(4)).join(" ")).join(" ") + " 0 0 0 1 0";
+}
+const Grade = ({ id, m }: { id: string; m: string | null }) => m && (
+  <svg className="defs" aria-hidden><filter id={id} colorInterpolationFilters="sRGB" x="0" y="0" width="1" height="1"><feColorMatrix values={m} /></filter></svg>
+);
 
 /** Straturile de text, cu aceleași proporții ca la randare. `t` e timpul din clipul final. */
 export function Overlay({ r, title, groups, t, length, W, H, logo }: {
@@ -23,7 +34,7 @@ export function Overlay({ r, title, groups, t, length, W, H, logo }: {
     <div className="overlay" aria-hidden>
       {c.enabled && g && (
         <div key={gi} className={`cap ${c.pop ? "pop" : ""}`} style={{
-          top: `${(g.y ?? c.y) * 100}%`, fontFamily: `"${c.font}"`, fontSize: c.size * u, color: c.color,
+          top: `${(g.y ?? c.y) * 100}%`, fontFamily: `"${c.font}"`, fontSize: c.size * u, color: c.color, letterSpacing: c.spacing * k,
           textTransform: c.uppercase ? "uppercase" : "none", WebkitTextStroke: stroke ? `${stroke}px ${c.outline}` : undefined,
           textShadow: c.shadow ? `${c.shadow * k}px ${c.shadow * k}px 0 rgba(0,0,0,.45)` : "none",
         }}>
@@ -38,7 +49,7 @@ export function Overlay({ r, title, groups, t, length, W, H, logo }: {
         </div>
       )}
       {showHook && (
-        <div className="hooktitle" style={{ top: `${r.hook.y * 100}%`, fontFamily: `"${r.hook.font}"`, fontSize: r.hook.size * u, color: r.hook.color }}>
+        <div className="hooktitle" style={{ top: `${r.hook.y * 100}%`, fontFamily: `"${r.hook.font}"`, fontSize: r.hook.size * u, color: r.hook.color, textTransform: r.hook.uppercase ? "uppercase" : "none" }}>
           <span style={{ background: r.hook.box, padding: `${0.18 * r.hook.size * u}px ${16 * k}px` }}>{title}</span>
         </div>
       )}
@@ -49,6 +60,7 @@ export function Overlay({ r, title, groups, t, length, W, H, logo }: {
         [r.brand.logo_pos[0] === "t" ? "top" : "bottom"]: W * 0.045, [r.brand.logo_pos[1] === "l" ? "left" : "right"]: W * 0.045,
       }} />}
       {r.brand.progress && <div className="progressbar" style={{ background: r.brand.progress_color, width: `${(t / Math.max(0.1, length)) * 100}%`, height: H / 160 }} />}
+      {r.cuts.fade_out > 0 && <div className="fade" style={{ opacity: Math.min(1, Math.max(0, 1 - (length - t) / Math.min(r.cuts.fade_out, length / 2))) }} />}
     </div>
   );
 }
@@ -101,11 +113,13 @@ export function StylePreview({ r, poster, logo }: { r: Recipe; poster?: string; 
     return () => cancelAnimationFrame(id);
   }, [length]);
   const a = RATIO[r.frame.aspect];
+  const gid = useId(), m = lookMatrix(r.look);
   const split = r.frame.layout === "split", stack = r.frame.layout === "stack", fit = r.frame.layout === "fit";
   return (
     <div className="stage" ref={ref} style={{ aspectRatio: a }}>
+      <Grade id={gid} m={m} />
       <div className={`demo ${split ? "split" : ""} ${stack ? "stack" : ""} ${fit ? "fit" : ""}`}
-        style={{ "--cam": `${r.frame.cam_share * 100}%`, "--bg": r.frame.background === "color" ? r.frame.background_color : undefined, backgroundImage: poster && fit ? `url(${poster})` : undefined } as React.CSSProperties}>
+        style={{ filter: m ? `url("#${gid}")` : undefined, "--cam": `${r.frame.cam_share * 100}%`, "--bg": r.frame.background === "color" ? r.frame.background_color : undefined, backgroundImage: poster && fit ? `url(${poster})` : undefined } as React.CSSProperties}>
         {fit ? <div className="scene"><Person /></div> : split ? <><div><Person /></div><div><Person alt /></div></>
           : stack ? <><div><Person /></div><div className="game" /></> : <Person />}
       </div>
@@ -113,13 +127,32 @@ export function StylePreview({ r, poster, logo }: { r: Recipe; poster?: string; 
     </div>
   );
 }
-const Person = ({ alt }: { alt?: boolean }) => (
-  <svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMax slice" className={alt ? "alt" : ""}>
-    <rect width="100" height="100" className="p-wall" /><circle cx="78" cy="24" r="13" className="p-lamp" />
-    <path d="M14 100c2-24 16-31 36-31s34 7 36 31z" className="p-body" /><rect x="42" y="54" width="16" height="20" rx="7" className="p-neck" />
-    <ellipse cx="50" cy="42" rx="15" ry="19" className="p-face" /><path d="M34 40c-2-20 8-24 17-24s18 6 15 24c-3-10-9-12-16-12s-13 3-16 12z" className="p-hair" />
+export const Person = ({ alt, id, matrix }: { alt?: boolean; id?: string; matrix?: string | null }) => (
+  <svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMax slice" className={alt ? "alt" : ""} aria-hidden>
+    {matrix && <filter id={id} colorInterpolationFilters="sRGB" x="0" y="0" width="1" height="1"><feColorMatrix values={matrix} /></filter>}
+    <g filter={matrix ? `url(#${id})` : undefined}>
+      <rect width="100" height="100" className="p-wall" /><circle cx="78" cy="24" r="13" className="p-lamp" />
+      <path d="M14 100c2-24 16-31 36-31s34 7 36 31z" className="p-body" /><rect x="42" y="54" width="16" height="20" rx="7" className="p-neck" />
+      <ellipse cx="50" cy="42" rx="15" ry="19" className="p-face" /><path d="M34 40c-2-20 8-24 17-24s18 6 15 24c-3-10-9-12-16-12s-13 3-16 12z" className="p-hair" />
+    </g>
   </svg>
 );
+
+/** O rețetă întreagă, în miniatură: format, încadrare, titlu și stilul textului. */
+export function Mini({ r }: { r: Recipe }) {
+  const c = r.captions, f = r.frame, word = c.uppercase ? "AȘA" : "Așa", next = c.uppercase ? "ARATĂ" : "arată";
+  const two = f.layout === "split" || f.layout === "stack", wide = f.aspect === "16:9";
+  return (
+    <span className="mini-frame" style={{ aspectRatio: RATIO[f.aspect], width: wide ? "100%" : undefined }} aria-hidden>
+      {two ? <span className="two"><Person /><Person alt /></span> : <Person />}
+      {r.hook.enabled && <i className="m-hook" style={{ background: r.hook.box }} />}
+      {c.enabled && <span className="m-cap" style={{ top: `${(two && c.smart ? 0.5 : c.y) * 100}%`, fontFamily: `"${c.font}"`, color: c.color, fontSize: `${Math.min(17, 6 + c.size * 1.7) * (c.animation === "word" ? 1 : /Montserrat|Poppins|Rubik|Black/.test(c.font) ? 0.72 : 0.9)}px` }}>
+        {c.animation === "word" ? <b style={{ color: c.keywords ? c.accent : undefined }}>{word}</b> : c.animation === "box" ? <><mark style={{ background: c.accent }}>{word}</mark> {next}</> : c.animation === "plain" ? <>{word} {next}</> : <><b style={{ color: c.accent }}>{word}</b> {next}</>}
+      </span>}
+      {r.brand.progress && <i className="m-bar" style={{ background: r.brand.progress_color }} />}
+    </span>
+  );
+}
 
 const at = (p: number[][], t: number) => {
   if (p.length === 1 || t <= p[0][0]) return p[0].slice(1);
@@ -217,9 +250,11 @@ export function LivePlayer({ src, start, end, plan, r, title, logo, onTime, api 
   }, []);
 
   const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const gid = useId(), m = lookMatrix(r.look);
   return (
     <div className="stage live" ref={ref} style={{ aspectRatio: RATIO[r.frame.aspect] }}>
-      <canvas ref={canvas} width={Math.max(2, Math.round(w * dpr))} height={Math.max(2, Math.round(h * dpr))} />
+      <Grade id={gid} m={m} />
+      <canvas ref={canvas} style={{ filter: m ? `url("#${gid}")` : undefined }} width={Math.max(2, Math.round(w * dpr))} height={Math.max(2, Math.round(h * dpr))} />
       {w > 0 && plan && <Overlay r={r} title={title} groups={plan.groups} t={out} length={plan.length} W={w} H={h} logo={logo} />}
       <video ref={video} src={src} playsInline preload="auto" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onError={() => setBad(true)} />
       <button type="button" className={`playpad ${playing ? "on" : ""}`} onClick={toggle} aria-label={playing ? "Pauză" : "Redă"}>

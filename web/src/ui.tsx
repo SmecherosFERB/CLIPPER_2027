@@ -25,7 +25,13 @@ const D: P = {
   close: <path d="M6 6l12 12M18 6L6 18" />, back: <path d="M15 5l-7 7 7 7" />, search: <><circle cx="11" cy="11" r="6" /><path d="M16 16l4 4" /></>,
   cut: <><circle cx="6" cy="7" r="2.5" /><circle cx="6" cy="17" r="2.5" /><path d="M8 8.5L20 17M8 15.5L20 7" /></>, menu: <path d="M4 7h16M4 12h16M4 17h16" />,
   brush: <path d="M4 20c3 0 5-1 5-4a2.5 2.5 0 0 1 4-1M12 14l8-9-9 8" />, stop: <rect x="6" y="6" width="12" height="12" rx="1" />, undo: <path d="M4 12a8 8 0 1 0 2.5-5.8M4 3v5h5" />, redo: <path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5" />,
-  up: <path d="M12 20V8M7 12l5-5 5 5M5 4h14" />, check: <path d="M5 13l4 4L19 7" />,
+  up: <path d="M12 20V8M7 12l5-5 5 5M5 4h14" />, count: <><rect x="4" y="5" width="7" height="14" rx="1.5" /><path d="M15 5h5M15 12h5M15 19h5" /></>,
+  target: <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3.2" /><path d="M12 2v4M12 18v4M2 12h4M18 12h4" /></>, frame: <><rect x="7" y="3" width="10" height="18" rx="2" /><path d="M3 8v8M21 8v8" /></>,
+  drop: <path d="M12 3c4 5 6 8 6 11a6 6 0 0 1-12 0c0-3 2-6 6-11zM12 17a3 3 0 0 0 3-3" />, text: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M7 15h4M14 15h3M7 11h2M12 11h5" /></>,
+  title: <path d="M5 7V5h14v2M12 5v14M9 19h6" />, sound: <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3" />, badge: <path d="M12 3l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.4 6.8 19.200l1-5.900L3.500 9.200l5.900-.800z" />,
+  box: <path d="M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8" />, spark: <path d="M12 3l1.800 5.200L19 10l-5.200 1.800L12 17l-1.800-5.200L5 10l5.200-1.800zM19 16v4M17 18h4" />, tube: <><rect x="3" y="6" width="18" height="12" rx="3.500" /><path d="M10.500 9.500l4 2.500-4 2.500z" /></>,
+  book: <path d="M5 5a2 2 0 0 1 2-2h12v15H7a2 2 0 0 0-2 2zM5 20a2 2 0 0 0 2 1h12M9 7h6M9 11h4" />, chip: <><rect x="7" y="7" width="10" height="10" rx="1.500" /><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4" /></>,
+  disk: <><ellipse cx="12" cy="6" rx="7" ry="3" /><path d="M5 6v12c0 1.700 3.100 3 7 3s7-1.300 7-3V6M5 12c0 1.700 3.100 3 7 3s7-1.300 7-3" /></>, info: <><circle cx="12" cy="12" r="8.500" /><path d="M12 11v5M12 7.800v.2" /></>, keys: <><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8" /></>, mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>, check: <path d="M5 13l4 4L19 7" />,
 };
 export const Icon = ({ n }: { n: keyof typeof D & string }) => (
   <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{D[n]}</svg>
@@ -46,17 +52,17 @@ export function Seg<T extends string | number>({ label, value, options, onChange
   );
 }
 
-export function Slider({ label, value, min, max, step = 1, onChange, show, color }: {
-  label: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void; show?: (v: number) => string; color?: string;
+export function Slider({ label, value, min, max, step = 1, onChange, show, color, zero }: {
+  label: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void; show?: (v: number) => string; color?: string; zero?: number; // punctul neutru, pentru valori în ambele sensuri
 }) {
   const id = useId();
-  const pct = ((value - min) / (max - min)) * 100;
+  const at = (v: number) => ((v - min) / (max - min)) * 100, from = zero === undefined ? 0 : at(zero), to = at(value);
   return (
     <div className="field slider">
       <label className="label" htmlFor={id}>{label}</label>
       <output htmlFor={id}>{show ? show(value) : value}</output>
-      <input id={id} type="range" min={min} max={max} step={step} value={value} style={{ "--p": `${pct}%`, "--c": color } as React.CSSProperties}
-        aria-valuetext={show?.(value)} onChange={(e) => onChange(Number(e.target.value))} />
+      <input id={id} type="range" min={min} max={max} step={step} value={value} style={{ "--a": `${Math.min(from, to)}%`, "--p": `${Math.max(from, to)}%`, "--c": color } as React.CSSProperties}
+        aria-valuetext={show?.(value)} onChange={(e) => onChange(Number(e.target.value))} onDoubleClick={zero === undefined ? undefined : () => onChange(zero)} />
     </div>
   );
 }
@@ -106,6 +112,41 @@ export function Pick({ label, value, options, onChange, hint }: {
   );
 }
 
+/** Secțiuni alături de conținut; pe spațiu îngust devin un rând care se derulează. */
+export interface NavItem<T extends string> { id: T; name: string; icon: string; note?: string; changed?: boolean }
+export function Sections<T extends string>({ items, at, go, label, children }: { items: NavItem<T>[]; at: T; go: (id: T) => void; label: string; children: ReactNode }) {
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => { // secțiunea aleasă rămâne vizibilă în rândul derulabil, fără să mute pagina
+    const el = list.current?.querySelector<HTMLElement>("[aria-selected=true]");
+    if (el && list.current!.scrollWidth > list.current!.clientWidth) list.current!.scrollTo({ left: el.offsetLeft - 24, behavior: "smooth" });
+  }, [at]);
+  const key = (e: React.KeyboardEvent) => {
+    const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    const k = (items.findIndex((x) => x.id === at) + d + items.length) % items.length;
+    go(items[k].id);
+    (list.current!.children[k] as HTMLElement).focus();
+  };
+  return (
+    <div className="sections"><div className="sec-grid">
+      <div className="rail" role="tablist" aria-label={label} ref={list} onKeyDown={key}>
+        {items.map((x) => (
+          <button type="button" key={x.id} role="tab" aria-selected={at === x.id} tabIndex={at === x.id ? 0 : -1} onClick={() => go(x.id)}>
+            <Icon n={x.icon} /><span><b>{x.name}</b>{x.note && <small>{x.note}</small>}</span>{x.changed && <i className="dot" title="Diferă de valorile implicite" />}
+          </button>
+        ))}
+      </div>
+      <div className="panel" role="tabpanel" key={at}>{children}</div>
+    </div></div>
+  );
+}
+
+/** Un grup de setări înrudite. */
+export const Group = ({ title, hint, children }: { title?: string; hint?: string; children: ReactNode }) => (
+  <section className="group">{title && <h3>{title}</h3>}{hint && <p className="hint">{hint}</p>}{children}</section>
+);
+
 /** Buton care cere o a doua apăsare pentru acțiuni ireversibile. */
 export function Danger({ children, confirm, onConfirm, className = "btn quiet" }: { children: ReactNode; confirm: string; onConfirm: () => void; className?: string }) {
   const [ask, setAsk] = useState(false);
@@ -154,7 +195,7 @@ const REASONS: Record<string, string> = {
   ai: "Ales de AI", topic: "Pe subiectul cerut", replayed: "Printre cele mai revăzute părți", secret: "Promite ceva ce puțini știu", mistake: "Pornește de la o greșeală",
   howto: "Arată cum se face", story: "Începe ca o poveste", contrast: "Contrazice o idee comună", stakes: "Miză mare", extreme: "Afirmație tare",
   question: "Deschide cu o întrebare", number: "Cifră concretă", dense: "Multă informație", emotion: "Încărcat emoțional", payoff: "Se încheie cu o concluzie",
-  punchline: "Reacție la final", complete: "Idee completă", reaction: "Râsete sau aplauze", energy: "Moment energic",
+  steady: "Ține ritmul până la capăt", punchline: "Reacție la final", complete: "Idee completă", reaction: "Râsete sau aplauze", energy: "Moment energic",
 };
 export const reasonText = (r: string[]) => r.map((x) => REASONS[x]).filter(Boolean);
 

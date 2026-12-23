@@ -4,24 +4,26 @@ export type Signal = "hook" | "flow" | "value" | "energy" | "audience";
 export interface Recipe {
   find: {
     count_mode: "auto" | "fixed"; count: number; min_len: number; max_len: number; genre: string; query: string;
-    range_start: number; range_end: number; min_score: number; spread: number; language: string; use_llm: boolean; weights: Weights;
+    range_start: number; range_end: number; avoid: string; skip_start: number; skip_end: number; prefer: string; min_score: number; spread: number; language: string; use_llm: boolean; weights: Weights;
   };
   frame: {
     aspect: "9:16" | "4:5" | "1:1" | "16:9"; layout: string; empty: string; focus_x: number; focus_y: number; zoom: number;
     punch: number; background: string; background_color: string; cam_share: number; height: number; fps: number; trim_bars: boolean;
   };
+  look: { brightness: number; contrast: number; saturation: number; warmth: number; sharpen: number };
   captions: {
     enabled: boolean; animation: string; font: string; size: number; color: string; accent: string; outline: string;
-    outline_width: number; shadow: number; y: number; max_words: number; uppercase: boolean; pop: boolean; keywords: boolean;
+    outline_width: number; shadow: number; y: number; max_words: number; lines: number; spacing: number; uppercase: boolean; pop: boolean; keywords: boolean;
     punctuation: boolean; smart: boolean;
   };
-  hook: { enabled: boolean; seconds: number; font: string; size: number; color: string; box: string; y: number };
-  cuts: { remove_silence: boolean; max_pause: number; remove_fillers: boolean; speed: number };
-  audio: { normalize: boolean; music: string; music_volume: number; duck: boolean; censor: string };
+  hook: { enabled: boolean; uppercase: boolean; seconds: number; font: string; size: number; color: string; box: string; y: number };
+  cuts: { remove_silence: boolean; max_pause: number; remove_fillers: boolean; breath: number; speed: number; fade_out: number };
+  audio: { normalize: boolean; loudness: number; clean: number; clarity: number; music: string; music_volume: number; duck: boolean; censor: string };
   brand: {
     logo: string; logo_size: number; logo_pos: string; logo_opacity: number; handle: string; progress: boolean;
     progress_color: string; disclosure: string;
   };
+  export: { codec: string; quality: string; audio_kbps: number; name: string; srt: boolean; txt: boolean };
   auto_render: boolean;
 }
 export type Section = Exclude<keyof Recipe, "auto_render">;
@@ -59,7 +61,7 @@ export interface Preset { id: string; name: string; builtin: boolean; recipe: Re
 export interface Asset { id: string; name: string; kind: "music" | "image" }
 export interface Settings {
   llm_provider: "none" | "anthropic" | "openai"; llm_model: string; llm_api_key: string; llm_base_url: string; speech_quality: string;
-  device: string; download_height: number; encoder: string; render_workers: number; cookies_browser: string; has_key: boolean;
+  device: string; download_height: number; encoder: string; render_workers: number; cookies_browser: string; vocabulary: string; censor_words: string; has_key: boolean;
   env_key: boolean; has_cookies: boolean;
 }
 export interface Boot {

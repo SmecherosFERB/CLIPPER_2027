@@ -2,6 +2,7 @@ import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from "r
 import { createRoot } from "react-dom/client";
 import { clock, get } from "./api";
 import { Home } from "./home";
+import { announce } from "./prefs";
 import { ProjectPage } from "./project";
 import { SettingsPage } from "./settings";
 import "./style.css";
@@ -18,14 +19,29 @@ function App() {
   const [live, setLive] = useState<Store["live"]>({});
   const [toasts, setToasts] = useState<{ id: number; m: string; bad?: boolean }[]>([]);
   const [menu, setMenu] = useState(false);
-  const seq = useRef(0);
+  const seq = useRef(0), seen = useRef(new Map<string, boolean>());
 
   const load = useCallback(() => get<Boot>("/api/boot").then((b) => { setBootRaw(b); setProjects(b.projects); setFail(""); }).catch((e) => setFail(e.message)), []);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    const f = () => { setPath(route()); setMenu(false); window.scrollTo(0, 0); };
+    let at = route();
+    const f = () => {
+      const to = route(), inside = at[0] === "setari" && to[0] === "setari";
+      at = to;
+      setPath(to); setMenu(false);
+      if (!inside) window.scrollTo(0, 0); // altă secțiune pe aceeași pagină: nimic nu sare
+    };
     addEventListener("hashchange", f);
     return () => removeEventListener("hashchange", f);
+  }, []);
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || (e.target as Element).closest("input,textarea,select,dialog,[contenteditable]")) return;
+      const to = { n: "#/", ",": "#/setari", "?": "#/setari/comenzi" }[e.key.toLowerCase()];
+      if (to) { e.preventDefault(); location.hash = to; }
+    };
+    addEventListener("keydown", f);
+    return () => removeEventListener("keydown", f);
   }, []);
   useEffect(() => {
     if (!boot) return;
@@ -43,6 +59,9 @@ function App() {
       const m = JSON.parse(e.data) as { kind: string; id: string; project?: Summary; renders?: any };
       if (m.kind === "deleted") return setProjects((ps) => ps.filter((p) => p.id !== m.id));
       const s = m.project!;
+      const was = seen.current.get(s.id), working = s.status === "running" || s.status === "queued" || s.busy > 0;
+      seen.current.set(s.id, working);
+      if (was && !working && s.status === "ready") announce("Clipurile sunt gata", s.title, `#/p/${s.id}`);
       setProjects((ps) => (ps.some((p) => p.id === s.id) ? ps.map((p) => (p.id === s.id ? s : p)) : [s, ...ps]));
       setLive((l) => ({ ...l, [m.id]: { summary: s, renders: m.renders, n: (l[m.id]?.n ?? 0) + 1 } }));
     };
@@ -65,7 +84,7 @@ function App() {
     <Ctx.Provider value={store}>
       <header className="top">
         <button type="button" className="btn icon-only quiet only-small" aria-label="Proiecte" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon n="menu" /></button>
-        <a href="#/" className="logo"><img src="/icon.svg" alt="" />Clipper</a>
+        <a href="#/" className="logo"><Mark />Clipper</a>
         <span className="grow" />
         <a className="btn quiet" href="#/setari" aria-current={page === "setari" ? "page" : undefined}><Icon n="gear" />Setări</a>
       </header>
@@ -87,13 +106,15 @@ function App() {
         </nav>
         {menu && <div className="scrim" onClick={() => setMenu(false)} />}
         <main>
-          {page === "p" && id ? <ProjectPage key={id} id={id} clip={cid} /> : page === "setari" ? <SettingsPage /> : <Home />}
+          {page === "p" && id ? <ProjectPage key={id} id={id} clip={cid} /> : page === "setari" ? <SettingsPage at={id} /> : <Home />}
         </main>
       </div>
       <div className="toasts" role="status">{toasts.map((t) => <div key={t.id} className={t.bad ? "bad" : ""}>{t.m}</div>)}</div>
     </Ctx.Provider>
   );
 }
+
+const Mark = () => <svg className="mark" viewBox="0 0 32 32" aria-hidden><rect x="2" y="12.0" width="4" height="8" rx="2" fill="var(--faint)" /><rect x="8" y="8.5" width="4" height="15" rx="2" fill="var(--faint)" /><rect x="24" y="10.5" width="4" height="11" rx="2" fill="var(--faint)" /><rect x="14" y="2" width="8" height="28" rx="3" fill="var(--accent)" /></svg>;
 
 function status(p: Summary) {
   if (p.status === "error") return "Oprit de o eroare";

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { del, post, upload } from "./api";
-import { StylePreview } from "./preview";
+import { Mini, StylePreview } from "./preview";
 import { type Change, RecipeEditor } from "./recipe";
 import type { Preset, Recipe, Summary } from "./types";
 import { Danger, Icon, Toggle, useStore } from "./ui";
@@ -36,10 +36,17 @@ export function Presets({ r, setR }: { r: Recipe; setR: (r: Recipe) => void }) {
     } catch (e) { toast((e as Error).message, true); }
   };
   const on = boot.presets.find(same);
+  const shelf = useRef<HTMLDivElement>(null);
+  useEffect(() => { // rețeta potrivită (de exemplu, cea abia salvată) se vede fără să derulezi tu
+    const el = shelf.current?.querySelector<HTMLElement>("[aria-pressed=true]"), box = shelf.current;
+    if (el && box && (el.offsetLeft < box.scrollLeft || el.offsetLeft + el.offsetWidth > box.scrollLeft + box.clientWidth)) box.scrollTo({ left: el.offsetLeft - 40, behavior: "smooth" });
+  }, [on?.id]);
   return (
     <div className="presets">
+      <div className="shelf" ref={shelf}>
+        {boot.presets.map((p) => <button type="button" key={p.id} className="preset" aria-pressed={same(p)} onClick={() => setR(structuredClone(p.recipe))}><span className="p-box"><Mini r={p.recipe} /></span><b>{p.name}</b></button>)}
+      </div>
       <div className="chips">
-        {boot.presets.map((p) => <button type="button" key={p.id} className="chip" aria-pressed={same(p)} onClick={() => setR(structuredClone(p.recipe))}>{p.name}</button>)}
         {name === null && !on && <button type="button" className="chip add" onClick={() => setName("")}><Icon n="plus" />Salvează rețeta</button>}
         {on && !on.builtin && <Danger className="chip" confirm="Sigur o ștergi?" onConfirm={async () => { try { const x = await del<{ presets: Preset[] }>(`/api/presets/${on.id}`); setBoot((b) => ({ ...b, presets: x.presets })); } catch (e) { toast((e as Error).message, true); } }}>Șterge rețeta</Danger>}
       </div>

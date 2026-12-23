@@ -74,12 +74,18 @@ export function Editor({ p, c: initial, onChange }: { p: Project; c: Clip; onCha
   };
   const setRecipe: Change = (s, v) => edit({ overrides: { ...c.overrides, [s]: { ...c.overrides[s as Section], ...v } } });
 
-  const undoRef = useRef(undo);
+  const undoRef = useRef(undo), keys = useRef({ c, now, edit });
+  keys.current = { c, now, edit };
   undoRef.current = undo;
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
       if ((e.target as Element).closest("input,textarea,select,button,a,[contenteditable]")) return;
-      if (e.code === "Space") { e.preventDefault(); api.current?.toggle(); }
+      if (e.code === "Space") { e.preventDefault(); return api.current?.toggle(); }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const { c, now, edit } = keys.current, k = e.key.toLowerCase();
+      if (k === "arrowleft" || k === "arrowright") { e.preventDefault(); api.current?.seek(Math.min(c.end - 0.05, Math.max(c.start, now + (k === "arrowleft" ? -1 : 1)))); }
+      if (k === "i" && c.end - now >= 1) edit({ start: now, end: c.end }, 0);
+      if (k === "o" && now - c.start >= 1) edit({ start: c.start, end: now }, 0);
     };
     // Ctrl+Z și pe butoane, dar nu în câmpurile de text, unde anulează browserul
     const z = (e: KeyboardEvent) => {
