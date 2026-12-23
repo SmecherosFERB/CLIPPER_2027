@@ -6,7 +6,7 @@ Pui un link de YouTube sau un video, primești cele mai bune momente ca clipuri 
 
 ## Pornire
 
-Ai nevoie de **Python 3.12 - 3.14** și **ffmpeg** (7 sau mai nou, dacă se poate). Imaginea Docker le are pe cele mai noi: ffmpeg 9.1 și Python 3.14.
+Ai nevoie de **Python 3.12 - 3.14** și **ffmpeg** (7 sau mai nou, dacă se poate). Imaginea Docker le aduce pe amândouă: ffmpeg 9.1, pe o bază Debian stabilă cu Python 3.13.
 
 **macOS și Linux**
 

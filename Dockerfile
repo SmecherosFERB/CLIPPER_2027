@@ -1,8 +1,25 @@
-# Debian „forky” aduce ultima serie ffmpeg (9.x) și Python 3.14 din pachete semnate, nu din arhive luate de pe alte site-uri.
-FROM debian:forky-slim
+# ffmpeg 9 vine din Debian „forky”, dar numai el, cu bibliotecile lui. Restul rămâne pe Debian stabil:
+# Python-ul din forky se blochează la instalare pe unele servere.
+FROM debian:forky-slim AS ffmpeg
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg
+RUN mkdir -p /opt/ffmpeg/bin /opt/ffmpeg/lib \
+ && cp /usr/bin/ffmpeg /usr/bin/ffprobe /opt/ffmpeg/bin/ \
+ && ldd /usr/bin/ffmpeg /usr/bin/ffprobe | grep -o '/[^ :]*\.so[^ :]*' | sort -u | xargs -I{} cp -L {} /opt/ffmpeg/lib/ \
+ && for b in ffmpeg ffprobe; do \
+      printf '#!/bin/sh\nexec /opt/ffmpeg/lib/ld-linux-*.so.* --library-path /opt/ffmpeg/lib /opt/ffmpeg/bin/%s "$@"\n' $b > /opt/ffmpeg/$b; \
+    done && chmod +x /opt/ffmpeg/ffmpeg /opt/ffmpeg/ffprobe
+
+FROM debian:trixie-slim
+COPY --from=ffmpeg /opt/ffmpeg /opt/ffmpeg
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg python3 python3-venv ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+ && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates fontconfig-config \
+ && ln -s /opt/ffmpeg/ffmpeg /opt/ffmpeg/ffprobe /usr/local/bin/ \
+ && if ! ffmpeg -v error -f lavfi -i testsrc2=d=0.2 -f lavfi -i sine=d=0.2 -c:v libx264 -c:a aac -f mp4 -y /tmp/t.mp4 || ! ffprobe -v error /tmp/t.mp4; then \
+      echo "ffmpeg 9 nu pornește pe acest server: folosesc versiunea din Debian stabil"; \
+      rm -rf /opt/ffmpeg /usr/local/bin/ffmpeg /usr/local/bin/ffprobe; \
+      apt-get install -y --no-install-recommends ffmpeg; \
+    fi \
+ && rm -rf /tmp/t.mp4 /var/lib/apt/lists/*
 RUN useradd -m clipper && mkdir /data /opt/venv && chown clipper /data /opt/venv
 WORKDIR /app
 USER clipper
