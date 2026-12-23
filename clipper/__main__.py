@@ -25,7 +25,7 @@ def main() -> None:
     for n in ("httpx", "httpx2", "faster_whisper", "huggingface_hub"):
         logging.getLogger(n).setLevel(logging.ERROR)
     try:
-        from . import config, download, media, report
+        from . import config, download, media, report, safe
     except OSError as e:
         sys.exit(f"Folderul de date {os.environ.get('CLIPPER_DATA', 'data')} nu poate fi folosit: {e.strerror}. Aplicația are nevoie să scrie în el.\n"
                  f"În Docker, pentru un folder legat din afară: sudo chown -R {getattr(os, 'getuid', lambda: 1000)()} <folderul>")
@@ -38,7 +38,6 @@ def main() -> None:
             logging.warning("scriere de probă: %s", e)
         else:
             sys.exit(f"Nu pot scrie în {config.DATA}: {e.strerror}. Verifică permisiunile folderului și spațiul liber.")
-    report.begin()
     try:
         media.require_ffmpeg()
     except media.MediaError as e:
@@ -59,6 +58,9 @@ def main() -> None:
         sys.exit(f"Portul {a.port} e deja folosit: poate Clipper rulează deja (http://localhost:{a.port}). Închide-l sau pornește cu --port {a.port + 1}.")
     except OSError:
         pass
+    if not safe.only_one(config.DATA, 35):  # la o actualizare, cea veche are câteva secunde să se închidă
+        sys.exit(f"Alt Clipper folosește deja folderul {config.DATA}. Închide-l pe acela sau dă-i acestuia alt folder (CLIPPER_DATA).")
+    report.begin()  # după lacăt: jurnalul e al aplicației care rulează, nu al unei verificări pornite alături
     download.keep_fresh()
     import uvicorn
     from .server import PASSWORD, app

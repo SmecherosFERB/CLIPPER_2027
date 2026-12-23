@@ -8,6 +8,7 @@ import logging
 import os
 import shutil
 import threading
+import time
 from pathlib import Path
 
 log = logging.getLogger("clipper")
@@ -126,6 +127,39 @@ def give_back() -> None:
         ctypes.CDLL("libc.so.6").malloc_trim(0)
     except (OSError, AttributeError):
         pass  # nu suntem pe Linux cu glibc
+
+
+_held = None
+
+
+def only_one(folder: Path, wait: float = 0) -> bool:
+    """Lacăt pe folderul de date: două aplicații pe el și-ar strica una alteia lucrul. Îl eliberează sistemul, oricum s-ar închide programul."""
+    global _held
+    try:
+        f = open(folder / ".lacat", "a+b")  # noqa: SIM115 - rămâne deschis cât trăiește programul
+    except OSError:
+        return True
+    end = time.time() + wait
+    while True:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as e:
+            if e.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                break  # discul (de rețea) nu știe de lacăte: mergem fără
+            if time.time() >= end:
+                f.close()
+                return False
+            time.sleep(.5)
+        else:
+            break
+    _held = f
+    return True
 
 
 # -- fișiere -----------------------------------------------------------------

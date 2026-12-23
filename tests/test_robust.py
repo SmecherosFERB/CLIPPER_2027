@@ -3,7 +3,6 @@ import errno
 import hashlib
 import json
 import os
-import stat
 import subprocess
 import sys
 import threading
@@ -654,3 +653,16 @@ def test_full_ffmpeg_is_found_outside_path(tmp_path, monkeypatch):
     monkeypatch.setattr(media, "_lacks", lambda: "" if str(tmp_path) in os.environ["PATH"] else "Lipsește.")
     media.require_ffmpeg()
     assert os.environ["PATH"] == f"{tmp_path}{os.pathsep}ceva"
+
+
+def test_one_app_per_data_folder(tmp_path):
+    code = "import sys, time; from pathlib import Path; from clipper import safe; print(safe.only_one(Path(sys.argv[1]), float(sys.argv[2])), flush=True); time.sleep(float(sys.argv[3]))"
+    run = lambda wait, stay: subprocess.Popen([sys.executable, "-c", code, str(tmp_path), str(wait), str(stay)], stdout=subprocess.PIPE, text=True)
+    a = run(0, 60)
+    assert a.stdout.readline().strip() == "True"
+    assert run(0, 0).communicate(timeout=30)[0].strip() == "False"
+    b = run(20, 0)  # așteaptă până se închide prima, chiar și omorâtă
+    time.sleep(1)
+    a.kill()
+    a.wait()
+    assert b.communicate(timeout=30)[0].strip() == "True"
