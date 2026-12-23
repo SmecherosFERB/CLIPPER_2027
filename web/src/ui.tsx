@@ -3,34 +3,34 @@ import type { Boot, Signal, Summary } from "./types";
 
 export interface Store {
   boot: Boot; setBoot: (f: (b: Boot) => Boot) => void; projects: Summary[]; toast: (m: string, bad?: boolean) => void;
-  /** crește la fiecare reconectare: ce e pe ecran trebuie citit din nou */
+  /** goes up on every reconnect: whatever is on screen must be read again */
   epoch: number;
-  /** se schimbă la fiecare eveniment al proiectului respectiv */
+  /** changes on every event of that project */
   live: Record<string, { summary?: Summary; renders?: Record<string, import("./types").RenderState & { dirty: boolean; rev: number }>; n: number }>;
 }
 export const Ctx = createContext<Store>(null!);
 export const useStore = () => useContext(Ctx);
 
-/** O greșeală într-o parte a paginii nu mai lasă ecranul alb. */
+/** A mistake in one part of the page no longer leaves a blank screen. */
 export class Guard extends Component<{ children: ReactNode }, { e: Error | null }> {
   state = { e: null as Error | null };
   static getDerivedStateFromError(e: Error) { return { e }; }
   render() {
     if (!this.state.e) return this.props.children;
     return (
-      <div className="solo"><h1>Pagina s-a oprit</h1><p>Videourile și clipurile sunt neatinse. Reîncarcă pagina; dacă se repetă, trimite raportul din Setări, Diagnostic.</p>
+      <div className="solo"><h1>This page stopped working</h1><p>Your videos and clips are safe. Reload the page; if it happens again, send the report from Settings, Diagnostics.</p>
         <p className="dim">{String(this.state.e.message ?? this.state.e).slice(0, 200)}</p>
-        <div className="actions"><button type="button" className="btn primary" onClick={() => location.reload()}>Reîncarcă</button><a className="btn" href="#/setari/diagnostic" onClick={() => this.setState({ e: null })}>Diagnostic</a></div></div>
+        <div className="actions"><button type="button" className="btn primary" onClick={() => location.reload()}>Reload</button><a className="btn" href="#/settings/diagnostics" onClick={() => this.setState({ e: null })}>Diagnostics</a></div></div>
     );
   }
 }
 
 export const SIGNALS: { id: Signal; name: string; tip: string }[] = [
-  { id: "hook", name: "Cârlig", tip: "Cât de repede prind primele secunde: întrebări, cifre, afirmații tari." },
-  { id: "flow", name: "Coerență", tip: "Începe și se termină curat, se înțelege fără restul videoului." },
-  { id: "value", name: "Valoare", tip: "Informație densă, sfaturi, emoție." },
-  { id: "energy", name: "Energie", tip: "Râsete, aplauze, ton ridicat, mișcare pe ecran." },
-  { id: "audience", name: "Audiență", tip: "Părțile cele mai revăzute pe YouTube. Există doar la videourile cu destule vizualizări." },
+  { id: "hook", name: "Hook", tip: "How fast the first seconds grab attention: questions, numbers, strong claims." },
+  { id: "flow", name: "Coherence", tip: "Starts and ends cleanly, and makes sense without the rest of the video." },
+  { id: "value", name: "Value", tip: "Dense information, advice, emotion." },
+  { id: "energy", name: "Energy", tip: "Laughter, applause, raised voices, movement on screen." },
+  { id: "audience", name: "Audience", tip: "The most replayed parts on YouTube. Only available for videos with enough views." },
 ];
 
 type P = { [k: string]: ReactNode };
@@ -69,7 +69,7 @@ export function Seg<T extends string | number>({ label, value, options, onChange
 }
 
 export function Slider({ label, value, min, max, step = 1, onChange, show, color, zero }: {
-  label: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void; show?: (v: number) => string; color?: string; zero?: number; // punctul neutru, pentru valori în ambele sensuri
+  label: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void; show?: (v: number) => string; color?: string; zero?: number; // the neutral point, for values that go both ways
 }) {
   const id = useId();
   const at = (v: number) => ((v - min) / (max - min)) * 100, from = zero === undefined ? 0 : at(zero), to = at(value);
@@ -128,11 +128,11 @@ export function Pick({ label, value, options, onChange, hint }: {
   );
 }
 
-/** Secțiuni alături de conținut; pe spațiu îngust devin un rând care se derulează. */
+/** Sections beside the content; in narrow spaces they become a scrolling row. */
 export interface NavItem<T extends string> { id: T; name: string; icon: string; note?: string; changed?: boolean }
 export function Sections<T extends string>({ items, at, go, label, children }: { items: NavItem<T>[]; at: T; go: (id: T) => void; label: string; children: ReactNode }) {
   const list = useRef<HTMLDivElement>(null);
-  useEffect(() => { // secțiunea aleasă rămâne vizibilă în rândul derulabil, fără să mute pagina
+  useEffect(() => { // keep the selected section visible in the scrolling row without moving the page
     const el = list.current?.querySelector<HTMLElement>("[aria-selected=true]");
     if (el && list.current!.scrollWidth > list.current!.clientWidth) list.current!.scrollTo({ left: el.offsetLeft - 24, behavior: "smooth" });
   }, [at]);
@@ -149,7 +149,7 @@ export function Sections<T extends string>({ items, at, go, label, children }: {
       <div className="rail" role="tablist" aria-label={label} ref={list} onKeyDown={key}>
         {items.map((x) => (
           <button type="button" key={x.id} role="tab" aria-selected={at === x.id} tabIndex={at === x.id ? 0 : -1} onClick={() => go(x.id)}>
-            <Icon n={x.icon} /><span><b>{x.name}</b>{x.note && <small>{x.note}</small>}</span>{x.changed && <i className="dot" title="Diferă de valorile implicite" />}
+            <Icon n={x.icon} /><span><b>{x.name}</b>{x.note && <small>{x.note}</small>}</span>{x.changed && <i className="dot" title="Differs from the default values" />}
           </button>
         ))}
       </div>
@@ -158,12 +158,12 @@ export function Sections<T extends string>({ items, at, go, label, children }: {
   );
 }
 
-/** Un grup de setări înrudite. */
+/** A group of related settings. */
 export const Group = ({ title, hint, children }: { title?: string; hint?: string; children: ReactNode }) => (
   <section className="group">{title && <h3>{title}</h3>}{hint && <p className="hint">{hint}</p>}{children}</section>
 );
 
-/** Buton care cere o a doua apăsare pentru acțiuni ireversibile. */
+/** Button that needs a second press for actions that cannot be undone. */
 export function Danger({ children, confirm, onConfirm, className = "btn quiet" }: { children: ReactNode; confirm: string; onConfirm: () => void; className?: string }) {
   const [ask, setAsk] = useState(false);
   useEffect(() => {
@@ -183,18 +183,18 @@ export function Dialog({ title, onClose, children, foot }: { title: string; onCl
   useEffect(() => { ref.current?.showModal(); }, []);
   return (
     <dialog ref={ref} onClose={onClose} onClick={(e) => e.target === ref.current && onClose()} aria-label={title}>
-      <header><h2>{title}</h2><button type="button" className="btn icon-only quiet" aria-label="Închide" onClick={onClose}><Icon n="close" /></button></header>
+      <header><h2>{title}</h2><button type="button" className="btn icon-only quiet" aria-label="Close" onClick={onClose}><Icon n="close" /></button></header>
       <div className="dialog-body">{children}</div>
       {foot && <footer>{foot}</footer>}
     </dialog>
   );
 }
 
-/** Scorul, cu câte o bară pentru fiecare semnal care a contat. */
+/** The score, with a bar for every signal that counted. */
 export function Score({ score, parts, big }: { score: number; parts: Partial<Record<Signal, number>>; big?: boolean }) {
   const on = SIGNALS.filter((s) => parts[s.id] !== undefined);
   return (
-    <div className={`score ${big ? "big" : ""}`} aria-label={`Scor ${score}. ${on.map((s) => `${s.name} ${parts[s.id]}`).join(", ")}`}>
+    <div className={`score ${big ? "big" : ""}`} aria-label={`Score ${score}. ${on.map((s) => `${s.name} ${parts[s.id]}`).join(", ")}`}>
       <strong>{score}</strong>
       <div className="bars" aria-hidden>
         {on.map((s) => (
@@ -208,13 +208,13 @@ export function Score({ score, parts, big }: { score: number; parts: Partial<Rec
 }
 
 const REASONS: Record<string, string> = {
-  ai: "Ales de AI", topic: "Pe subiectul cerut", replayed: "Printre cele mai revăzute părți", secret: "Promite ceva ce puțini știu", mistake: "Pornește de la o greșeală",
-  howto: "Arată cum se face", story: "Începe ca o poveste", contrast: "Contrazice o idee comună", stakes: "Miză mare", extreme: "Afirmație tare",
-  question: "Deschide cu o întrebare", number: "Cifră concretă", dense: "Multă informație", emotion: "Încărcat emoțional", payoff: "Se încheie cu o concluzie",
-  steady: "Ține ritmul până la capăt", punchline: "Reacție la final", complete: "Idee completă", reaction: "Râsete sau aplauze", energy: "Moment energic",
+  ai: "Picked by AI", topic: "Matches your topic", replayed: "Among the most replayed parts", secret: "Promises something few people know", mistake: "Starts from a mistake",
+  howto: "Shows how it is done", story: "Opens like a story", contrast: "Challenges a common belief", stakes: "High stakes", extreme: "Strong claim",
+  question: "Opens with a question", number: "Concrete number", dense: "Packed with information", emotion: "Emotionally charged", payoff: "Ends with a conclusion",
+  steady: "Keeps the pace to the end", punchline: "Reaction at the end", complete: "Complete idea", reaction: "Laughter or applause", energy: "High-energy moment",
 };
 export const reasonText = (r: string[]) => r.map((x) => REASONS[x]).filter(Boolean);
 
 export const STAGE: Record<string, string> = {
-  queued: "În așteptare", download: "Descarc videoul", prepare: "Pregătesc sunetul", listen: "Ascult și urmăresc", find: "Aleg momentele", polish: "Finisez textele", ready: "Gata",
+  queued: "Waiting", download: "Downloading the video", prepare: "Preparing the audio", listen: "Listening and watching", find: "Picking the moments", polish: "Polishing the text", ready: "Done",
 };

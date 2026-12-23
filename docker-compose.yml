@@ -2,7 +2,7 @@ services:
   clipper:
     build: .
     ports:
-      # doar de pe calculatorul acesta; pentru rețea scoate 127.0.0.1 și setează o parolă
+      # this computer only; for network access remove 127.0.0.1 and set a password
       - "127.0.0.1:8027:8027"
     environment:
       CLIPPER_PASSWORD: ${CLIPPER_PASSWORD:-}
@@ -11,7 +11,7 @@ services:
       - clipper-data:/data
     restart: unless-stopped
     init: true
-    stop_grace_period: 30s  # ce e în lucru se notează și continuă la pornire
+    stop_grace_period: 30s  # work in progress is recorded and continues at startup
     logging:
       options: { max-size: 10m, max-file: "3" }
 

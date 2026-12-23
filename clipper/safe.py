@@ -1,4 +1,4 @@
-"""Protecții comune: disc plin, memorie puțină, procese blocate, fișiere stricate. Orice problemă ajunge la om ca o propoziție clară."""
+"""Shared safeguards: full disk, low memory, stuck processes, damaged files. Every problem reaches the user as a clear sentence."""
 from __future__ import annotations
 
 import errno
@@ -14,56 +14,56 @@ from pathlib import Path
 log = logging.getLogger("clipper")
 GB = 2**30
 
-FULL = "Discul este plin. Șterge videouri vechi din Setări, Spațiu pe disc, apoi încearcă din nou."
-MEMORY = ("Sistemul a oprit procesul, cel mai probabil fiindcă nu mai era memorie liberă. În Setări, Performanță, "
-          "pune o singură randare în paralel, apoi încearcă din nou.")
+FULL = "The disk is full. Delete old videos in Settings, Storage, then try again."
+MEMORY = ("The system stopped the process, most likely because it ran out of free memory. In Settings, Performance, "
+          "allow a single parallel render, then try again.")
 
 
 def explain(e: BaseException) -> str:
-    """O eroare neprevăzută, pe înțelesul tuturor."""
+    """An unexpected error, in plain words."""
     if isinstance(e, MemoryError) or "allocate memory" in str(e).lower() or "bad_alloc" in str(e):
         return MEMORY
     if isinstance(e, OSError):
         if e.errno in (errno.ENOSPC, errno.EDQUOT):
             return FULL
         if e.errno == errno.EROFS or isinstance(e, PermissionError):
-            return f"Aplicația nu are voie să scrie în {e.filename or 'folderul de date'}. Verifică permisiunile folderului."
+            return f"The app is not allowed to write to {e.filename or 'the data folder'}. Check the folder permissions."
         if isinstance(e, FileNotFoundError):
-            return f"Lipsește un fișier de care e nevoie: {Path(e.filename).name if e.filename else 'necunoscut'}. Apasă Reia sau adaugă din nou videoul."
+            return f"A required file is missing: {Path(e.filename).name if e.filename else 'unknown'}. Press Resume or add the video again."
         if e.errno == errno.EIO:
-            return "Discul a dat o eroare la citire sau scriere. Verifică starea lui."
-    return f"Eroare neașteptată: {type(e).__name__}: {str(e)[:200]}. Raportul complet e în Setări, Diagnostic."
+            return "The disk reported an error while reading or writing. Check its health."
+    return f"Unexpected error: {type(e).__name__}: {str(e)[:200]}. The full report is in Settings, Diagnostics."
 
 
 def explain_exit(code: int, err: str) -> str:
-    """De ce s-a oprit ffmpeg."""
+    """Why ffmpeg stopped."""
     low = err.lower()
     if "no space left" in low or "disk quota" in low:
         return FULL
-    if code in (-9, 137, 0xC0000017, 0xC000012D) or "cannot allocate memory" in low:  # cele cu C sunt codurile Windows
+    if code in (-9, 137, 0xC0000017, 0xC000012D) or "cannot allocate memory" in low:  # the ones starting with C are Windows codes
         return MEMORY
     if code in (-11, 139, -4, 132, -7, 135) or code >= 0xC0000000:
-        what = f"cod {code:#x}" if code >= 0xC0000000 else f"semnal {code % 128 if code > 0 else -code}"
-        return f"ffmpeg s-a blocat ({what}). Încearcă din nou; dacă se repetă, trimite raportul din Setări, Diagnostic."
+        what = f"code {code:#x}" if code >= 0xC0000000 else f"signal {code % 128 if code > 0 else -code}"
+        return f"ffmpeg crashed ({what}). Try again; if it keeps happening, send the report from Settings, Diagnostics."
     return err
 
 
-# -- resurse -----------------------------------------------------------------
+# -- resources ----------------------------------------------------------------
 
 
 def free_disk(path: Path) -> int:
     try:
         return shutil.disk_usage(path).free
     except OSError:
-        return 1 << 60  # nu putem afla: nu blocăm degeaba
+        return 1 << 60  # we cannot tell: do not block for nothing
 
 
 def need_disk(path: Path, size: int, what: str) -> None:
     from .media import MediaError
     left = free_disk(path)
     if left < size:
-        raise MediaError(f"Nu e loc pe disc pentru {what}: e nevoie de cam {_gb(size)}, iar liberi sunt {_gb(left)}. "
-                         "Șterge videouri vechi din Setări, Spațiu pe disc.")
+        raise MediaError(f"Not enough disk space for {what}: about {_gb(size)} is needed and {_gb(left)} is free. "
+                         "Delete old videos in Settings, Storage.")
 
 
 def _gb(n: int) -> str:
@@ -78,7 +78,7 @@ def _number(f: str) -> int | None:
 
 
 def memory() -> tuple[int, int] | None:
-    """(liberă, totală) în octeți, ținând cont și de limita containerului. None dacă sistemul nu spune."""
+    """(free, total) in bytes, also taking the container limit into account. None if the system does not say."""
     free = total = None
     try:
         info = dict(x.split(":", 1) for x in Path("/proc/meminfo").read_text().splitlines())
@@ -92,7 +92,7 @@ def memory() -> tuple[int, int] | None:
                               ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes", "/sys/fs/cgroup/memory/memory.stat")):
         top, now = _number(limit), _number(used)
         if top and now is not None and top < total:
-            try:  # memoria ocupată de fișiere citite se eliberează singură
+            try:  # memory used by cached files is released on its own
                 cache = sum(int(x.split()[1]) for x in Path(stat).read_text().splitlines() if x.split()[0] in ("inactive_file", "total_inactive_file"))
             except (OSError, ValueError, IndexError):
                 cache = 0
@@ -114,29 +114,29 @@ def _windows_memory() -> tuple[int | None, int | None]:
 
 
 def tight(need: float) -> bool:
-    """Sunt mai puțin de `need` GB liberi?"""
+    """Is less than `need` GB free?"""
     m = memory()
     return bool(m) and m[0] < need * GB
 
 
 def give_back() -> None:
-    """Memoria eliberată de Python se întoarce la sistem, ca să o poată folosi ffmpeg."""
+    """Memory freed by Python goes back to the system, so ffmpeg can use it."""
     gc.collect()
     try:
         import ctypes
         ctypes.CDLL("libc.so.6").malloc_trim(0)
     except (OSError, AttributeError):
-        pass  # nu suntem pe Linux cu glibc
+        pass  # not on Linux with glibc
 
 
 _held = None
 
 
 def only_one(folder: Path, wait: float = 0) -> bool:
-    """Lacăt pe folderul de date: două aplicații pe el și-ar strica una alteia lucrul. Îl eliberează sistemul, oricum s-ar închide programul."""
+    """Lock on the data folder: two apps on it would ruin each other's work. The system releases it however the program ends."""
     global _held
     try:
-        f = open(folder / ".lacat", "a+b")  # noqa: SIM115 - rămâne deschis cât trăiește programul
+        f = open(folder / ".lock", "a+b")  # noqa: SIM115 - stays open as long as the program lives
     except OSError:
         return True
     end = time.time() + wait
@@ -151,7 +151,7 @@ def only_one(folder: Path, wait: float = 0) -> bool:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as e:
             if e.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
-                break  # discul (de rețea) nu știe de lacăte: mergem fără
+                break  # the (network) disk does not support locks: carry on without
             if time.time() >= end:
                 f.close()
                 return False
@@ -162,11 +162,11 @@ def only_one(folder: Path, wait: float = 0) -> bool:
     return True
 
 
-# -- fișiere -----------------------------------------------------------------
+# -- files --------------------------------------------------------------------
 
 
 def write_text(path: Path, text: str, private: bool = False) -> None:
-    """Scrie totul sau nimic, chiar dacă se ia curentul la mijloc."""
+    """Writes everything or nothing, even if the power goes out halfway."""
     from .config import swap
     tmp = path.with_name(f"{path.name}.{threading.get_ident()}.tmp")
     try:
@@ -190,18 +190,18 @@ def write_json(path: Path, value) -> None:
 
 
 def read_json(path: Path, default=None):
-    """Conținutul sau `default` dacă fișierul lipsește ori e stricat."""
+    """The content, or `default` if the file is missing or damaged."""
     try:
         return json.loads(path.read_text("utf-8"))
     except (OSError, ValueError):
         return default
 
 
-# -- procese -----------------------------------------------------------------
+# -- processes ----------------------------------------------------------------
 
 
 class Watch:
-    """Păzește procese ffmpeg: le oprește la cerere, chiar dacă suntem blocați citind din ele, sau dacă nu mai dau semne de viață."""
+    """Watches ffmpeg processes: stops them on request, even while we are blocked reading from them, or when they show no signs of life."""
 
     def __init__(self, *procs, cancel: threading.Event | None = None, idle: float = 180):
         self.procs, self.cancel, self.limit = list(procs), cancel, idle
@@ -215,14 +215,14 @@ class Watch:
         self.limit, self.ticks = idle, 0
 
     def _run(self) -> None:
-        # numărăm bătăi, nu ceasul: un laptop care a dormit nu înseamnă un proces blocat
+        # count beats, not the clock: a laptop that was asleep does not mean a stuck process
         while not self._end.wait(.5):
             self.ticks += 1
             if self.cancel is not None and self.cancel.is_set():
                 self.why = "cancel"
             elif self.ticks * .5 > self.limit:
                 self.why = "stall"
-                log.warning("proces blocat, îl opresc: %s", " ".join(map(str, self.procs[0].args))[:400])
+                log.warning("stuck process, stopping it: %s", " ".join(map(str, self.procs[0].args))[:400])
             if self.why:
                 for p in self.procs:
                     if p.poll() is None:
@@ -230,12 +230,12 @@ class Watch:
                 return
 
     def __enter__(self) -> "Watch":
-        for p in self.procs:  # fără memorie, sistemul să oprească o randare, care se reia, nu toată aplicația
+        for p in self.procs:  # out of memory, let the system stop a render, which is retried, not the whole app
             try:
                 Path(f"/proc/{p.pid}/oom_score_adj").write_text("900")
             except OSError:
                 pass
-        self._th = threading.Thread(target=self._run, daemon=True, name="paza")
+        self._th = threading.Thread(target=self._run, daemon=True, name="watch")
         self._th.start()
         return self
 
@@ -248,4 +248,4 @@ class Watch:
         if self.why == "cancel":
             raise Cancelled() from None
         if self.why == "stall" and not isinstance(exc, Cancelled):
-            raise MediaError("ffmpeg nu a mai înaintat și l-am oprit. Fișierul poate fi deteriorat în zona aceasta.") from None
+            raise MediaError("ffmpeg stopped making progress and was ended. The file may be damaged in this area.") from None

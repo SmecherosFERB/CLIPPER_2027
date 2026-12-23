@@ -1,4 +1,4 @@
-"""Randarea unui clip: ffmpeg decodează, OpenCV compune cadrul după plan, ffmpeg codează cu subtitrări și sunet."""
+"""Rendering a clip: ffmpeg decodes, OpenCV composes the frame from the plan, ffmpeg encodes with subtitles and sound."""
 from __future__ import annotations
 
 import logging
@@ -23,14 +23,14 @@ from .safe import Watch, explain_exit, need_disk
 from .signals import voice
 
 
-# -- cronologia clipului -----------------------------------------------------
+# -- clip timeline ------------------------------------------------------------
 
 log = logging.getLogger("clipper")
 
 
 def _spoken(a: float, b: float, speech, fillers: bool, gone: tuple[bool, bool]) -> list[tuple[float, float]]:
-    """Ce se aude totuși vorbit într-o pauză din transcriere: coada unui cuvânt, începutul următorului sau vorbă ratată.
-    gone: cuvântul dinainte sau de după e el însuși tăiat, deci nu îi păstrăm marginile."""
+    """What is still audibly spoken inside a transcript pause: the tail of a word, the start of the next one or missed speech.
+    gone: the word before or after is itself cut, so its edges are not kept."""
     out = []
     for s, e in speech:
         s, e = max(a, s), min(b, e)
@@ -44,13 +44,13 @@ def _spoken(a: float, b: float, speech, fillers: bool, gone: tuple[bool, bool]) 
         elif e > b - .1:
             if not gone[1]:
                 out.append((max(s, b - .3), b))
-        elif not fillers:  # un „ăă” izolat, netranscris, cade odată cu bâlbele
+        elif not fillers:  # an isolated, untranscribed "um" goes together with the filler words
             out.append((s, e))
     return out
 
 
 def keep_segments(clip: Clip, r: Recipe, speech=()) -> list[tuple[float, float]]:
-    """Ce păstrăm din clip (timp relativ la clip): fără pauze lungi, bâlbe sau cuvintele tăiate manual."""
+    """What we keep from the clip (time relative to the clip): no long pauses, filler words or manually cut words."""
     dur = clip.end - clip.start
     words = [(w.s - clip.start, w.e - clip.start, w.t, w.cut) for w in clip.words]
     gone = [cut or (r.cuts.remove_fillers and lx.is_filler(t)) for _, _, t, cut in words]
@@ -76,8 +76,8 @@ def keep_segments(clip: Clip, r: Recipe, speech=()) -> list[tuple[float, float]]
                     continue
                 a2, b2 = a + (pad if k or n else 0), b - pad
                 if k + 2 >= len(marks) and n + 1 == len(quiet):
-                    a2, b2 = a + .35, b  # la final lăsăm puțină respirație
-                    if b - a < 1.7:  # probabil râs sau aplauze păstrate intenționat
+                    a2, b2 = a + .35, b  # leave a little breathing room at the end
+                    if b - a < 1.7:  # probably laughter or applause kept on purpose
                         continue
                 if b2 - a2 > .08:
                     drop.append((a2, b2))
@@ -94,17 +94,17 @@ def keep_segments(clip: Clip, r: Recipe, speech=()) -> list[tuple[float, float]]
 
 
 def heard(folder: Path, clip: Clip, r: Recipe) -> tuple[tuple[float, float], ...]:
-    """Vorba din sunetul clipului, când trebuie să știm ce pauze sunt pauze cu adevărat."""
+    """Speech in the clip audio, when we need to know which pauses are real pauses."""
     wav = folder / "audio.wav"
     return voice(wav, clip.start, clip.end) if r.cuts.remove_silence and clip.words and wav.exists() else ()
 
 
 class Timeline:
-    """Leagă timpul clipului final de timpul sursei (după tăieturi și viteză)."""
+    """Maps final clip time to source time (after cuts and speed)."""
 
     def __init__(self, keep: list[tuple[float, float]], speed: float, grid: float):
         self.keep = []
-        for a, b in keep:  # aliniem la cadre: sunetul și imaginea rămân sincrone la orice număr de tăieturi
+        for a, b in keep:  # aligned to frames: sound and picture stay in sync for any number of cuts
             a, b = round(a * grid) / grid, round(b * grid) / grid
             if b - a >= 1 / grid:
                 self.keep.append((a, b))
@@ -141,7 +141,7 @@ class Timeline:
 
 
 def seams(pl: dict, tl: Timeline) -> list[tuple[float, float, float]]:
-    """Intervalele (în timpul clipului final) cu două panouri și linia dintre ele: acolo stă subtitrarea, nu pe fețe."""
+    """The intervals (in final clip time) with two panels and the line between them: the subtitle goes there, not over faces."""
     out = []
     for sh in pl["shots"]:
         if sh["layout"] in ("split", "stack"):
@@ -171,7 +171,7 @@ def plan(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, cancel=No
 
 
 def preview(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str) -> dict:
-    """Tot ce îi trebuie browserului ca să arate clipul exact cum va fi randat, fără să îl randeze."""
+    """Everything the browser needs to show the clip exactly as it will be rendered, without rendering it."""
     from .captions import groups, keyword, max_chars, shown
     pl = plan(folder, src, clip, r, genre)
     tl = Timeline(keep_segments(clip, r, heard(folder, clip, r)), r.cuts.speed, min(60.0, src.fps))
@@ -184,11 +184,11 @@ def preview(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str) -> dic
              words=[dict(s=w["s"], e=w["e"], t=shown(w["t"], st, censor), key=keyword(w["t"])) for w in g]) for g in gs])
 
 
-# -- compunere ---------------------------------------------------------------
+# -- composition --------------------------------------------------------------
 
 
 class Compositor:
-    """Compune cadrul direct în YUV 4:2:0 (planuri separate): culorile sursei rămân neatinse și mutăm jumătate din date."""
+    """Composes the frame directly in YUV 4:2:0 (separate planes): source colors stay untouched and we move half the data."""
 
     def __init__(self, pl: dict, W: int, H: int, dw: int, dh: int, r: Recipe):
         import cv2
@@ -276,11 +276,11 @@ class Compositor:
             x, y, rw, rh = x + rw * (1 - 1 / z) / 2, y + rh * (1 - 1 / z) * .42, rw / z, rh / z
         sx, sy = rw * fw / w, rh * fh / h
         cv2 = self.cv2
-        if sx > 1.6:  # micșorare mare: întâi mediem, altfel apar margini zimțate
+        if sx > 1.6:  # large downscale: average first, otherwise edges turn jagged
             f = cv2.resize(f, None, fx=1 / sx, fy=1 / sy, interpolation=cv2.INTER_AREA)
             fh, fw = f.shape
             sx, sy = rw * fw / w, rh * fh / h
-        # matrice inversă: decupaj sub-pixel, deci panoramare fără tremur
+        # inverse matrix: sub-pixel crop, so panning does not jitter
         M = np.array([[sx, 0, x * fw + sx / 2 - .5], [0, sy, y * fh + sy / 2 - .5]], np.float32)
         dst[:] = cv2.warpAffine(f, M, (w, h), flags=(cv2.INTER_CUBIC if sx < .95 else cv2.INTER_LINEAR) | cv2.WARP_INVERSE_MAP,
                                 borderMode=cv2.BORDER_REPLICATE)
@@ -317,27 +317,27 @@ def _yuv(c: str) -> tuple[int, int, int]:
 
 def _decode_filter(grid: float, dw: int, dh: int, hdr: bool) -> str:
     f = f"fps={grid:.6f},scale={dw}:{dh}:flags=bicubic"
-    if hdr:  # filmări HLG/PQ (iPhone, HDR): fără asta imaginea iese spălăcită
+    if hdr:  # HLG/PQ footage (iPhone, HDR): without this the picture looks washed out
         return f + (",zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,"
                     "zscale=t=bt709:m=bt709:r=tv,format=yuv420p")
     return f + ":out_color_matrix=bt709:out_range=tv,format=yuv420p"
 
 
-# -- sunet -------------------------------------------------------------------
+# -- sound --------------------------------------------------------------------
 
 
 STEREO = "aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
-LIMIT_DB = -2.0  # loc pentru recodarea făcută de platforme
+LIMIT_DB = -2.0  # headroom for the re-encoding done by platforms
 PEAK = f"alimiter=limit={10 ** (LIMIT_DB / 20):.3f}:attack=5:release=60:level=disabled"
 
 
 def voice_graph(tl: Timeline, clip: Clip, r: Recipe) -> tuple[list[str], str]:
-    """Vocea după tăieturi, viteză, curățare și cenzură, înainte de volum. Intrarea 1 = sursa."""
+    """The voice after cuts, speed, cleaning and censoring, before volume. Input 1 = the source."""
     n = len(tl.keep)
     g = [f"[1:a:0]{STEREO}" + (f",asplit={n}" if n > 1 else "") + "".join(f"[s{i}]" for i in range(n))]
     for i, (a, b) in enumerate(tl.keep):
         d = b - a
-        fade = min(.012, d / 4)  # fără pocnituri la îmbinări
+        fade = min(.012, d / 4)  # no clicks at the joins
         fin = f"afade=t=in:d={fade:.4f}," if i or a > 0 else ""
         g.append(f"[s{i}]atrim={a:.5f}:{b:.5f},asetpts=PTS-STARTPTS,apad=whole_dur={d:.5f},{fin}afade=t=out:st={d - fade:.4f}:d={fade:.4f}[k{i}]")
     fx = [f"atempo={r.cuts.speed:.4f}"] if r.cuts.speed != 1 else []
@@ -363,7 +363,7 @@ def voice_graph(tl: Timeline, clip: Clip, r: Recipe) -> tuple[list[str], str]:
 
 
 def audio_graph(tl: Timeline, clip: Clip, r: Recipe, has_audio: bool, music: bool, gain: float = 0) -> tuple[str, str]:
-    """Întoarce (filter_complex, eticheta finală). Intrarea 1 = sursa, 2 = muzica. `gain` = corecția măsurată, în dB."""
+    """Returns (filter_complex, final label). Input 1 = the source, 2 = the music. `gain` = the measured correction, in dB."""
     D = tl.duration
     if has_audio:
         g, cur = voice_graph(tl, clip, r)
@@ -390,7 +390,7 @@ def audio_graph(tl: Timeline, clip: Clip, r: Recipe, has_audio: bool, music: boo
 
 
 def measure_gain(source: Path, tl: Timeline, clip: Clip, r: Recipe) -> float:
-    """Cât trebuie ridicată sau coborâtă vocea ca să ajungă la nivelul cerut. O singură corecție pe tot clipul: fără volum care „respiră”."""
+    """How much to raise or lower the voice to reach the requested level. One correction for the whole clip: no "breathing" volume."""
     g, cur = voice_graph(tl, clip, r)
 
     def measure(tail: str, outs: list[str]) -> bytes:
@@ -403,12 +403,12 @@ def measure_gain(source: Path, tl: Timeline, clip: Clip, r: Recipe) -> float:
     m, top = re.findall(rb"I:\s+(-?[\d.]+) LUFS", out), re.findall(rb"Peak:\s+(-?[\d.]+) dBFS", out)
     level = float(m[-1]) if m else -70
     if level < -60:
-        return 0.0  # liniște: nu amplificăm zgomotul
+        return 0.0  # silence: do not amplify the noise
     want = r.audio.loudness
     gain = max(-24.0, min(30.0, want - level))
     if not top or float(top[-1]) + gain <= LIMIT_DB:
         return gain
-    # vârfurile lovesc limitatorul, care coboară și volumul perceput: încercăm câteva trepte și alegem între ele
+    # peaks hit the limiter, which also lowers perceived loudness: try a few steps and choose between them
     steps = [0, 1.5, 3, 4.5]
     out = measure(f"asplit={len(steps)}" + "".join(f"[a{k}]" for k in range(len(steps))) + ";" + ";".join(
         f"[a{k}]volume={gain + d:.2f}dB,{PEAK},ebur128@t{k}=framelog=quiet[o{k}]" for k, d in enumerate(steps)), [f"o{k}" for k in range(len(steps))])
@@ -419,7 +419,7 @@ def measure_gain(source: Path, tl: Timeline, clip: Clip, r: Recipe) -> float:
 
 
 def look_filter(k: Look) -> str:
-    """Culoarea, ca tabel pe canale (aceeași formulă ca matricea din previzualizare)."""
+    """The color, as a per-channel table (same formula as the preview matrix)."""
     out = []
     if (k.brightness, k.contrast, k.saturation, k.warmth) != (0, 1, 1, 0):
         w = 14 * k.warmth
@@ -431,12 +431,12 @@ def look_filter(k: Look) -> str:
 
 
 def _ffpath(p: Path) -> str:
-    """Calea într-un argument de filtru ffmpeg (inclusiv „C:” pe Windows)."""
+    """The path inside an ffmpeg filter argument (including "C:" on Windows)."""
     return "'" + str(p).replace("\\", "/").replace("'", "'\\\\\\''").replace(":", "\\:") + "'"
 
 
 class _Feed:
-    """Trimite cadrele la encoder pe alt fir, ca decodarea și compunerea să nu-l aștepte."""
+    """Sends frames to the encoder on another thread, so decoding and composing do not wait for it."""
 
     def __init__(self, pipe):
         self.pipe, self.err, self.q = pipe, None, queue.Queue(4)
@@ -450,7 +450,7 @@ class _Feed:
                 while data and not self.err:
                     data = data[self.pipe.write(data):]
             except (OSError, ValueError) as x:
-                self.err = x  # golim coada mai departe, ca nimeni să nu rămână blocat
+                self.err = x  # keep draining the queue so nobody stays blocked
 
     def put(self, img: np.ndarray) -> None:
         if self.err:
@@ -469,25 +469,25 @@ class _Feed:
 
 
 def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progress, cancel: threading.Event, plain: bool = False) -> dict:
-    """plain: a doua încercare după o eroare, doar cu encoderul de pe procesor."""
+    """plain: second attempt after an error, with the processor encoder only."""
     t_start = time.time()
     source = folder / src.file
     out_dir = folder / "clips"
     out_dir.mkdir(exist_ok=True)
     if not source.is_file():
-        raise MediaError("Videoul sursă lipsește de pe disc. Apasă Reia ca să fie descărcat din nou sau adaugă iar fișierul.")
-    need_disk(out_dir, int((clip.end - clip.start) * 3e6) + 100 * 2**20, "randare")
+        raise MediaError("The source video is missing from the disk. Press Resume to download it again or add the file once more.")
+    need_disk(out_dir, int((clip.end - clip.start) * 3e6) + 100 * 2**20, "the render")
     W, H = output_size(r.frame)
-    grid = min(60.0, src.fps)  # ritmul la care citim sursa
+    grid = min(60.0, src.fps)  # the rate at which we read the source
     fps = float(r.frame.fps or grid)
     keep = keep_segments(clip, r, heard(folder, clip, r))
     tl = Timeline(keep, r.cuts.speed, grid)
     if tl.duration < .3:
-        raise MediaError("Clipul ar fi gol: ai tăiat tot textul din el.")
+        raise MediaError("The clip would be empty: you cut all of its text.")
     pl = plan(folder, src, clip, r, genre, cancel)
     progress(.1)
 
-    # nu decodăm mai mulți pixeli decât apar în clip
+    # do not decode more pixels than the clip shows
     need = max((max(p["dst"][3] * H / min(o[4] for o in p["path"]), p["dst"][2] * W / min(o[3] for o in p["path"]) * src.height / src.width)
                 for s in pl["shots"] for p in s["panels"]), default=H)
     dh = min(src.height, int(math.ceil(need * 1.0 / 2) * 2))
@@ -523,7 +523,7 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     cmd += ["-filter_complex", f"{vf};{graph}", "-map", "[v]", "-map", f"[{label}]", *enc, "-pix_fmt", "yuv420p",
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-g", str(int(fps * 2)),
             "-c:a", "aac", "-b:a", f"{r.export.audio_kbps}k", "-ar", "48000", "-t", f"{n_out / fps:.4f}", "-movflags", "+faststart", str(tmp)]
-    comp = Compositor(pl, W, H, dw, dh, r)  # înaintea proceselor: dacă dă eroare, nu rămâne nimic pornit
+    comp = Compositor(pl, W, H, dw, dh, r)  # before the processes: if it fails, nothing stays running
     d = subprocess.Popen(dec, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
     e = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
     err: list[bytes] = []
@@ -548,19 +548,19 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
                         got += n
                     if got < size:
                         if want - cur > grid:
-                            log.warning("clipul %s: imaginea sursei se termină cu %.1f s mai devreme", clip.id, (want - cur) / grid)
-                        cur = 1 << 60  # sursa s-a terminat puțin mai devreme: repetăm ultimul cadru
+                            log.warning("clip %s: the source picture ends %.1f s early", clip.id, (want - cur) / grid)
+                        cur = 1 << 60  # the source ended slightly early: repeat the last frame
                         break
                     cur += 1
                     frame = source_planes
                 if frame is None:
-                    raise MediaError("Nu am putut citi imaginea din sursă în acest interval.")
+                    raise MediaError("Could not read the picture from the source in this range.")
                 img = comp.frame(frame, want / grid, k / n_out)
                 feed.put(img)
                 guard.beat()
                 if k % 15 == 0:
                     progress(.1 + .88 * k / n_out)
-            guard.patience(900)  # encoderul își golește coada, fără semne de viață
+            guard.patience(900)  # the encoder is draining its queue, with no signs of life
             feed.close()
             e.stdin.close()
             e.wait()
@@ -585,14 +585,14 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     if e.returncode:
         text = last_line(b"".join(err))
         why = explain_exit(e.returncode, text)
-        raise MediaError(why if why != text else "Randarea a eșuat: " + text)
+        raise MediaError(why if why != text else "Rendering failed: " + text)
     try:
         got = probe(tmp)["duration"]
     except MediaError:
         got = 0
     if abs(got - n_out / fps) > max(1, .05 * n_out / fps):
         tmp.unlink(missing_ok=True)
-        raise MediaError("Randarea a ieșit incompletă.")
+        raise MediaError("The render came out incomplete.")
     final = out_dir / f"{clip.id}.mp4"
     swap(tmp, final)
     return dict(file=final.name, size=final.stat().st_size, duration=round(n_out / fps, 2), took=round(time.time() - t_start, 1), at=time.time())

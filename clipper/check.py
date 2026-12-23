@@ -1,4 +1,4 @@
-"""Proba instalării: pornește fiecare bibliotecă grea și randează un clip mic, cap-coadă, fără internet."""
+"""Installation check: starts every heavy library and renders a small clip end to end, without internet."""
 from __future__ import annotations
 
 import subprocess
@@ -12,7 +12,7 @@ from . import config
 
 
 def run(part: str) -> int:
-    """Fiecare probă în procesul ei: o bibliotecă care se blochează pe acest procesor nu le ascunde pe celelalte."""
+    """Every check runs in its own process: a library that crashes on this processor does not hide the others."""
     if part != "tot":
         try:
             print(PARTS[part][0](), flush=True)
@@ -27,19 +27,19 @@ def run(part: str) -> int:
             r = subprocess.run([sys.executable, "-m", "clipper", "--check", name], capture_output=True, text=True, errors="replace", timeout=180)
             code, out, err = r.returncode, r.stdout.strip(), r.stderr.strip()
         except subprocess.TimeoutExpired:
-            code, out, err = 124, "", "nu răspunde de 3 minute"
+            code, out, err = 124, "", "no answer for 3 minutes"
         if code == 0:
-            print(f"  bine    {what}: {out} ({time.time() - t:.1f} s)", flush=True)
+            print(f"  ok      {what}: {out} ({time.time() - t:.1f} s)", flush=True)
             continue
         core += needed
-        print(f"  EROARE  {what}: {'s-a blocat, semnal ' + str(-code) if code < 0 else 'nu merge'}\n{err[-1500:]}", flush=True)
-    print("Aplicația nu poate rula pe acest sistem." if core else "Aplicația poate rula.", flush=True)
+        print(f"  ERROR   {what}: {'crashed, signal ' + str(-code) if code < 0 else 'does not work'}\n{err[-1500:]}", flush=True)
+    print("The app cannot run on this system." if core else "The app can run.", flush=True)
     return 1 if core else 0
 
 
 def _sample() -> Path:
     from . import media
-    f = config.TMP / "proba.mp4"
+    f = config.TMP / "sample.mp4"
     if not f.exists():
         media.run(["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=4", "-f", "lavfi", "-i", "sine=d=4:r=48000", "-c:v", "libx264",
                    "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", f])
@@ -59,7 +59,7 @@ def _faces() -> str:
     from . import framing
     n = len(framing.analyze(_sample(), 0, 2, 640, 360, 30)["faces"])
     if not n:
-        raise RuntimeError("niciun cadru analizat")
+        raise RuntimeError("no frame was analysed")
     return cv2.__version__
 
 
@@ -87,14 +87,14 @@ def _download() -> str:
     y.YoutubeDL({"quiet": True}).close()
     deno = shutil.which("deno")
     if not deno:
-        raise RuntimeError("lipsește deno, cerut de yt-dlp pentru YouTube")
+        raise RuntimeError("deno is missing, yt-dlp needs it for YouTube")
     v = subprocess.run([deno, "--version"], capture_output=True, text=True, timeout=60, check=True).stdout.split("\n")[0]
     return f"{y.version.__version__}, {v}"
 
 
 def _server() -> str:
     from .server import app
-    return f"{len(app.openapi()['paths'])} adrese"
+    return f"{len(app.openapi()['paths'])} routes"
 
 
 def _render() -> str:
@@ -102,17 +102,17 @@ def _render() -> str:
     from .render import render
     f = _sample()
     d = config.TMP
-    c = Clip(start=.5, end=3.5, title="Probă", words=[Word(s=1, e=1.5, t="Totul"), Word(s=1.6, e=2.4, t="merge.")])
+    c = Clip(start=.5, end=3.5, title="Check", words=[Word(s=1, e=1.5, t="All"), Word(s=1.6, e=2.4, t="good.")])
     s = Source(kind="file", file=f.name, duration=4, width=640, height=360, fps=30)
     r = Recipe()
     r.frame.height = 720
     x = render(d, s, c, r, "talk", lambda p: None, threading.Event())
-    return f"{x['size'] // 1024} KB în {x['took']} s"
+    return f"{x['size'] // 1024} KB in {x['took']} s"
 
 
-# nume: (proba, fără ea aplicația nu are rost, ce scriem)
+# name: (check, whether the app is pointless without it, label)
 PARTS = {
-    "ffmpeg": (_ffmpeg, True, "ffmpeg"), "server": (_server, True, "server"), "randare": (_render, True, "randare"),
-    "fete": (_faces, False, "OpenCV, urmărirea feței"), "voce": (_voice, False, "ONNX Runtime, detectorul de voce"),
-    "transcriere": (_speech, False, "CTranslate2, transcrierea"), "youtube": (_download, False, "yt-dlp și deno"),
+    "ffmpeg": (_ffmpeg, True, "ffmpeg"), "server": (_server, True, "server"), "render": (_render, True, "rendering"),
+    "faces": (_faces, False, "OpenCV, face tracking"), "voice": (_voice, False, "ONNX Runtime, voice detector"),
+    "speech": (_speech, False, "CTranslate2, transcription"), "youtube": (_download, False, "yt-dlp and deno"),
 }

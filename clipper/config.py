@@ -1,4 +1,4 @@
-"""Căi pe disc și setările globale (chei API, calitatea transcrierii, viteză)."""
+"""Paths on disk and global settings (API keys, transcription quality, speed)."""
 from __future__ import annotations
 
 import logging
@@ -18,16 +18,16 @@ FONTS = ASSETS / "fonts"
 STATIC = PKG / "static"
 DATA = Path(os.environ.get("CLIPPER_DATA", Path.cwd() / "data")).resolve()
 PROJECTS = DATA / "projects"
-LIBRARY = DATA / "library"  # muzică și logo-uri încărcate de utilizator
+LIBRARY = DATA / "library"  # music and logos uploaded by the user
 MODELS = Path(os.environ.get("CLIPPER_MODELS", DATA / "models")).resolve()
 COOKIES = DATA / "cookies.txt"
-TMP = DATA / "tmp"  # încărcările trec pe aici: același disc cu datele, nu /tmp, care în Docker poate fi mic
+TMP = DATA / "tmp"  # uploads pass through here: same disk as the data, not /tmp, which can be small in Docker
 for _d in (PROJECTS, LIBRARY, MODELS, TMP):
     _d.mkdir(parents=True, exist_ok=True)
 
 
 def swap(tmp: Path, dst: Path) -> None:
-    """Pune fișierul nou în locul celui vechi. Pe Windows, cât timp cineva îl citește, mai încercăm câteva secunde."""
+    """Puts the new file in place of the old one. On Windows, while someone is reading it, keep trying for a few seconds."""
     for k in range(25):
         try:
             tmp.replace(dst)
@@ -39,13 +39,13 @@ def swap(tmp: Path, dst: Path) -> None:
 
 
 def _workers() -> int:
-    """Câte randări deodată duce mașina: jumătate din fire, dar cam 2 GB de memorie pentru fiecare."""
+    """How many renders the machine can run at once: half the threads, but about 2 GB of memory for each."""
     m = memory()
     return max(1, min(3, (os.cpu_count() or 4) // 2, m[1] // (2 * GB) if m else 3))
 
 
 class Settings(BaseModel):
-    # AI opțional: fără el, selecția se face cu algoritmul local.
+    # AI is optional: without it the local algorithm does the selection.
     llm_provider: Literal["none", "anthropic", "openai"] = "none"
     llm_model: str = ""
     llm_api_key: str = ""
@@ -55,8 +55,8 @@ class Settings(BaseModel):
     download_height: int = Field(1080, ge=360, le=2160)
     encoder: Literal["auto", "x264", "nvenc", "videotoolbox", "qsv"] = "auto"
     render_workers: int = Field(default_factory=_workers, ge=1, le=8)
-    vocabulary: str = Field("", max_length=600)  # nume proprii și termeni, ca transcrierea să îi scrie corect
-    censor_words: str = Field("", max_length=600)  # pe lângă lista din aplicație
+    vocabulary: str = Field("", max_length=600)  # proper names and terms, so the transcription spells them correctly
+    censor_words: str = Field("", max_length=600)  # on top of the built-in list
     cookies_browser: Literal["", "chrome", "firefox", "edge", "brave", "opera", "safari"] = ""
 
 
@@ -65,20 +65,20 @@ _lock = threading.Lock()
 
 
 def salvage(model, data: dict):
-    """Citește ce e valid și ia valoarea implicită pentru rest: o singură setare greșită nu oprește aplicația."""
+    """Reads what is valid and uses the default for the rest: a single bad setting does not stop the app."""
     data = {k: v for k, v in data.items() if k in model.model_fields}
     for _ in range(len(data) + 1):
         try:
             return model.model_validate(data)
         except ValidationError as e:
             bad = {x["loc"][0] for x in e.errors() if x["loc"]}
-            logging.getLogger("clipper").warning("%s: valori nepermise, folosesc cele implicite: %s", model.__name__, ", ".join(map(str, bad)))
+            logging.getLogger("clipper").warning("%s: values not allowed, using the defaults: %s", model.__name__, ", ".join(map(str, bad)))
             data = {k: v for k, v in data.items() if k not in bad} if bad else {}
     return model()
 
 
 def mend(raw):
-    """O rețetă din altă versiune sau stricată: păstrează tot ce mai e valid, restul ia valoarea implicită."""
+    """A recipe from another version or a damaged one: keeps everything still valid, the rest gets the default."""
     from .models import Recipe
     raw = raw if isinstance(raw, dict) else {}
     out = {}
@@ -103,4 +103,4 @@ def load_settings() -> Settings:
 
 def save_settings(s: Settings) -> None:
     with _lock:
-        write_text(_FILE, s.model_dump_json(indent=2), private=True)  # conține chei API
+        write_text(_FILE, s.model_dump_json(indent=2), private=True)  # contains API keys

@@ -1,4 +1,4 @@
-"""Aduce video + metadate + subtitrări + graficul „most replayed” cu yt-dlp."""
+"""Fetches the video + metadata + captions + the "most replayed" graph with yt-dlp."""
 from __future__ import annotations
 
 import importlib
@@ -29,23 +29,23 @@ def check_url(url: str) -> str:
     try:
         u = urlparse(url)
         good = u.scheme in ("http", "https") and re.fullmatch(r"[^\s/]{1,253}", u.hostname or "") and (u.port or 1) and len(url) < 4000
-    except ValueError:  # paranteze sau port fără sens
+    except ValueError:  # brackets or a port that make no sense
         good = False
     if not good or re.search(r"[\s\x00-\x1f]", url):
-        raise MediaError(f"„{url[:80]}” nu este un link valid.")
+        raise MediaError(f"\"{url[:80]}\" is not a valid link.")
     return url
 
 
-# -- yt-dlp la zi ------------------------------------------------------------
+# -- keeping yt-dlp up to date ------------------------------------------------
 
-_busy = threading.Lock()  # ținut cât timp se descarcă sau se actualizează: fișierele yt-dlp nu se schimbă sub noi
-_stale = False  # pe disc e o versiune mai nouă decât cea încărcată
-_tried = 0.0  # ultima încercare: fără acces la PyPI nu așteptăm la fiecare video
-_MARK = Path(sys.prefix) / ".yt-dlp"  # lângă pachete, nu în date: o imagine Docker nouă pornește cu propria versiune
+_busy = threading.Lock()  # held while downloading or updating: the yt-dlp files do not change under us
+_stale = False  # a newer version than the loaded one is on disk
+_tried = 0.0  # last attempt: without access to PyPI we do not wait on every video
+_MARK = Path(sys.prefix) / ".yt-dlp"  # next to the packages, not in the data: a new Docker image starts with its own version
 
 
 def can_update() -> bool:
-    """Doar în mediul nostru (Docker, start.sh, start.bat), nu în Python-ul sistemului."""
+    """Only in our own environment (Docker, start.sh, start.bat), not in the system Python."""
     return bool(os.environ.get("CLIPPER_AUTO_UPDATE")) and sys.prefix != sys.base_prefix
 
 
@@ -57,15 +57,15 @@ def _age() -> float:
 
 
 def version() -> str:
-    """Versiunea care chiar descarcă acum."""
+    """The version that is actually downloading now."""
     try:
         return _ytdlp().version.__version__
     except Exception:
-        return "lipsește"
+        return "missing"
 
 
 def _installed() -> str:
-    """Versiunea de pe disc, verificată într-un proces separat. Gol = nu pornește."""
+    """The version on disk, checked in a separate process. Empty = does not start."""
     try:
         r = subprocess.run([sys.executable, "-c", "import yt_dlp; print(yt_dlp.version.__version__)"], capture_output=True, text=True, timeout=60)
         return r.stdout.strip() if r.returncode == 0 else ""
@@ -78,21 +78,21 @@ def _pip(*args: str) -> bool:
         r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--no-input", *args],
                            timeout=240, capture_output=True, text=True)
         if r.returncode:
-            log.warning("yt-dlp nu s-a actualizat: %s", r.stderr.strip()[-300:])
+            log.warning("yt-dlp was not updated: %s", r.stderr.strip()[-300:])
         return r.returncode == 0
     except (OSError, subprocess.TimeoutExpired) as e:
-        log.warning("yt-dlp nu s-a actualizat: %s", e)
+        log.warning("yt-dlp was not updated: %s", e)
         return False
 
 
 def _update() -> bool:
-    """Ultima versiune yt-dlp. True dacă s-a schimbat ceva. Se cheamă cu _busy ținut."""
+    """Latest yt-dlp. True if anything changed. Called with _busy held."""
     global _stale, _tried
     _tried = time.time()
     before = _installed()
     ok = _pip("-U", "yt-dlp[default]")
     now = _installed()
-    if not now:  # actualizare întreruptă la mijloc: refacem pachetul
+    if not now:  # update interrupted halfway: rebuild the package
         _pip("--force-reinstall", "yt-dlp[default]" if ok or not before else f"yt-dlp[default]=={before}")
         now = _installed()
     if ok:
@@ -101,14 +101,14 @@ def _update() -> bool:
         except OSError:
             pass
     if now and now != before:
-        log.info("yt-dlp actualizat: %s -> %s", before or "stricat", now)
+        log.info("yt-dlp updated: %s -> %s", before or "broken", now)
         _stale = True
         return True
     return False
 
 
 def keep_fresh() -> None:
-    """Rulează în fundal cât e pornită aplicația: site-urile video se schimbă des, iar serverele nu se repornesc cu lunile."""
+    """Runs in the background while the app is up: video sites change often, and servers go months without a restart."""
     if not can_update():
         return
 
@@ -118,7 +118,7 @@ def keep_fresh() -> None:
                 try:
                     _update()
                 except Exception:
-                    log.exception("actualizarea yt-dlp")
+                    log.exception("updating yt-dlp")
                 finally:
                     _busy.release()
             time.sleep(3600)
@@ -136,7 +136,7 @@ def _ytdlp():
         import yt_dlp
     except ImportError:
         if not can_update():
-            raise MediaError("Lipsește yt-dlp, programul care descarcă videouri. Reinstalează aplicația.") from None
+            raise MediaError("yt-dlp, the program that downloads videos, is missing. Reinstall the app.") from None
         _update()
         importlib.invalidate_caches()
         import yt_dlp
@@ -173,24 +173,24 @@ def _network(low: str) -> bool:
 
 
 def _outdated(low: str) -> bool:
-    """Semne că site-ul s-a schimbat, iar yt-dlp nu știe încă."""
+    """Signs that the site has changed and yt-dlp does not know it yet."""
     return any(x in low for x in ("http error 403", "http error 400", "unable to extract", "nsig", "signature", "player response", "failed to parse", "please report this issue",
                                   "only images are available", "requested format is not available", "failed to extract"))
 
 
 _KNOWN = (
-    (("looks truncated", "incomplete youtube id"), "Linkul YouTube este incomplet. Copiază-l din nou, întreg."),
+    (("looks truncated", "incomplete youtube id"), "The YouTube link is incomplete. Copy it again, in full."),
     (("confirm your age", "age-restricted", "age restricted", "inappropriate for some users"),
-     "Videoul are restricție de vârstă. În Setări, alege browserul în care ești logat sau încarcă un fișier cookies.txt, apoi apasă Reia."),
-    (("members-only", "members only", "join this channel"), "Videoul este doar pentru membrii canalului. Adaugă în Setări cookies de la un cont care are acces."),
-    (("premieres in", "live event will begin", "will begin in", "not currently live", "is offline"), "Transmisia nu a început încă sau canalul nu este live acum. Încearcă după ce se termină."),
-    (("recording is not available",), "Înregistrarea transmisiei nu este disponibilă."),
-    (("your country", "geo restrict", "geo-restrict", "geo-block", "your location"), "Videoul este blocat în țara din care te conectezi."),
-    (("drm protected", "drm-protected", "drm protection", "known to use drm"), "Videoul este protejat (DRM) și nu poate fi descărcat."),
-    (("requires payment", "requires purchase"), "Videoul este cu plată și nu poate fi descărcat."),
+     "The video is age-restricted. In Settings, choose the browser you are signed in with or upload a cookies.txt file, then press Resume."),
+    (("members-only", "members only", "join this channel"), "The video is for channel members only. In Settings, add cookies from an account that has access."),
+    (("premieres in", "live event will begin", "will begin in", "not currently live", "is offline"), "The stream has not started yet or the channel is not live right now. Try again after it ends."),
+    (("recording is not available",), "The recording of this stream is not available."),
+    (("your country", "geo restrict", "geo-restrict", "geo-block", "your location"), "The video is blocked in the country you are connecting from."),
+    (("drm protected", "drm-protected", "drm protection", "known to use drm"), "The video is protected (DRM) and cannot be downloaded."),
+    (("requires payment", "requires purchase"), "The video is paid and cannot be downloaded."),
     (("logged-in", "logged in", "log in", "login required", "login is required", "registered users", "account credentials"),
-     "Site-ul cere să fii logat. În Setări, alege browserul în care ești logat pe acel site sau încarcă un fișier cookies.txt, apoi apasă Reia."),
-    (("been removed", "been terminated", "http error 404", "http error 410"), "Videoul nu mai există la acest link."),
+     "The site requires you to sign in. In Settings, choose the browser you are signed in with on that site or upload a cookies.txt file, then press Resume."),
+    (("been removed", "been terminated", "http error 404", "http error 410"), "There is no longer a video at this link."),
 )
 
 
@@ -198,41 +198,41 @@ def _explain(e: Exception, url: str = "") -> str:
     m = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "")
     low = m.lower()
     if "http error 429" in low and "[youtube" not in low and "youtu" not in url.lower():
-        return "Site-ul a primit prea multe cereri de la adresa ta de internet și face o pauză. Așteaptă câteva minute, apoi apasă Reia."
+        return "The site received too many requests from your internet address and is taking a break. Wait a few minutes, then press Resume."
     if "not a bot" in low or "http error 429" in low:
-        return ("YouTube cere confirmarea că nu ești robot. În Setări, alege browserul în care ești logat pe YouTube "
-                "sau încarcă un fișier cookies.txt, apoi apasă Reia.")
+        return ("YouTube wants confirmation that you are not a robot. In Settings, choose the browser you are signed in to YouTube with "
+                "or upload a cookies.txt file, then press Resume.")
     if "requested format is not available" in low or "only images are available" in low:
         if "[youtube]" in low:
-            return ("YouTube nu a dat videoul acum: de obicei limitează pentru o vreme adresa ta de internet. Așteaptă câteva minute și apasă Reia. "
-                    "Dacă se repetă, alege în Setări browserul în care ești logat pe YouTube sau încarcă un fișier cookies.txt.")
-        return "La acest link nu este un video care se poate descărca."
+            return ("YouTube did not hand over the video this time: it is usually limiting your internet address for a while. Wait a few minutes and press Resume. "
+                    "If it keeps happening, in Settings choose the browser you are signed in to YouTube with or upload a cookies.txt file.")
+        return "There is no downloadable video at this link."
     if "no space left" in low:
         return FULL
     for keys, text in _KNOWN:
         if any(k in low for k in keys):
             return text
     if "http error 403" in low or "403: forbidden" in low or "403 forbidden" in low:
-        return ("Site-ul a refuzat descărcarea (403), chiar și cu ultima versiune de yt-dlp. Alege în Setări browserul în care "
-                "ești logat sau încarcă un cookies.txt, apoi apasă Reia.")
+        return ("The site refused the download (403), even with the latest yt-dlp. In Settings, choose the browser you are "
+                "signed in with or upload a cookies.txt, then press Resume.")
     if "cookies" in low and ("could not" in low or "failed" in low or "unsupported" in low or "permission" in low):
-        return "Nu pot citi cookies din browserul ales. Închide browserul sau încarcă în Setări un fișier cookies.txt, apoi apasă Reia."
+        return "Cannot read cookies from the chosen browser. Close the browser or upload a cookies.txt file in Settings, then press Resume."
     if _network(low):
-        return "Nu pot ajunge la site: conexiunea la internet a picat sau e foarte lentă. Verifică internetul, apoi apasă Reia."
+        return "Cannot reach the site: the internet connection is down or very slow. Check it, then press Resume."
     if "private" in low:
-        return "Videoul este privat. Adaugă în Setări cookies de la un cont care are acces."
+        return "The video is private. In Settings, add cookies from an account that has access."
     if "unsupported url" in low:
-        return "Nu am găsit niciun video la acest link."
+        return "No video was found at this link."
     if "unavailable" in low:
-        return "Videoul nu este disponibil (șters, blocat în regiune sau cu acces restricționat)."
-    return "Descărcarea a eșuat: " + m[:300]
+        return "The video is not available (deleted, blocked in your region or restricted)."
+    return "The download failed: " + m[:300]
 
 
 def fetch(url: str, dest: Path, progress, cancel: threading.Event) -> dict:
-    """Descarcă în dest/source.* și întoarce metadatele utile (scrise și în meta.json).
-    Reîncearcă singur la probleme de rețea și cu un yt-dlp nou dacă site-ul s-a schimbat."""
-    need_disk(dest, 2**30, "descărcare")
-    while not _busy.acquire(timeout=.5):  # se termină actualizarea
+    """Downloads into dest/source.* and returns the useful metadata (also written to meta.json).
+    Retries on its own after network trouble, and with a new yt-dlp if the site has changed."""
+    need_disk(dest, 2**30, "the download")
+    while not _busy.acquire(timeout=.5):  # an update is finishing
         if cancel.is_set():
             raise Cancelled()
     try:
@@ -249,7 +249,7 @@ def fetch(url: str, dest: Path, progress, cancel: threading.Event) -> dict:
                 if cancel.is_set():
                     raise Cancelled() from None
                 low = str(e).lower()
-                log.warning("descărcare %s: %s: %s", url, type(e).__name__, str(e)[:400])
+                log.warning("download %s: %s: %s", url, type(e).__name__, str(e)[:400])
                 known = isinstance(e, y.utils.YoutubeDLError)
                 if _network(low) and waits:
                     if cancel.wait(waits.pop(0)):
@@ -259,7 +259,7 @@ def fetch(url: str, dest: Path, progress, cancel: threading.Event) -> dict:
                     refreshed = True
                     if _age() > 3600 and _update():
                         continue
-                if "[youtube]" in low and "requested format is not available" in low and pauses:  # refuz de moment: vin doar imaginile
+                if "[youtube]" in low and "requested format is not available" in low and pauses:  # momentary refusal: only the images come through
                     if cancel.wait(pauses.pop(0)):
                         raise Cancelled() from None
                     continue
@@ -279,12 +279,12 @@ def _fetch(yt_dlp, url: str, dest: Path, progress, cancel: threading.Event) -> d
         if d["status"] == "downloading":
             tot = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
             if tot:
-                # fluxul video e cel mare; audio-ul vine după și nu dă progresul înapoi
+                # the video stream is the big one; audio comes after it and must not move progress back
                 progress(min(0.99, d.get("downloaded_bytes", 0) / tot))
 
     opts = _base_opts() | {
         "format": "bv*+ba/b",
-        # „res” e latura mică, deci un Short 1080x1920 rămâne la 1080p; H.264 și AAC se văd direct în browser
+        # "res" is the short side, so a 1080x1920 Short stays at 1080p; browsers play H.264 and AAC directly
         "format_sort": [f"res:{height}", "fps", "vcodec:h264", "acodec:aac"],
         "playlist_items": "1",
         "merge_output_format": "mp4/mkv",
@@ -294,31 +294,31 @@ def _fetch(yt_dlp, url: str, dest: Path, progress, cancel: threading.Event) -> d
     with yt_dlp.YoutubeDL(opts) as y:
         info = y.extract_info(url, download=False)
         if not info:
-            raise MediaError("Nu am găsit niciun video la acest link.")
+            raise MediaError("No video was found at this link.")
         if info.get("entries") is not None:
             entries = [e for e in info["entries"] if e]
             if not entries:
-                raise MediaError("Nu am găsit niciun video la acest link.")
+                raise MediaError("No video was found at this link.")
             info = entries[0]
         if info.get("is_live"):
-            raise MediaError("Transmisiunea este încă live. Încearcă după ce se termină.")
+            raise MediaError("The stream is still live. Try again after it ends.")
         size = sum(f.get("filesize") or f.get("filesize_approx") or 0 for f in info.get("requested_formats") or [info])
         if size:
-            need_disk(dest, int(size * 2.1) + 2**29, "acest video")  # sunetul și imaginea se unesc într-un al doilea fișier
+            need_disk(dest, int(size * 2.1) + 2**29, "this video")  # audio and video are merged into a second file
         meta = _meta(info)
         meta["captions_file"] = _captions(y, info, dest)
         y.process_ie_result(info, download=True)
     files = [f for f in dest.glob("source.*") if f.suffix not in (".part", ".ytdl", ".json") and ".part" not in f.name]
-    files = [f for f in files if f.name.count(".") == 1] or files  # fluxuri separate rămase de la o încercare întreruptă
+    files = [f for f in files if f.name.count(".") == 1] or files  # separate streams left over from an interrupted attempt
     if not files:
-        raise MediaError("Descărcarea s-a terminat fără fișier video.")
+        raise MediaError("The download finished without a video file.")
     meta["file"] = max(files, key=lambda f: f.stat().st_size).name
     write_json(dest / "meta.json", meta)
     return meta
 
 
 def _meta(i: dict) -> dict:
-    """Doar ce folosim, în forma pe care o așteptăm: site-urile lasă des câmpuri goale sau de alt tip."""
+    """Only what we use, in the shape we expect: sites often leave fields empty or of another type."""
     num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
     text = lambda x: x if isinstance(x, str) else ""
     rows = lambda k: [x for x in i.get(k) or [] if isinstance(x, dict)] if isinstance(i.get(k), list) else []
@@ -330,7 +330,7 @@ def _meta(i: dict) -> dict:
 
 
 def _captions(y, info: dict, dest: Path) -> str:
-    """Subtitrările automate în limba originală au timp pe cuvânt: sar peste transcrierea întregului video."""
+    """Automatic captions in the original language are timed per word: they replace transcribing the whole video."""
     lang = info.get("language") or ""
     auto = info.get("automatic_captions") or {}
     keys = [k for k in auto if k.endswith("-orig")] or [k for k in (lang, lang.split("-")[0]) if k and k in auto]
@@ -342,7 +342,7 @@ def _captions(y, info: dict, dest: Path) -> str:
             raw = y.urlopen(fmt["url"]).read()
             words = parse_json3(json.loads(raw))
         except Exception:
-            return ""  # opțional: fără subtitrări, transcriem noi
+            return ""  # optional: without captions we transcribe ourselves
         if len(words) > 20:
             write_json(dest / "captions.json", {"lang": k.split("-")[0], "words": words})
             return "captions.json"
@@ -364,6 +364,6 @@ def parse_json3(d: dict) -> list[list]:
     words.sort(key=lambda w: w[0])
     for i, w in enumerate(words):
         nxt = words[i + 1][0] if i + 1 < len(words) else w[0] + 0.6
-        # YouTube nu dă sfârșitul cuvântului: îl estimăm din lungime, limitat de cuvântul următor
+        # YouTube gives no word end: estimate it from the length, limited by the next word
         w[1] = round(max(w[0] + 0.05, min(nxt, w[0] + 0.18 + 0.065 * len(w[2]))), 3)
     return words

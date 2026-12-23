@@ -1,7 +1,7 @@
-"""AI opțional: un model citește transcrierea, propune momente și scrie titluri.
+"""Optional AI: a model reads the transcript, proposes moments and writes titles.
 
-Claude prin SDK-ul oficial, sau orice server compatibil OpenAI (Ollama, LM Studio, OpenRouter, Gemini...).
-Rezultatul se combină cu algoritmul local; dacă AI-ul nu răspunde, selecția locală merge mai departe.
+Claude through the official SDK, or any OpenAI-compatible server (Ollama, LM Studio, OpenRouter, Gemini...).
+The result is combined with the local algorithm; if the AI does not answer, the local selection carries on.
 """
 from __future__ import annotations
 
@@ -61,9 +61,9 @@ def ask(system: str, user: str, schema: type[BaseModel], s: Settings | None = No
         return _claude(system, user, schema, s) if s.llm_provider == "anthropic" else _openai(system, user, schema, s)
     except LLMError:
         raise
-    except Exception as e:  # AI-ul e opțional: orice ar face, videoul merge mai departe
+    except Exception as e:  # AI is optional: whatever it does, the video carries on
         log.warning("AI: %s: %s", type(e).__name__, str(e)[:300])
-        raise LLMError("AI-ul a trimis un răspuns neașteptat.") from None
+        raise LLMError("The AI sent an unexpected response.") from None
 
 
 def _claude(system: str, user: str, schema: type[BaseModel], s: Settings) -> BaseModel:
@@ -75,34 +75,34 @@ def _claude(system: str, user: str, schema: type[BaseModel], s: Settings) -> Bas
         extra = dict(betas=["server-side-fallback-2026-07-01"], fallbacks="default")
     try:
         client = anthropic.Anthropic(timeout=300, **kw)
-        for again in (True, False):  # un răspuns care nu respectă forma cerută iese de obicei bine a doua oară
+        for again in (True, False):  # a response in the wrong shape usually comes out right the second time
             try:
                 r = client.beta.messages.parse(model=model, max_tokens=16000, system=system,
                                                messages=[{"role": "user", "content": user}], output_format=schema, **extra)
-            except ValueError:  # și ValidationError, și JSON tăiat
+            except ValueError:  # both ValidationError and truncated JSON
                 if again:
                     continue
                 raise
             if r.stop_reason != "schema_enforcement_failed":
                 break
     except anthropic.AuthenticationError:
-        raise LLMError("Cheia Claude nu este validă.") from None
+        raise LLMError("The Claude key is not valid.") from None
     except anthropic.NotFoundError:
-        raise LLMError(f"Modelul „{model}” nu există.") from None
+        raise LLMError(f"The model \"{model}\" does not exist.") from None
     except anthropic.RateLimitError:
-        raise LLMError("Limita de cereri Claude a fost atinsă.") from None
+        raise LLMError("The Claude request limit was reached.") from None
     except anthropic.APIStatusError as e:
-        raise LLMError(f"Claude a răspuns cu eroarea {e.status_code}: {e.message[:200]}") from None
+        raise LLMError(f"Claude answered with error {e.status_code}: {e.message[:200]}") from None
     except anthropic.APIConnectionError:
-        raise LLMError("Nu m-am putut conecta la Claude.") from None
+        raise LLMError("Could not connect to Claude.") from None
     except ValueError:
-        raise LLMError("Claude a trimis un răspuns incomplet.") from None
+        raise LLMError("Claude sent an incomplete response.") from None
     except (anthropic.AnthropicError, TypeError):
-        raise LLMError("Lipsește cheia Claude.") from None
+        raise LLMError("The Claude key is missing.") from None
     if r.stop_reason == "refusal":
-        raise LLMError("Claude a refuzat să lucreze pe acest video.")
+        raise LLMError("Claude refused to work on this video.")
     if r.stop_reason != "end_turn" or r.parsed_output is None:
-        raise LLMError(f"Claude nu a dat un răspuns utilizabil ({r.stop_reason}).")
+        raise LLMError(f"Claude did not give a usable response ({r.stop_reason}).")
     return r.parsed_output
 
 
@@ -110,8 +110,8 @@ def _openai(system: str, user: str, schema: type[BaseModel], s: Settings) -> Bas
     import httpx
     base = (s.llm_base_url or "https://api.openai.com/v1").rstrip("/")
     if not s.llm_model:
-        raise LLMError("Alege un model în Setări.")
-    system += "\n\nRăspunde doar cu un obiect JSON valid, conform schemei:\n" + json.dumps(schema.model_json_schema())
+        raise LLMError("Choose a model in Settings.")
+    system += "\n\nAnswer only with a valid JSON object that follows this schema:\n" + json.dumps(schema.model_json_schema())
     try:
         for wait in (3, 10, None):
             r = httpx.post(f"{base}/chat/completions", timeout=httpx.Timeout(300, connect=15),
@@ -120,22 +120,22 @@ def _openai(system: str, user: str, schema: type[BaseModel], s: Settings) -> Bas
                                  "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
             if wait is None or r.status_code not in (429, 500, 502, 503, 504):
                 break
-            time.sleep(wait)  # server ocupat sau care tocmai încarcă modelul
+            time.sleep(wait)  # server busy or still loading the model
         r.raise_for_status()
         text = r.json()["choices"][0]["message"]["content"] or ""
-        if isinstance(text, list):  # unele servere trimit textul pe bucăți
+        if isinstance(text, list):  # some servers send the text in pieces
             text = "".join(x.get("text", "") for x in text)
     except httpx.HTTPStatusError as e:
-        raise LLMError(f"Serverul AI a răspuns {e.response.status_code}: {e.response.text[:160]}") from None
+        raise LLMError(f"The AI server answered {e.response.status_code}: {e.response.text[:160]}") from None
     except (httpx.HTTPError, httpx.InvalidURL):
-        raise LLMError(f"Nu m-am putut conecta la {base}.") from None
+        raise LLMError(f"Could not connect to {base}.") from None
     except (KeyError, IndexError, ValueError, TypeError):
-        raise LLMError("Serverul AI a trimis un răspuns neașteptat.") from None
+        raise LLMError("The AI server sent an unexpected response.") from None
     m = re.search(r"\{.*\}", text, re.S)
     try:
         return schema.model_validate_json(m.group(0) if m else "")
     except ValidationError:
-        raise LLMError("Modelul nu a răspuns în formatul cerut. Încearcă un model mai mare.") from None
+        raise LLMError("The model did not answer in the requested format. Try a larger model.") from None
 
 
 PICK_SYSTEM = """You pick the moments of a long video that work best as standalone short clips (TikTok, Reels, Shorts).
@@ -164,7 +164,7 @@ def _mmss(t: float) -> str:
 
 
 def propose(f: Finder, title: str, want: int) -> list[Cand]:
-    """Momentele propuse de model, ca ferestre pe propoziții, cu nota lui."""
+    """The moments proposed by the model, as sentence windows, with its score."""
     from .signals import HOP, rank01
     s = load_settings()
     hr = rank01(f.heat) if f.heat is not None else None
@@ -205,7 +205,7 @@ def propose(f: Finder, title: str, want: int) -> list[Cand]:
         except LLMError as e:
             if not out:
                 raise
-            log.warning("AI, după %d propuneri: %s", len(out), e)  # ce a venit deja rămâne bun
+            log.warning("AI, after %d proposals: %s", len(out), e)  # what already arrived is still good
             break
         for p in picks:
             c = _fit(f, p)
@@ -219,7 +219,7 @@ def math_ceil(x: float) -> int:
 
 
 def _fit(f: Finder, p: Pick) -> Cand | None:
-    """Modelele greșesc des durata: ajustăm la limite, păstrând începutul."""
+    """Models often get the length wrong: adjust to the limits, keeping the start."""
     S = f.sents
     if not (0 <= p.first < len(S)):
         return None
@@ -236,7 +236,7 @@ def _fit(f: Finder, p: Pick) -> Cand | None:
 
 
 def blend(c: Cand) -> None:
-    """60% judecata modelului (sensul), 40% semnalele măsurate."""
+    """60% the model's judgement (meaning), 40% the measured signals."""
     if not c.ai:
         return
     a = c.ai

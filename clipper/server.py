@@ -1,4 +1,4 @@
-"""API HTTP + interfața web."""
+"""HTTP API + web interface."""
 from __future__ import annotations
 
 import asyncio
@@ -42,7 +42,7 @@ VIDEO = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".ts", ".flv", ".wmv",
 MUSIC = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".opus"}
 IMAGE = {".png", ".jpg", ".jpeg", ".webp"}
 
-# -- evenimente live ---------------------------------------------------------
+# -- live events ---------------------------------------------------------------
 
 _subs: set[asyncio.Queue] = set()
 _loop: asyncio.AbstractEventLoop | None = None
@@ -66,13 +66,13 @@ def _broadcast(kind: str, p: Project | None, pid: str) -> None:
 
     def push():
         for q in list(_subs):
-            if q.qsize() >= 500:  # pagină adormită: păstrăm ce e mai nou
+            if q.qsize() >= 500:  # sleeping page: keep the newest
                 q.get_nowait()
             q.put_nowait(data)
     try:
         _loop.call_soon_threadsafe(push)
     except RuntimeError:
-        pass  # serverul se închide
+        pass  # the server is shutting down
 
 
 @asynccontextmanager
@@ -80,13 +80,13 @@ async def lifespan(_: FastAPI):
     global _loop
     _loop = asyncio.get_running_loop()
     media.require_ffmpeg()
-    shutil.rmtree(config.TMP, ignore_errors=True)  # încărcări rămase la jumătate
+    shutil.rmtree(config.TMP, ignore_errors=True)  # uploads left halfway
     before = tempfile.tempdir
     try:
         config.TMP.mkdir(exist_ok=True)
         tempfile.tempdir = str(config.TMP)
     except OSError as e:
-        log.warning("folderul temporar: %s", e)
+        log.warning("temporary folder: %s", e)
     waiting = store.load_all()
     store.on_change(_broadcast)
     jobs.resume(*waiting)
@@ -97,14 +97,14 @@ async def lifespan(_: FastAPI):
     jobs.shutdown()
 
 
-# -- acces -------------------------------------------------------------------
+# -- access --------------------------------------------------------------------
 
 _basic = HTTPBasic(auto_error=False)
 PASSWORD = os.environ.get("CLIPPER_PASSWORD", "")
 
 
 def _local_name(host: str) -> bool:
-    """IP, localhost sau un nume din rețeaua locală (fără punct, .local, .lan)."""
+    """An IP, localhost or a local network name (no dot, .local, .lan)."""
     try:
         ipaddress.ip_address(host)
         return True
@@ -113,21 +113,21 @@ def _local_name(host: str) -> bool:
 
 
 def guard(request: Request, cred: HTTPBasicCredentials | None = Depends(_basic)) -> None:
-    # fără parolă, un domeniu străin care trimite spre 127.0.0.1 (DNS rebinding) nu primește nimic
+    # without a password, a foreign domain pointing to 127.0.0.1 (DNS rebinding) gets nothing
     if not PASSWORD and not _local_name(request.url.hostname or "localhost"):
-        raise HTTPException(403, "Pentru acces printr-un domeniu, pornește aplicația cu CLIPPER_PASSWORD.")
+        raise HTTPException(403, "To use the app through a domain, start it with CLIPPER_PASSWORD.")
     if PASSWORD and not (cred and secrets.compare_digest(cred.password.encode(), PASSWORD.encode())):
-        raise HTTPException(401, "Parolă necesară.", {"WWW-Authenticate": 'Basic realm="Clipper"'})
-    # alte site-uri deschise în browser nu au voie să comande aplicația locală
+        raise HTTPException(401, "Password required.", {"WWW-Authenticate": 'Basic realm="Clipper"'})
+    # other sites open in the browser may not control the local app
     if request.method not in ("GET", "HEAD") and request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
-        raise HTTPException(403, "Cerere refuzată: vine de pe alt site.")
+        raise HTTPException(403, "Request refused: it comes from another site.")
 
 
 app = FastAPI(title="Clipper 2027", version=__version__, lifespan=lifespan, dependencies=[Depends(guard)])
 
 
 class Fits:
-    """Un fișier care nu încape e refuzat înainte să fie trimis, nu după o oră de încărcare."""
+    """A file that does not fit is refused before it is sent, not after an hour of uploading."""
 
     def __init__(self, app):
         self.app = app
@@ -136,8 +136,8 @@ class Fits:
         if scope["type"] == "http" and scope["method"] in ("POST", "PUT"):
             size = Headers(scope=scope).get("content-length", "")
             if size.isdigit() and int(size) > 2**20:
-                try:  # se scrie o copie temporară, apoi la locul lui
-                    need_disk(config.DATA, int(int(size) * 2.1) + 200 * 2**20, "acest fișier")
+                try:  # a temporary copy is written first, then moved into place
+                    need_disk(config.DATA, int(int(size) * 2.1) + 200 * 2**20, "this file")
                 except media.MediaError as e:
                     return await JSONResponse({"detail": str(e)}, 507, headers={"Connection": "close"})(scope, receive, send)
         await self.app(scope, receive, send)
@@ -147,7 +147,7 @@ app.add_middleware(Fits)
 
 
 class Gate:
-    """Parola se verifică înainte să fie citit ceva din cerere: altfel un străin ar putea umple discul cu un fișier refuzat abia la sfârșit."""
+    """The password is checked before anything is read from the request: otherwise a stranger could fill the disk with a file refused only at the end."""
 
     def __init__(self, app):
         self.app = app
@@ -162,13 +162,13 @@ class Gate:
                 guard(request, cred)
             except HTTPException as e:
                 if e.status_code == 401 and cred:
-                    async with self.slow:  # parole greșite: cel mult două pe secundă, oricâte conexiuni ar fi
+                    async with self.slow:  # wrong passwords: two per second at most, however many connections there are
                         await asyncio.sleep(.5)
                 return await JSONResponse({"detail": e.detail}, e.status_code, headers=dict(e.headers or {}) | {"Connection": "close"})(scope, receive, send)
         await self.app(scope, receive, send)
 
 
-app.add_middleware(Gate)  # ultimul adăugat rulează primul
+app.add_middleware(Gate)  # the last one added runs first
 
 
 @app.exception_handler(media.MediaError)
@@ -185,9 +185,9 @@ async def _disk_error(request: Request, e: OSError):
 
 @app.exception_handler(KeyError)
 async def _missing(request: Request, e: KeyError):
-    if not e.args or e.args[0] not in request.path_params.values():  # nu un video sau clip șters, ci o greșeală de-a noastră
+    if not e.args or e.args[0] not in request.path_params.values():  # not a deleted video or clip, but a mistake of ours
         return await _unknown(request, e)
-    return JSONResponse({"detail": "Nu există (poate a fost șters)."}, 404)
+    return JSONResponse({"detail": "Not found (it may have been deleted)."}, 404)
 
 
 @app.exception_handler(Exception)
@@ -200,10 +200,10 @@ async def _unknown(request: Request, e: Exception):
 @app.exception_handler(ValidationError)
 async def _invalid(_, e: ValidationError):
     x = e.errors()[0]
-    return JSONResponse({"detail": f"Valoare nepermisă la {'.'.join(map(str, x['loc']))}: {x['msg']}"}, 422)
+    return JSONResponse({"detail": f"Value not allowed at {'.'.join(map(str, x['loc']))}: {x['msg']}"}, 422)
 
 
-# -- setări și opțiuni -------------------------------------------------------
+# -- settings and options --------------------------------------------------------
 
 
 def _public(s: config.Settings) -> dict:
@@ -217,7 +217,7 @@ def _public(s: config.Settings) -> dict:
 
 @functools.lru_cache(maxsize=1)
 def _build() -> str:
-    """Amprenta interfeței: o pagină rămasă deschisă peste o actualizare află că e veche."""
+    """Fingerprint of the interface: a page left open across an update learns that it is old."""
     try:
         return hashlib.sha256((config.STATIC / "index.html").read_bytes()).hexdigest()[:12]
     except OSError:
@@ -246,7 +246,7 @@ def system():
 
 
 def versions() -> dict[str, str]:
-    return _versions() | {"yt-dlp": download.version()}  # se actualizează cât rulează aplicația
+    return _versions() | {"yt-dlp": download.version()}  # updated while the app is running
 
 
 @functools.lru_cache(maxsize=1)
@@ -269,7 +269,7 @@ def _size(d: Path) -> int:
             try:
                 total += os.lstat(os.path.join(root, n)).st_size
             except OSError:
-                pass  # șters între timp de o randare
+                pass  # deleted meanwhile by a render
     return total
 
 
@@ -293,11 +293,11 @@ def put_settings(body: SettingsIn):
     cur = config.load_settings().model_dump()
     new = {k: v for k, v in body.values.items() if k in cur}
     if not new.get("llm_api_key"):
-        new.pop("llm_api_key", None)  # câmp gol = păstrează cheia salvată
+        new.pop("llm_api_key", None)  # empty field = keep the saved key
     if body.values.get("clear_key"):
         new["llm_api_key"] = ""
     if new.get("llm_provider") not in (None, cur["llm_provider"]) and "llm_api_key" not in new:
-        new["llm_api_key"] = ""  # cheia unui furnizor nu se trimite niciodată altuia
+        new["llm_api_key"] = ""  # one provider's key is never sent to another
     if new.get("llm_base_url") not in (None, cur["llm_base_url"]) and "llm_api_key" not in new:
         new["llm_api_key"] = ""
     s = config.Settings.model_validate(cur | new)
@@ -311,9 +311,9 @@ def put_settings(body: SettingsIn):
 def test_ai():
     s = config.load_settings()
     if not llm.enabled(s):
-        raise HTTPException(400, "Alege un furnizor AI și completează datele.")
+        raise HTTPException(400, "Choose an AI provider and fill in the details.")
     try:
-        r = llm.ask(llm.COPY_SYSTEM, '<clip id="0">\nCum am economisit primii mei o mie de lei în trei luni.\n</clip>', llm.Copies, s)
+        r = llm.ask(llm.COPY_SYSTEM, '<clip id="0">\nHow I saved my first thousand dollars in three months.\n</clip>', llm.Copies, s)
     except llm.LLMError as e:
         raise HTTPException(400, str(e)) from None
     return dict(title=r.clips[0].title if r.clips else "")
@@ -323,7 +323,7 @@ def test_ai():
 async def put_cookies(file: UploadFile = File(...)):
     raw = await file.read(3_000_000)
     if b"\t" not in raw or b"youtube" not in raw.lower() and b"# netscape" not in raw.lower():
-        raise HTTPException(400, "Nu pare un fișier cookies.txt în format Netscape.")
+        raise HTTPException(400, "This does not look like a cookies.txt file in Netscape format.")
     config.COOKIES.write_bytes(raw)
     try:
         config.COOKIES.chmod(0o600)
@@ -340,7 +340,7 @@ def del_cookies():
 
 @app.post("/api/recipe")
 def check_recipe(raw: dict[str, Any]):
-    """Rețeta ținută minte de browser, adusă la forma versiunii de acum."""
+    """The recipe remembered by the browser, converted to the current version."""
     return config.mend(raw).model_dump()
 
 
@@ -381,7 +381,7 @@ def library() -> list[dict]:
 async def add_asset(file: UploadFile = File(...)):
     ext = Path(file.filename or "").suffix.lower()
     if ext not in MUSIC | IMAGE:
-        raise HTTPException(400, "Încarcă o imagine (PNG, JPG, WebP) sau o melodie (MP3, WAV, M4A, OGG, FLAC).")
+        raise HTTPException(400, "Upload an image (PNG, JPG, WebP) or a song (MP3, WAV, M4A, OGG, FLAC).")
     aid = uuid.uuid4().hex[:10]
     f = config.LIBRARY / f"{aid}{ext}"
     await _save(file, f, 200 * 2**20)
@@ -419,14 +419,14 @@ async def _save(up: UploadFile, dst: Path, limit: int) -> None:
             while b := await up.read(4 * 2**20):
                 n += len(b)
                 if n > limit:
-                    raise HTTPException(413, "Fișierul este prea mare.")
+                    raise HTTPException(413, "The file is too large.")
                 await run_in_threadpool(o.write, b)
     except BaseException:
         dst.unlink(missing_ok=True)
         raise
 
 
-# -- proiecte ----------------------------------------------------------------
+# -- projects --------------------------------------------------------------------
 
 
 class NewProjects(BaseModel):
@@ -438,7 +438,7 @@ class NewProjects(BaseModel):
 def create(body: NewProjects):
     urls = list(dict.fromkeys(download.check_url(u) for u in body.urls if u.strip()))
     if not urls:
-        raise HTTPException(400, "Pune cel puțin un link.")
+        raise HTTPException(400, "Add at least one link.")
     out = []
     for u in urls:
         p = Project(source=Source(kind="url", url=u, title=u), recipe=body.recipe)
@@ -452,7 +452,7 @@ def create(body: NewProjects):
 async def upload(file: UploadFile = File(...), recipe: str = Form("{}")):
     ext = Path(file.filename or "").suffix.lower()
     if ext not in VIDEO:
-        raise HTTPException(400, f"Formatul „{ext or 'necunoscut'}” nu este acceptat. Folosește MP4, MOV, MKV sau WebM.")
+        raise HTTPException(400, f"The format \"{ext or 'unknown'}\" is not supported. Use MP4, MOV, MKV or WebM.")
     r = Recipe.model_validate_json(recipe)
     p = Project(source=Source(kind="file", file=f"source{ext}", title=Path(file.filename or "Video").stem[:200]), recipe=r)
     d = store.folder(p.id)
@@ -491,18 +491,33 @@ def remove(pid: str):
     return dict(ok=True)
 
 
+class Rename(BaseModel):
+    title: str = Field(max_length=200)
+
+
+@app.patch("/api/projects/{pid}")
+def rename(pid: str, body: Rename):
+    title = " ".join(body.title.split())
+    if not title:
+        raise HTTPException(400, "Give the video a name.")
+    store.get(pid)
+    with store.edit(pid) as p:
+        p.source.title = title
+    return summary(store.get(pid))
+
+
 class FindAgain(BaseModel):
     recipe: Recipe | None = None
 
 
 @app.post("/api/projects/{pid}/start")
 def start(pid: str, body: FindAgain):
-    """Reia după o eroare sau caută din nou cu alte setări. Etapele deja făcute sunt refolosite."""
+    """Resumes after an error or searches again with other settings. Finished stages are reused."""
     p = store.get(pid)
     if p.status in ("queued", "running"):
-        raise HTTPException(409, "Proiectul este deja în lucru.")
+        raise HTTPException(409, "The project is already being processed.")
     if any(c.render.status in ("queued", "running") for c in p.clips):
-        raise HTTPException(409, "Așteaptă să se termine randările sau oprește-le.")
+        raise HTTPException(409, "Wait for the renders to finish or stop them.")
     if body.recipe:
         with store.edit(pid) as q:
             q.recipe = body.recipe
@@ -512,7 +527,7 @@ def start(pid: str, body: FindAgain):
 
 @app.put("/api/projects/{pid}/recipe")
 def set_recipe(pid: str, recipe: Recipe):
-    """Schimbă aspectul tuturor clipurilor fără să caute din nou."""
+    """Changes the look of all clips without searching again."""
     with store.edit(pid) as p:
         old = p.recipe.model_dump()
         p.recipe = recipe
@@ -537,7 +552,7 @@ def cancel(pid: str):
 
 
 class RenderIn(BaseModel):
-    ids: list[str] | None = None  # None = toate cele nerandate sau modificate
+    ids: list[str] | None = None  # None = everything not rendered or changed
 
 
 @app.post("/api/projects/{pid}/render")
@@ -548,7 +563,7 @@ def render_clips(pid: str, body: RenderIn):
     return dict(ids=ids)
 
 
-# -- clipuri -----------------------------------------------------------------
+# -- clips -----------------------------------------------------------------------
 
 
 class ClipPatch(BaseModel):
@@ -571,9 +586,9 @@ def _clip(p: Project, cid: str) -> Clip:
 def _bounds(p: Project, a: float, b: float) -> tuple[float, float]:
     a, b = round(max(0, a), 3), round(min(b, p.source.duration or b), 3)
     if b - a < 1:
-        raise HTTPException(400, "Clipul trebuie să aibă cel puțin o secundă.")
+        raise HTTPException(400, "A clip must be at least one second long.")
     if b - a > 900:
-        raise HTTPException(400, "Un clip poate avea cel mult 15 minute.")
+        raise HTTPException(400, "A clip can be at most 15 minutes long.")
     return a, b
 
 
@@ -585,7 +600,7 @@ def patch_clip(pid: str, cid: str, body: ClipPatch):
     rough: list[tuple[float, float]] = []
     a, b = _bounds(p, c.start if body.start is None else body.start, c.end if body.end is None else body.end)
     if (a, b) != (c.start, c.end) and words is None:
-        # textul nou doar pentru bucata adăugată: corecturile făcute de utilizator rămân
+        # new text only for the added part: corrections made by the user stay
         mine = [w for w in c.words if a - .05 <= (w.s + w.e) / 2 <= b + .05]
         head, ok = jobs.clip_words(pid, a, c.start) if a < c.start - .15 else ([], True)
         rough += [] if ok else [(a, c.start)]
@@ -607,7 +622,7 @@ def patch_clip(pid: str, cid: str, body: ClipPatch):
             c.hashtags = [re.sub(r"[#\s]", "", h)[:60] for h in body.hashtags if h.strip("# ")][:30]
         if body.overrides is not None:
             trial = c.model_copy(update=dict(overrides=body.overrides))
-            trial.recipe(q.recipe)  # respinge valori invalide înainte de salvare
+            trial.recipe(q.recipe)  # reject invalid values before saving
             c.overrides = body.overrides
         after = (c.start, c.end, c.title, [w.model_dump() for w in c.words], c.overrides)
         if before != after and c.render.status != "none":
@@ -628,7 +643,7 @@ def add_clip(pid: str, body: NewClip):
     from .finder import make_tags, make_title
     p = store.get(pid)
     if p.status != "ready":
-        raise HTTPException(409, "Așteaptă să se termine analiza.")
+        raise HTTPException(409, "Wait for the analysis to finish.")
     a, b = _bounds(p, body.start, body.end)
     words, refined = jobs.clip_words(pid, a, b)
     raw = [[w.s, w.e, w.t] for w in words]
@@ -650,7 +665,7 @@ def del_clip(pid: str, cid: str):
     with store.edit(pid) as p:
         c = _clip(p, cid)
         if c.render.status == "running":
-            raise HTTPException(409, "Clipul se randează acum. Oprește randarea întâi.")
+            raise HTTPException(409, "The clip is being rendered. Stop the render first.")
         p.clips.remove(c)
     d = store.folder(pid)
     for f in (d / "clips" / f"{cid}.mp4", d / "clips" / f"{cid}.srt", d / f"thumb_{cid}.jpg"):
@@ -665,7 +680,7 @@ def clip_plan(pid: str, cid: str):
     return frame_preview(store.folder(pid), p.source, c, c.recipe(p.recipe), jobs.genre_of(p))
 
 
-# -- fișiere -----------------------------------------------------------------
+# -- files --------------------------------------------------------------------
 
 
 @app.get("/api/projects/{pid}/source")
@@ -700,7 +715,7 @@ def clip_srt(pid: str, cid: str):
 
 def _file(f: Path, name: str | None = None, cache: bool = False) -> FileResponse:
     if not f.is_file():
-        raise HTTPException(404, "Fișierul nu există încă.")
+        raise HTTPException(404, "The file does not exist yet.")
     return FileResponse(f, filename=name, headers={"Cache-Control": "private, max-age=3600" if cache else "no-cache"})
 
 
@@ -710,11 +725,11 @@ def _name(c: Clip) -> str:
 
 
 def file_name(p: Project, c: Clip, nr: int = 0) -> str:
-    """Numele fișierului după șablonul din Export."""
+    """The file name, from the template in Export."""
     def clean(t: str, most: int = 60) -> str:
         return re.sub(r"[\s_]+", "_", re.sub(r"[^\w\s-]", "", t, flags=re.U).strip())[:most].strip("_-")
     nr = nr or next((i for i, x in enumerate(p.clips, 1) if x.id == c.id), 1)
-    vals = {"nr": f"{nr:02d}", "titlu": _name(c), "scor": str(c.score), "sursa": clean(p.source.title) or "video", "data": time.strftime("%Y-%m-%d", time.localtime(p.created))}
+    vals = {"nr": f"{nr:02d}", "title": _name(c), "score": str(c.score), "source": clean(p.source.title) or "video", "date": time.strftime("%Y-%m-%d", time.localtime(p.created))}
     t = re.sub(r"\{(\w+)\}", lambda m: vals.get(m[1], ""), c.recipe(p.recipe).export.name)
     return clean(t.replace("/", "_"), 120) or f"clip_{c.id}"
 
@@ -731,19 +746,19 @@ def zip_all(pid: str, ids: str = ""):
     want = set(ids.split(",")) if ids else None
     clips = [c for c in p.clips if c.render.file and (want is None or c.id in want)]
     if not clips:
-        raise HTTPException(400, "Niciun clip randat încă.")
+        raise HTTPException(400, "No clip has been rendered yet.")
     d = store.folder(pid)
     tmp = d / f"export_{uuid.uuid4().hex[:6]}.zip"
     used: set[str] = set()
     rows = io.StringIO()
     w = csv.writer(rows)
-    w.writerow(["fisier", "scor", "start_s", "final_s", "titlu", "descriere", "hashtaguri", "sursa"])
-    need_disk(d, sum(c.render.size or 0 for c in clips) + 50 * 2**20, "arhiva ZIP")
+    w.writerow(["file", "score", "start_s", "end_s", "title", "description", "hashtags", "source"])
+    need_disk(d, sum(c.render.size or 0 for c in clips) + 50 * 2**20, "the ZIP archive")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
         for i, c in enumerate(clips, 1):
             ex = c.recipe(p.recipe).export
             base = file_name(p, c, i)
-            while base in used:  # un șablon fără {nr} poate da același nume la două clipuri
+            while base in used:  # a template without {nr} can give two clips the same name
                 base = f"{base}_{i}"
             used.add(base)
             f = d / "clips" / c.render.file
@@ -755,11 +770,11 @@ def zip_all(pid: str, ids: str = ""):
                 z.write(srt, base + ".srt")
             if ex.txt:
                 z.writestr(base + ".txt", caption_text(p, c))
-            # formulele nu trebuie să ruleze când fișierul e deschis în Excel
+            # formulas must not run when the file is opened in Excel
             safe = ["'" + x if x[:1] in "=+-@" else x for x in (c.title, c.description)]
             w.writerow([base + ".mp4", c.score, c.start, c.end, *safe, " ".join("#" + h for h in c.hashtags), p.source.url])
-        z.writestr("clipuri.csv", "\ufeff" + rows.getvalue())
-    name = re.sub(r"[^\w-]+", "_", p.source.title)[:50].strip("_") or "clipuri"
+        z.writestr("clips.csv", "\ufeff" + rows.getvalue())
+    name = re.sub(r"[^\w-]+", "_", p.source.title)[:50].strip("_") or "clips"
     return FileResponse(tmp, filename=f"{name}.zip", background=BackgroundTask(lambda: tmp.unlink(missing_ok=True)))
 
 
@@ -768,7 +783,7 @@ async def events(request: Request):
     q: asyncio.Queue = asyncio.Queue()
 
     async def gen():
-        _subs.add(q)  # aici, ca o conexiune închisă înainte să înceapă să nu rămână în listă
+        _subs.add(q)  # here, so that a connection closed before it starts does not stay in the list
         try:
             yield "retry: 1500\n\n"
             while not await request.is_disconnected():
@@ -782,7 +797,7 @@ async def events(request: Request):
 
 
 class Web(StaticFiles):
-    """După o actualizare, pagina se cere mereu din nou; fișierele cu amprentă în nume nu se schimbă niciodată."""
+    """After an update the page is always requested again; files with a fingerprint in the name never change."""
 
     def file_response(self, full_path, *a, **k):
         r = super().file_response(full_path, *a, **k)

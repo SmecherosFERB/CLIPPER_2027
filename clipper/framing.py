@@ -1,8 +1,8 @@
-"""Cadraj inteligent: găsește fețele, vorbitorul și tăieturile, apoi face un plan de decupaj.
+"""Smart framing: finds the faces, the speaker and the cuts, then builds a crop plan.
 
-Planul e un JSON simplu, folosit identic de randare și de previzualizarea din browser:
+The plan is plain JSON, used identically by the renderer and the browser preview:
   shots: [{s, e, layout, panels: [{dst:[x,y,w,h], path:[[t,x,y,w,h], ...]}]}]
-Coordonatele sunt normalizate 0..1; `path` e în cadrul sursei, `dst` în cadrul clipului. Timpul e relativ la clip.
+Coordinates are normalised to 0..1; `path` is in the source frame, `dst` in the clip frame. Time is relative to the clip.
 """
 from __future__ import annotations
 
@@ -29,13 +29,13 @@ def output_size(fr: Frame) -> tuple[int, int]:
     return int(round(w / 2) * 2), int(round(h / 2) * 2)
 
 
-# -- analiză -----------------------------------------------------------------
+# -- analysis ----------------------------------------------------------------
 
 
 def analyze(src: Path, start: float, end: float, w: int, h: int, fps: float, cancel=None) -> dict:
-    """Un singur parcurs la rezoluție mică: tăieturi de cadru la nivel de cadru + fețe de ~6 ori pe secundă."""
+    """A single pass at low resolution: frame-accurate cuts + faces about 6 times per second."""
     import cv2
-    cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)  # OpenCV 5 avertizează la fiecare clip, fără urmări
+    cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)  # OpenCV 5 warns on every clip, with no consequences
     dw = min(DET_W, w)
     dh = int(round(dw * h / w / 2) * 2)
     dw = dw // 2 * 2
@@ -47,7 +47,7 @@ def analyze(src: Path, start: float, end: float, w: int, h: int, fps: float, can
     step = max(1, round(rate / 6))
     faces, cuts = [], []
     prev_small = prev_hist = None
-    pending = None  # fețele cadrului anterior, pentru mișcarea buzelor
+    pending = None  # faces of the previous frame, for lip movement
     diffs: list[float] = []
     motion = np.zeros((9, 16), np.float32)
     i = 0
@@ -129,7 +129,7 @@ def cached(folder: Path, src: Path, start: float, end: float, w: int, h: int, fp
     return d
 
 
-# -- planificare -------------------------------------------------------------
+# -- planning ----------------------------------------------------------------
 
 
 class Track:
@@ -184,13 +184,13 @@ def tracks(faces: list) -> list[Track]:
     if not keep:
         return []
     big = max(t.h for t in keep)
-    keep = [t for t in keep if t.h >= .38 * big]  # ignoră publicul și fețele din fundal
+    keep = [t for t in keep if t.h >= .38 * big]  # ignore the audience and background faces
     return sorted(keep, key=lambda t: -(t.h * len(t.t) / n))
 
 
 def build(an: dict, fr: Frame, sw: int, sh: int, genre: str = "talk", beats: list[float] | None = None,
           box: list[float] = (0, 0, 1, 1)) -> dict:
-    """Din analiză + setări la planul final. Calculele se fac în imaginea fără benzi, apoi se traduc în cadrul întreg."""
+    """From analysis + settings to the final plan. Computed in the image without bars, then mapped to the full frame."""
     dur = an["duration"]
     bx, by, bw, bh = box if fr.trim_bars else (0, 0, 1, 1)
     if (bw, bh) != (1, 1):
@@ -221,7 +221,7 @@ def build(an: dict, fr: Frame, sw: int, sh: int, genre: str = "talk", beats: lis
 
 
 def _facecam(an: dict, spans) -> tuple | None:
-    """O față mică, nemișcată, lipită de o margine pe tot clipul = camera unui streamer."""
+    """A small, still face stuck to an edge for the whole clip = a streamer's camera."""
     det = [o for _, row in an["faces"] for o in row]
     n = len(an["faces"])
     if n < 4:
@@ -242,13 +242,13 @@ def _facecam(an: dict, spans) -> tuple | None:
 
 
 def _rect(cx: float, cy: float, w: float, h: float) -> list[float]:
-    """Dreptunghi centrat, împins înapoi în cadru."""
+    """Centered rectangle, pushed back inside the frame."""
     w, h = min(1.0, w), min(1.0, h)
     return [round(min(max(0, cx - w / 2), 1 - w), 5), round(min(max(0, cy - h / 2), 1 - h), 5), round(w, 5), round(h, 5)]
 
 
 def _crop(src_a: float, a: float, zoom: float = 1.0) -> tuple[float, float]:
-    """Cel mai mare decupaj cu raportul `a` care încape în sursă (în unități normalizate)."""
+    """The largest crop with ratio `a` that fits in the source (in normalised units)."""
     w, h = (a / src_a, 1.0) if a < src_a else (1.0, src_a / a)
     return w / zoom, h / zoom
 
@@ -282,7 +282,7 @@ def _shot(fr: Frame, tr: list[Track], a: float, b: float, src_a: float, out_a: f
         if fr.empty == "blur" and genre not in ("gaming", "sport"):
             return _fit(fr, a, src_a, out_a)
         return center(_busy_x(an, cw))
-    # toți cei importanți încap în același decupaj?
+    # do all the important people fit in the same crop?
     if mode in ("auto", "follow"):
         x0 = min(t.x - t.w * .9 for t in tr[:3])
         x1 = max(t.x + t.w * .9 for t in tr[:3])
@@ -295,11 +295,11 @@ def _shot(fr: Frame, tr: list[Track], a: float, b: float, src_a: float, out_a: f
             panels = []
             for k, t in enumerate((l, r)):
                 pw, ph = _crop(src_a, out_a * 2)
-                # apropiem cât să avem fețe de mărime bună, dar fără să tăiem capul
+                # move in until faces have a good size, without cutting off heads
                 z = min(2.2, max(1.0, .30 / max(t.h, .02) * ph)) if t.h < .30 * ph else 1.0
                 pw, ph = pw / z, ph / z
                 gap_x = abs(l.x - r.x)
-                if pw > gap_x * 1.6:  # nu vrem ca vecinul să apară în ambele jumătăți
+                if pw > gap_x * 1.6:  # the neighbour should not appear in both halves
                     k2 = max(gap_x * 1.6 / pw, .45)
                     pw, ph = pw * k2, ph * k2
                 path = _path(t, a, b, pw, ph, .06)
@@ -313,7 +313,7 @@ def _shot(fr: Frame, tr: list[Track], a: float, b: float, src_a: float, out_a: f
 
 def _fit(fr: Frame, a: float, src_a: float, out_a: float) -> dict:
     z = fr.zoom
-    if src_a >= out_a:  # benzi sus-jos
+    if src_a >= out_a:  # bars at the top and bottom
         h = min(1.0, out_a / src_a * z)
         w_src = min(1.0, 1 / z) if h < 1 else out_a / src_a
         rect = _rect(.5, .5, w_src, 1.0)
@@ -329,7 +329,7 @@ def _fit(fr: Frame, a: float, src_a: float, out_a: float) -> dict:
 def _stack(fr: Frame, cam: tuple, a: float, src_a: float, out_a: float, an: dict) -> dict:
     x, y, w, h = cam
     k = fr.cam_share
-    # camera: decupaj în jurul feței, cu raportul panoului de sus
+    # camera: crop around the face, with the ratio of the top panel
     pa = out_a / k
     ph = min(1.0, h * 2.3)
     pw = ph * pa / src_a
@@ -338,7 +338,7 @@ def _stack(fr: Frame, cam: tuple, a: float, src_a: float, out_a: float, an: dict
     top = _rect(x, y + h * .1, pw, ph)
     ga = out_a / (1 - k)
     gw, gh = _crop(src_a, ga, fr.zoom)
-    # jocul: centrul ecranului, ferit de zona camerei
+    # game: center of the screen, kept clear of the camera area
     gx = .5
     if fr.layout == "stack" and abs(fr.focus_x - .5) > .01:
         gx = fr.focus_x
@@ -347,7 +347,7 @@ def _stack(fr: Frame, cam: tuple, a: float, src_a: float, out_a: float, an: dict
 
 
 def _busy_x(an: dict, cw: float) -> float:
-    """Fără fețe: decupăm unde e mișcarea."""
+    """No faces: crop where the movement is."""
     m = np.array(an["motion"], np.float32).sum(0)
     if m.sum() < 1:
         return .5
@@ -377,7 +377,7 @@ def _soft(x: np.ndarray, sigma: float) -> np.ndarray:
 
 
 def _camera(x: np.ndarray, dead: float, sigma: float = .55) -> np.ndarray:
-    """Ca un operator bun: stă pe loc până când subiectul iese din zona liberă, apoi îl urmează lin."""
+    """Like a good camera operator: stays put until the subject leaves the free zone, then follows smoothly."""
     if float(np.ptp(x)) <= 2 * dead:
         return np.full_like(x, (float(x.max()) + float(x.min())) / 2)
     y = np.empty_like(x)
@@ -408,12 +408,12 @@ def _path(t: Track, a: float, b: float, w: float, h: float, lift: float) -> list
     g = _grid(a, b)
     tt = np.array(t.t)
     x = _camera(_soft(np.interp(g, tt, t.a[:, 0]), .25), .10 * w)
-    y = _camera(_soft(np.interp(g, tt, t.a[:, 1]), .25), .12 * h) + h * lift  # ochii în treimea de sus
+    y = _camera(_soft(np.interp(g, tt, t.a[:, 1]), .25), .12 * h) + h * lift  # eyes in the top third
     return _simplify(g, x, y, w, h)
 
 
 def _speaker_path(tr: list[Track], a: float, b: float, w: float, h: float) -> list:
-    """Mai multe persoane: tăiem pe cine vorbește (mișcarea buzelor), cu minimum 1,6 s pe fiecare."""
+    """Several people: cut to whoever is speaking (lip movement), at least 1.6 s on each."""
     g = _grid(a, b)
     act = []
     for t in tr:
@@ -438,14 +438,14 @@ def _speaker_path(tr: list[Track], a: float, b: float, w: float, h: float) -> li
         if len(seg) == 1 and j < len(g):
             seg.append([round(end, 3), *seg[0][1:]])
         if out:
-            seg[0][0] = round(out[-1][0] + .001, 3)  # salt, nu panoramare
+            seg[0][0] = round(out[-1][0] + .001, 3)  # jump, not pan
         out += seg
         i = j
     return out
 
 
 def at(path: list, t: float) -> tuple[float, float, float, float]:
-    """Dreptunghiul la momentul t (interpolare liniară)."""
+    """The rectangle at time t (linear interpolation)."""
     if len(path) == 1 or t <= path[0][0]:
         return tuple(path[0][1:])
     if t >= path[-1][0]:

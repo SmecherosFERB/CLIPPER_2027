@@ -1,4 +1,4 @@
-"""Tăieturi, cronologie, subtitrări, încadrare."""
+"""Cuts, timeline, subtitles, framing."""
 import re
 import subprocess
 import threading
@@ -202,8 +202,8 @@ def test_loudness_hits_the_target(tmp_path, target, over):
     raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1", "-i", str(tmp_path / "clips" / out["file"]), "-frames:v", "1", "-vf", "scale=8:8", "-pix_fmt", "rgb24",
                           "-f", "rawvideo", "-"], capture_output=True).stdout
     px = np.frombuffer(raw, np.uint8)[:3].astype(int)
-    assert px.max() - px.min() <= 4  # alb-negru
-    assert abs(px.mean() - (.2126 * 128 + .7152 * 96 + .0722 * 64 + 25.5)) < 6  # aceeași formulă ca în previzualizare
+    assert px.max() - px.min() <= 4  # black and white
+    assert abs(px.mean() - (.2126 * 128 + .7152 * 96 + .0722 * 64 + 25.5)) < 6  # same formula as in the preview
 
 
 def test_silence_is_not_amplified(tmp_path):
@@ -225,7 +225,7 @@ def test_one_line_captions_are_shorter():
 
 
 def test_peaky_voice_still_reaches_the_target(tmp_path):
-    """Pocnituri scurte peste o voce slabă: limitatorul coboară volumul perceput, măsurarea trebuie să compenseze."""
+    """Short clicks over a weak voice: the limiter lowers perceived loudness, the measurement must compensate."""
     f = tmp_path / "p.wav"
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "aevalsrc='0.05*sin(2*PI*220*t)+0.7*sin(2*PI*900*t)*lt(mod(t,0.7),0.03)':d=8:s=48000", str(f)], check=True)
     r, want = Recipe(), -14
@@ -245,12 +245,12 @@ def test_pauses_with_untranscribed_speech_are_kept():
     r.cuts.remove_silence, r.cuts.max_pause, r.cuts.breath, r.cuts.remove_fillers = True, .5, .1, True
     gone = lambda k, t: not any(a <= t < b for a, b in k)
     assert gone(keep_segments(c, r), 2.5)
-    k = keep_segments(c, r, [(2, 3)])  # cineva vorbește, dar transcrierea a ratat
+    k = keep_segments(c, r, [(2, 3)])  # someone is speaking, but the transcript missed it
     assert not gone(k, 2.5) and gone(k, 1.5) and gone(k, 3.5)
-    k = keep_segments(c, r, [(0, 1.3), (3.8, 6)])  # cuvintele țin mai mult decât zice transcrierea
+    k = keep_segments(c, r, [(0, 1.3), (3.8, 6)])  # words last longer than the transcript says
     assert not gone(k, 1.25) and not gone(k, 3.85) and gone(k, 2.5)
-    assert gone(keep_segments(c, r, [(2.3, 2.7)]), 2.5)  # un „ăă” scurt cade odată cu bâlbele
+    assert gone(keep_segments(c, r, [(2.3, 2.7)]), 2.5)  # a short "um" goes together with the filler words
     r.cuts.remove_fillers = False
     assert not gone(keep_segments(c, r, [(2.3, 2.7)]), 2.5)
-    ws[0].cut = True  # coada unui cuvânt tăiat nu rămâne în urmă
+    ws[0].cut = True  # the tail of a cut word is not left behind
     assert gone(keep_segments(c, r, [(0, 1.3)]), 1.2)

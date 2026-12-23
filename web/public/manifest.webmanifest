@@ -5,7 +5,7 @@
  "display": "standalone",
  "background_color": "#0e1f22",
  "theme_color": "#0e1f22",
- "lang": "ro",
+ "lang": "en",
  "icons": [
   {
    "src": "/icon.svg",

@@ -1,4 +1,4 @@
-"""Cozile de lucru: o analiză pe rând, mai multe randări în paralel. Fiecare etapă e salvată și refolosită."""
+"""Work queues: one analysis at a time, several renders in parallel. Every stage is saved and reused."""
 from __future__ import annotations
 
 import logging
@@ -22,9 +22,9 @@ log = logging.getLogger("clipper")
 _analysis = ThreadPoolExecutor(1, "analysis")
 _renders = ThreadPoolExecutor(load_settings().render_workers, "render")
 _cancel: dict[str, threading.Event] = {}
-_runs: dict[str, threading.Event] = {}  # ultima analiză pornită / ultima randare cerută: doar ea are voie să scrie „oprit”
+_runs: dict[str, threading.Event] = {}  # last analysis started / last render requested: only that one may write "stopped"
 _guard = threading.Lock()
-_alone = threading.Lock()  # a doua încercare a unei randări
+_alone = threading.Lock()  # second attempt of a render
 
 
 def _event(pid: str, fresh: bool = False) -> threading.Event:
@@ -35,7 +35,7 @@ def _event(pid: str, fresh: bool = False) -> threading.Event:
 
 
 def resize(n: int) -> None:
-    """Schimbă câte randări merg în paralel; ce e deja la rând se termină în coada veche."""
+    """Changes how many renders run in parallel; whatever is already queued finishes in the old queue."""
     global _renders
     if n != _renders._max_workers:
         old, _renders = _renders, ThreadPoolExecutor(n, "render")
@@ -47,7 +47,7 @@ def _submit(pid: str, cid: str, ev: threading.Event) -> None:
         try:
             _renders.submit(_render, pid, cid, ev).add_done_callback(lambda _: _cool())
             return
-        except RuntimeError:  # coada tocmai a fost schimbată din Setări
+        except RuntimeError:  # the queue was just changed from Settings
             time.sleep(.05)
 
 
@@ -55,7 +55,7 @@ def cancel(pid: str) -> None:
     _event(pid).set()
 
 
-# Copia pentru browser are coada și oprirea ei: a opri randările nu trebuie să lase editorul fără imagine.
+# The browser copy has its own queue and stop: stopping renders must not leave the editor without a picture.
 _previews = ThreadPoolExecutor(1, "preview")
 _preview_stop: dict[str, threading.Event] = {}
 
@@ -79,7 +79,7 @@ _closing = False
 
 
 def shutdown() -> None:
-    """Oprire cerută (actualizare, repornire): ce e în lucru rămâne notat „la rând” și continuă la pornire."""
+    """Requested stop (update, restart): work in progress stays marked "queued" and continues at startup."""
     global _closing
     _closing = True
     if _rest:
@@ -88,7 +88,7 @@ def shutdown() -> None:
         if p.tries:
             try:
                 with store.edit(p.id) as q:
-                    q.tries = 0  # nu a căzut nimic
+                    q.tries = 0  # nothing crashed
             except (KeyError, OSError):
                 pass
         cancel(p.id)
@@ -96,18 +96,18 @@ def shutdown() -> None:
 
 
 def resume(todo: list[str], renders: list[tuple[str, list[str]]]) -> None:
-    """După o repornire (actualizare, curent, memorie) lucrul continuă de unde a rămas, fără să apese nimeni nimic."""
+    """After a restart (update, power cut, memory) work continues where it left off, without anyone pressing anything."""
     global _closing
     _closing = False
     for pid, ids in [*((x, None) for x in todo), *renders]:
         try:
-            log.info("reiau %s din %s", f"{len(ids)} randări" if ids else "analiza", pid)
+            log.info("resuming %s of %s", f"{len(ids)} renders" if ids else "the analysis", pid)
             if ids:
                 queue_render(pid, ids)
             else:
                 start(pid, again=True)
-        except (OSError, KeyError) as e:  # disc plin: aplicația tot trebuie să pornească, ca omul să poată face loc
-            log.warning("nu pot relua %s: %s", pid, e)
+        except (OSError, KeyError) as e:  # disk full: the app must still start, so that space can be freed
+            log.warning("cannot resume %s: %s", pid, e)
             if ids is None:
                 _finish(pid, "error", explain(e))
 
@@ -118,13 +118,13 @@ def resume_previews() -> None:
             ensure_preview(p.id)
 
 
-# -- analiză -----------------------------------------------------------------
+# -- analysis ----------------------------------------------------------------
 
 STAGES = {"download": (0, .30), "prepare": (.30, .36), "listen": (.36, .80), "find": (.80, .90), "polish": (.90, 1.0)}
 
 
 class Progress:
-    """Traduce progresul etapelor în 0..1 și limitează numărul de mesaje."""
+    """Maps stage progress to 0..1 and limits the number of messages."""
 
     def __init__(self, pid: str):
         self.pid, self.last, self.stage = pid, 0.0, ""
@@ -157,20 +157,20 @@ def _run(pid: str, ev: threading.Event) -> None:
         t = time.time()
         transcribe.fresh()
         analyze(pid, ev)
-        log.info("analiză %s gata în %.1fs", pid, time.time() - t)
+        log.info("analysis %s done in %.1fs", pid, time.time() - t)
     except media.Cancelled:
-        if _runs.get(pid) is ev:  # altfel a fost deja repornit
+        if _runs.get(pid) is ev:  # otherwise it has already been restarted
             _finish(pid, "cancelled")
     except Exception as e:
         if not _exists(pid):
-            return  # șters în timpul lucrului: orice eroare vine de la folderul dispărut
+            return  # deleted while working: any error comes from the missing folder
         if ev.is_set():
             if _runs.get(pid) is ev:
                 _finish(pid, "cancelled")
             return
         if isinstance(e, media.MediaError):
             return _finish(pid, "error", str(e))
-        log.error("analiză %s: %s", pid, e, exc_info=explain(e) != FULL)
+        log.error("analysis %s: %s", pid, e, exc_info=explain(e) != FULL)
         _finish(pid, "error", explain(e))
 
 
@@ -185,7 +185,7 @@ def _exists(pid: str, cid: str = "") -> bool:
 def _finish(pid: str, status: str, error: str = "") -> None:
     if _closing and status == "cancelled":
         return
-    for save in (True, False):  # cu discul plin nu putem scrie, dar omul trebuie să vadă ce s-a întâmplat
+    for save in (True, False):  # with a full disk we cannot write, but the user must see what happened
         try:
             with store.edit(pid, save=save) as p:
                 p.status, p.error = status, error
@@ -193,11 +193,11 @@ def _finish(pid: str, status: str, error: str = "") -> None:
         except KeyError:
             return
         except OSError as e:
-            log.warning("nu pot salva starea proiectului %s: %s", pid, e)
+            log.warning("cannot save the state of project %s: %s", pid, e)
 
 
 def _cached(path: Path, make, kind: type = dict, keys: set[str] = frozenset()):
-    """Rezultatul salvat, dacă e întreg; altfel îl calculează din nou."""
+    """The saved result if it is intact; otherwise computes it again."""
     d = read_json(path)
     if type(d) is kind and d and (kind is not dict or keys <= d.keys()):
         return d
@@ -207,7 +207,7 @@ def _cached(path: Path, make, kind: type = dict, keys: set[str] = frozenset()):
 
 
 def _good(d) -> bool:
-    """O transcriere salvată care chiar arată a transcriere."""
+    """A saved transcript that really looks like a transcript."""
     return (isinstance(d, dict) and isinstance(d.get("lang"), str) and isinstance(d.get("words"), list)
             and all(isinstance(w, list) and len(w) == 3 and isinstance(w[2], str) and all(isinstance(x, (int, float)) for x in w[:2]) for w in d["words"]))
 
@@ -217,13 +217,14 @@ def analyze(pid: str, ev: threading.Event) -> None:
     d = store.folder(pid)
     p = store.get(pid)
 
-    # 1. sursa
+    # 1. source
     if not p.source.file or not (d / p.source.file).exists():
         prog("download", 0)
         meta = download.fetch(p.source.url, d, lambda x: prog("download", x), ev)
         with store.edit(pid) as q:
             q.source.file = meta["file"]
-            q.source.title = meta["title"] or q.source.title
+            if q.source.title in ("", q.source.url):  # a name chosen by the user stays
+                q.source.title = meta["title"] or q.source.title
             q.source.channel, q.source.language = meta["channel"], meta["language"]
             q.source.heatmap = bool(meta["heatmap"])
     prog("prepare", 0)
@@ -243,14 +244,14 @@ def analyze(pid: str, ev: threading.Event) -> None:
             q.source.box = box
     wav = d / "audio.wav"
     if info["has_audio"] and not media.wav_ok(wav):
-        need_disk(d, int(info["duration"] * 32000) + 50 * 2**20, "sunetul videoului")
+        need_disk(d, int(info["duration"] * 32000) + 50 * 2**20, "the audio of the video")
         try:
             media.extract_wav(src, wav, ev)
         except media.MediaError as e:
             if explain(e) == FULL or str(e) == FULL:
                 raise
-            log.warning("sunetul din %s nu poate fi citit: %s", pid, e)
-        if not media.wav_ok(wav):  # pistă de sunet goală sau stricată: videoul merge mai departe ca unul fără sunet
+            log.warning("the audio of %s cannot be read: %s", pid, e)
+        if not media.wav_ok(wav):  # empty or damaged audio track: the video carries on as one without sound
             wav.unlink(missing_ok=True)
             info["has_audio"] = False
             with store.edit(pid) as q:
@@ -259,12 +260,12 @@ def analyze(pid: str, ev: threading.Event) -> None:
         ensure_preview(pid)
     prog("prepare", 1)
 
-    # 2. semnale: transcriere, sunet și imagine, în paralel
+    # 2. signals: transcript, audio and image, in parallel
     words, lang, react, db, motion, cuts = _listen(pid, p, d, src, wav, info, prog, ev)
     if ev.is_set():
         raise media.Cancelled()
 
-    # 3. alegerea clipurilor
+    # 3. choosing the clips
     find_clips(pid, d, info, words, lang, react, db, motion, cuts, prog, ev)
 
 
@@ -274,16 +275,16 @@ def _preview(pid: str, ev: threading.Event) -> None:
         src = d / store.get(pid).source.file
         if media.browser_ok(media.probe(src), src):
             return
-        while tight(1.2) and any(p.status == "running" for p in store.all_projects()):  # analiza are întâietate la memorie
+        while tight(1.2) and any(p.status == "running" for p in store.all_projects()):  # the analysis has priority on memory
             if ev.wait(2):
                 raise media.Cancelled()
         media.make_preview(src, d / "preview.mp4", ev)
         with store.edit(pid) as q:
             q.source.preview = "preview.mp4"
     except KeyError:
-        pass  # șters între timp
+        pass  # deleted in the meantime
     except Exception as e:
-        log.info("fără copie de previzualizare pentru %s: %s", pid, e)
+        log.info("no preview copy for %s: %s", pid, e)
     finally:
         with _guard:
             _preview_stop.pop(pid, None)
@@ -318,7 +319,7 @@ def _listen(pid, p: Project, d: Path, src: Path, wav: Path, info: dict, prog, ev
             lang, w = transcribe.full(wav, dur, want, part("words"), ev, d / "words.part.json")
             return dict(lang=lang, words=w, kind="whisper")
         r = _cached(d / f"words_{want}_{st.speech_quality}{vocab}.json", make, keys={"lang", "words", "kind"})
-        if not _good(r):  # fișier salvat, dar cu alt conținut decât ne așteptăm
+        if not _good(r):  # saved file, but with different content than expected
             r = make()
         part("words")(1)
         return r
@@ -331,8 +332,8 @@ def _listen(pid, p: Project, d: Path, src: Path, wav: Path, info: dict, prog, ev
             return np.array(r, np.float32)
         except media.Cancelled:
             raise
-        except Exception as e:  # model indisponibil (fără internet): continuăm fără el
-            log.warning("detecția reacțiilor nu e disponibilă: %s", e)
+        except Exception as e:  # model unavailable (no internet): continue without it
+            log.warning("reaction detection is not available: %s", e)
             return None
         finally:
             part("react")(1)
@@ -345,7 +346,7 @@ def _listen(pid, p: Project, d: Path, src: Path, wav: Path, info: dict, prog, ev
         part("visual")(1)
         return np.array(r["m"], np.float32), r["c"]
 
-    # cu memorie puțină, pe rând: transcrierea la urmă, când celelalte au terminat
+    # with little memory, one at a time: transcription last, once the others are done
     ours = False
     try:
         with ThreadPoolExecutor(1 if tight(2) else 3) as ex:
@@ -354,11 +355,11 @@ def _listen(pid, p: Project, d: Path, src: Path, wav: Path, info: dict, prog, ev
                 w, r, (m, c) = fw.result(), fr.result(), fv.result()
             except BaseException:
                 ours = not ev.is_set()
-                ev.set()  # oprim și celelalte etape
+                ev.set()  # stop the other stages too
                 raise
     except BaseException:
         if ours:
-            ev.clear()  # s-au oprit toate; nu omul a anulat, deci eroarea trebuie să ajungă la el
+            ev.clear()  # all have stopped; the user did not cancel, so the error must reach them
         raise
     db = signals.loudness(wav, dur) if info["has_audio"] else np.full(signals.grid(dur), -60, np.float32)
     with store.edit(pid) as q:
@@ -370,7 +371,7 @@ def _listen(pid, p: Project, d: Path, src: Path, wav: Path, info: dict, prog, ev
 
 
 def _wait_for(ev: threading.Event, fn, *args):
-    """O cerere pe internet poate dura minute întregi; butonul Oprește nu are de ce să o aștepte."""
+    """An internet request can take minutes; the Stop button has no reason to wait for it."""
     box: dict = {}
 
     def go():
@@ -411,15 +412,15 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
                 llm.blend(c)
             if ai:
                 for c in cands:
-                    c.score *= .88  # restul rămân ca rezervă dacă AI-ul propune prea puține
+                    c.score *= .88  # the rest stay in reserve in case the AI proposes too few
                 cands += ai
         except media.Cancelled:
             raise
         except Exception as e:
             if not isinstance(e, llm.LLMError):
-                log.exception("propunerile AI")
-                e = "Propunerile AI nu au putut fi folosite."
-            notes.append(f"{e} Am folosit doar algoritmul local.")
+                log.exception("AI proposals")
+                e = "The AI suggestions could not be used."
+            notes.append(f"{e} Only the local algorithm was used.")
     if ev.is_set():
         raise media.Cancelled()
     chosen = f.select(cands)
@@ -428,7 +429,7 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
         curve=curve, energy=_down(en, len(curve)), heat=_down(f.heat, len(curve)) if f.heat is not None else None))
     prog("find", 1)
 
-    # 4. texte, transcriere fină și randare, clip cu clip: cel mai bun e gata primul
+    # 4. texts, fine transcription and rendering, clip by clip: the best one is ready first
     copy = {}
     if chosen and use_ai and not notes:
         try:
@@ -438,14 +439,14 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
             raise
         except Exception as e:
             if not isinstance(e, llm.LLMError):
-                log.exception("titlurile AI")
-                e = "Titlurile AI nu au putut fi folosite."
-            notes.append(f"{e} Titlurile sunt generate local.")
+                log.exception("AI titles")
+                e = "The AI titles could not be used."
+            notes.append(f"{e} Titles were generated locally.")
     if not chosen:
-        notes.append("Niciun moment nu trece de filtrele alese. Scade scorul minim sau lungimea minimă, ori lărgește intervalul."
-                     if dur > r.find.min_len else "Videoul este mai scurt decât lungimea minimă aleasă pentru clipuri.")
+        notes.append("No moment passes the chosen filters. Lower the minimum score or the minimum length, or widen the range."
+                     if dur > r.find.min_len else "The video is shorter than the minimum clip length you chose.")
     elif r.find.count_mode == "fixed" and len(chosen) < r.find.count:
-        notes.append(f"Am găsit {len(chosen)} din {r.find.count} clipuri: în video nu încap mai multe fără să se suprapună.")
+        notes.append(f"Found {len(chosen)} of {r.find.count} clips: no more fit in the video without overlapping.")
     with store.edit(pid) as q:
         old = [c.id for c in q.clips if not c.manual]
         q.clips = [c for c in q.clips if c.manual]
@@ -472,7 +473,7 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
         if r.auto_render:
             queue_render(pid, [c.id])
     if transcribe.lowered:
-        notes.append("Memoria liberă nu a ajuns pentru modelul de transcriere ales, așa că am folosit unul mai mic. Subtitrările pot avea mai multe greșeli.")
+        notes.append("There was not enough free memory for the chosen transcription model, so a smaller one was used. Subtitles may contain more mistakes.")
     with store.edit(pid) as q:
         q.notes, q.status, q.stage, q.progress = notes, "ready", "ready", 1
         q.tries = 0
@@ -491,8 +492,8 @@ def _refine(d: Path, start: float, end: float, lang: str, notes: list[str]) -> l
     except media.Cancelled:
         return None
     except Exception as e:
-        log.warning("transcriere fină: %s", e)
-        msg = "Modelul de transcriere precisă nu a putut fi încărcat, așa că subtitrările folosesc varianta rapidă."
+        log.warning("fine transcription: %s", e)
+        msg = "The accurate transcription model could not be loaded, so the subtitles use the fast version."
         if msg not in notes:
             notes.append(msg)
         return None
@@ -514,7 +515,7 @@ def _clip(f: Finder, c: Cand, d: Path, lang: str, words, exact: bool, notes) -> 
                 words=[Word(s=a, e=b, t=t) for a, b, t in w], refined=refined, ai=ai)
 
 
-WAIT = 4.0  # cât stă pagina după transcrierea precisă a unei bucăți noi; apoi primește textul rapid
+WAIT = 4.0  # how long the page waits for the precise transcription of a new piece; then it gets the fast text
 _texts = ThreadPoolExecutor(1, "text")
 _later: dict[tuple[str, str], list[tuple[float, float]]] = {}
 
@@ -531,7 +532,7 @@ def _rough(d: Path, start: float, end: float) -> tuple[list[Word], str] | None:
 
 
 def clip_words(pid: str, start: float, end: float, wait: bool = True) -> tuple[list[Word], bool]:
-    """Cuvintele pentru un interval nou (clip manual sau capete mutate). Dacă nu sunt cele precise, le aduce refine_later."""
+    """Words for a new range (manual clip or moved edges). If they are not the precise ones, refine_later brings those."""
     d = store.folder(pid)
     got = _rough(d, start, end)
     if not got:
@@ -548,12 +549,12 @@ def clip_words(pid: str, start: float, end: float, wait: bool = True) -> tuple[l
 
 
 def refine_later(pid: str, cid: str, start: float, end: float) -> None:
-    """Transcrierea precisă a unei bucăți dintr-un clip, în fundal. Ce a corectat omul între timp rămâne al lui."""
+    """Precise transcription of a piece of a clip, in the background. Whatever the user corrected meanwhile stays theirs."""
     with _guard:
         waiting = _later.setdefault((pid, cid), [])
         waiting.append((start, end))
         if len(waiting) > 1:
-            return  # e deja la rând
+            return  # already queued
     _texts.submit(_do_later, pid, cid).add_done_callback(lambda _: _cool())
 
 
@@ -564,25 +565,25 @@ def _do_later(pid: str, cid: str) -> None:
             if not parts or _closing:
                 _later.pop((pid, cid), None)
                 return
-            start, end = parts[-1]  # cea mai nouă întâi
+            start, end = parts[-1]  # newest first
         try:
             _precise(pid, cid, start, end)
         except (KeyError, StopIteration):
-            pass  # șters între timp
+            pass  # deleted in the meantime
         except Exception:
-            log.exception("transcrierea precisă a clipului %s", cid)
+            log.exception("precise transcription of clip %s", cid)
         with _guard:
             parts.remove((start, end))
 
 
 def _precise(pid: str, cid: str, start: float, end: float) -> None:
     c = next(x for x in store.get(pid).clips if x.id == cid)
-    a, b = max(start, c.start), min(end, c.end)  # capetele s-au putut muta din nou
+    a, b = max(start, c.start), min(end, c.end)  # the edges may have moved again
     got = _rough(store.folder(pid), start, end)
     if b - a < .15 or not got:
         return
     old = [w for w in c.words if w in got[0] and a <= _mid(w) <= b]
-    # un cuvânt străin înăuntru = corectat de om sau deja precis; la margini poate fi cel dinainte, care trece puțin peste
+    # a foreign word inside = corrected by the user or already precise; at the edges it may be the previous one reaching over
     theirs = lambda q: [w for w in q.words if w not in old and a + .3 < _mid(w) < b - .3]
     if not old or theirs(c):
         return
@@ -601,7 +602,7 @@ def _precise(pid: str, cid: str, start: float, end: float) -> None:
         q.dirty = q.dirty or q.render.status != "none"
 
 
-# -- randare -----------------------------------------------------------------
+# -- rendering ---------------------------------------------------------------
 
 
 def genre_of(p: Project) -> str:
@@ -638,7 +639,7 @@ def _set(pid: str, cid: str, save=True, **kw) -> None:
         except KeyError:
             return
         except OSError as e:
-            log.warning("nu pot salva starea clipului %s: %s", cid, e)
+            log.warning("cannot save the state of clip %s: %s", cid, e)
 
 
 _going = 0
@@ -646,13 +647,13 @@ _rest: threading.Timer | None = None
 
 
 def _cool() -> None:
-    """După fiecare treabă dăm înapoi memoria rămasă liberă; la zece minute după ultima, și modelele (până la câțiva GB)."""
+    """After every job, return the freed memory; ten minutes after the last one, the models too (up to a few GB)."""
     global _rest
     give_back()
 
     def go():
         if any(p.status in ("queued", "running") or any(c.render.status in ("queued", "running") for c in p.clips) for p in store.all_projects()):
-            return  # se cheamă din nou la sfârșitul lucrului de acum
+            return  # called again when the current work ends
         transcribe.release()
         signals._yamnet.cache_clear()
         give_back()
@@ -665,7 +666,7 @@ def _cool() -> None:
 
 
 def _make_room(need: float) -> None:
-    """Randarea nu folosește modelele de transcriere: cu memorie puțină le scoatem și se încarcă din nou la nevoie."""
+    """Rendering does not use the transcription models: with little memory we unload them and load them again when needed."""
     if tight(need):
         transcribe.release()
         signals._yamnet.cache_clear()
@@ -675,7 +676,7 @@ def _make_room(need: float) -> None:
 
 @contextmanager
 def _room(ev: threading.Event):
-    """Pornește o randare abia când are memorie. Dacă nu mai rulează alta, pornește oricum: mai mult nu se eliberează."""
+    """Starts a render only once it has memory. If no other is running, starts anyway: no more will be freed."""
     global _going
     while True:
         with _guard:
@@ -710,7 +711,7 @@ def _render_one(pid: str, cid: str, ev: threading.Event) -> None:
             c = next((x for x in p.clips if x.id == cid), None)
             if not c:
                 return
-            c.dirty = False  # ce se modifică de acum înainte cere o nouă randare
+            c.dirty = False  # whatever changes from here on needs a new render
             c.render.status = "running"
             p, c = p.model_copy(deep=True), c.model_copy(deep=True)
         last = [0.0]
@@ -726,8 +727,8 @@ def _render_one(pid: str, cid: str, ev: threading.Event) -> None:
         except Exception as e:
             if explain(e) == FULL or str(e) == FULL or ev.is_set() or not _exists(pid, cid):
                 raise
-            # multe eșecuri sunt trecătoare (memorie, placă video ocupată): încă o dată, singură și doar pe procesor
-            log.warning("randare %s/%s, reîncerc: %s", pid, cid, e, exc_info=not isinstance(e, media.MediaError))
+            # many failures are temporary (memory, busy video card): once more, alone and on the processor only
+            log.warning("render %s/%s, retrying: %s", pid, cid, e, exc_info=not isinstance(e, media.MediaError))
             with _alone:
                 if ev.is_set():
                     raise media.Cancelled()
@@ -744,12 +745,12 @@ def _render_one(pid: str, cid: str, ev: threading.Event) -> None:
             _set(pid, cid, status="none", progress=0)
     except Exception as e:
         if not _exists(pid, cid):
-            return  # șters în timpul lucrului
+            return  # deleted while working
         if ev.is_set():
             if _runs.get(cid) is ev and not _closing:
                 _set(pid, cid, status="none", progress=0)
             return
         if isinstance(e, media.MediaError):
             return _set(pid, cid, status="error", error=str(e))
-        log.error("randare %s/%s: %s", pid, cid, e, exc_info=explain(e) != FULL)
+        log.error("render %s/%s: %s", pid, cid, e, exc_info=explain(e) != FULL)
         _set(pid, cid, status="error", error=explain(e))

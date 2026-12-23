@@ -1,4 +1,4 @@
-"""Aplicația cap-coadă pe un video sintetic: încărcare, analiză, randare, editare, descărcare."""
+"""The app end to end on a synthetic video: upload, analysis, render, editing, download."""
 import io
 import json
 import re
@@ -24,8 +24,8 @@ def client():
 
 @pytest.fixture(scope="module")
 def video(tmp_path_factory):
-    """20 s: ton slab, cu un moment puternic la secunda 12. Fără vorbire, deci fără modele de transcriere."""
-    f = tmp_path_factory.mktemp("v") / "sursa.mp4"
+    """20 s: a weak tone with a strong moment at second 12. No speech, so no transcription models."""
+    f = tmp_path_factory.mktemp("v") / "source_video.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=20", "-f", "lavfi", "-i",
                     "aevalsrc='(0.02+0.6*between(t,12,14))*sin(2*PI*300*t)':d=20:s=48000", "-c:v", "libx264", "-preset", "ultrafast",
                     "-pix_fmt", "yuv420p", "-c:a", "aac", str(f)], check=True)
@@ -37,7 +37,7 @@ def project(client, video):
     import numpy as np
 
     from clipper import signals, transcribe
-    mp = pytest.MonkeyPatch()  # testele nu descarcă modele
+    mp = pytest.MonkeyPatch()  # the tests do not download models
     mp.setattr(transcribe, "full", lambda *a: ("ro", []))
     mp.setattr(signals, "reactions", lambda wav, dur, *a: np.zeros(signals.grid(dur), np.float32))
     with video.open("rb") as f:
@@ -54,7 +54,7 @@ def wait(client, pid, seconds=60):
         if p["status"] in ("error", "cancelled") or p["status"] == "ready" and all(c["render"]["status"] in ("done", "error", "none") for c in p["clips"]):
             return p
         time.sleep(.1)
-    raise AssertionError(f"a durat prea mult: {p['status']} {p['stage']}")
+    raise AssertionError(f"took too long: {p['status']} {p['stage']}")
 
 
 def test_upload_to_rendered_clips(client, project):
@@ -127,7 +127,7 @@ def test_preview_survives_cancelling_renders(client, project, video, tmp_path):
 
 
 def test_render_request_while_analysis_stops(client, project, video, monkeypatch):
-    """O randare cerută exact când analiza se oprește nu are voie să lase proiectul „în lucru” pentru totdeauna."""
+    """A render requested exactly when the analysis stops must not leave the project "in progress" forever."""
     import threading
 
     from clipper import jobs, media
@@ -148,7 +148,7 @@ def test_render_request_while_analysis_stops(client, project, video, monkeypatch
     assert wait(client, pid, 20)["status"] == "cancelled"
     monkeypatch.undo()
     end = time.time() + 30
-    while client.post(f"/api/projects/{pid}/start", json={}).status_code == 409 and time.time() < end:  # randarea cerută încă lucrează
+    while client.post(f"/api/projects/{pid}/start", json={}).status_code == 409 and time.time() < end:  # the requested render is still working
         time.sleep(.2)
     p = wait(client, pid)
     assert p["status"] == "ready"
@@ -161,7 +161,7 @@ def test_manual_clip_zip_and_delete(client, project):
     assert c["manual"]
     z = zipfile.ZipFile(io.BytesIO(client.get(f"/api/projects/{pid}/zip").content))
     names = z.namelist()
-    assert sum(n.endswith(".mp4") for n in names) == 2 and "clipuri.csv" in names and z.testzip() is None
+    assert sum(n.endswith(".mp4") for n in names) == 2 and "clips.csv" in names and z.testzip() is None
     assert client.delete(f"/api/projects/{pid}/clips/{c['id']}").status_code == 200
     r = client.get(f"/api/projects/{pid}/clips/{project['clips'][0]['id']}/video", headers={"Range": "bytes=0-99"})
     assert r.status_code == 206 and len(r.content) == 100
@@ -223,7 +223,7 @@ def test_llm_proposals_are_clamped(monkeypatch):
 
 @pytest.fixture
 def ai_server():
-    """Imită API-ul Claude și unul compatibil OpenAI; păstrează cererile primite."""
+    """Imitates the Claude API and an OpenAI-compatible one; keeps the requests it receives."""
     import threading
     from http.server import BaseHTTPRequestHandler, HTTPServer
     seen = []
@@ -290,18 +290,18 @@ def test_startup_removes_interrupted_exports(client, project):
 
 def test_file_names_follow_the_template(client, project):
     pid = project["id"]
-    client.post(f"/api/projects/{pid}/render", json={})  # testele dinainte au schimbat clipurile
+    client.post(f"/api/projects/{pid}/render", json={})  # earlier tests have changed the clips
     p = wait(client, pid)
     done = [c for c in p["clips"] if c["render"]["file"]]
     recipe, c, nr = p["recipe"], done[0], f"{p['clips'].index(done[0]) + 1:02d}"
     try:
-        for tpl, want in (("{sursa}-{nr}", f"Meciul_meu-{nr}.mp4"), ("{scor}/../{nr}", f"{c['score']}_{nr}.mp4"), ("???", f"clip_{c['id']}.mp4")):
+        for tpl, want in (("{source}-{nr}", f"Meciul_meu-{nr}.mp4"), ("{score}/../{nr}", f"{c['score']}_{nr}.mp4"), ("{sursa}-{scor}", f"Meciul_meu-{c['score']}.mp4"), ("???", f"clip_{c['id']}.mp4")):
             r = client.put(f"/api/projects/{pid}/recipe", json=recipe | {"export": recipe["export"] | {"name": tpl}})
             assert r.status_code == 200, r.text
             assert f'"{want}"' in client.get(f"/api/projects/{pid}/clips/{c['id']}/video?download=true").headers["content-disposition"]
         client.put(f"/api/projects/{pid}/recipe", json=recipe | {"export": recipe["export"] | {"name": "acelasi", "txt": False, "srt": False}})
         names = zipfile.ZipFile(io.BytesIO(client.get(f"/api/projects/{pid}/zip").content)).namelist()
-        assert sorted(names) == ["acelasi.mp4", *(f"acelasi_{k}.mp4" for k in range(2, len(done) + 1)), "clipuri.csv"]
+        assert sorted(names) == ["acelasi.mp4", *(f"acelasi_{k}.mp4" for k in range(2, len(done) + 1)), "clips.csv"]
     finally:
         client.put(f"/api/projects/{pid}/recipe", json=recipe)
 
@@ -319,3 +319,20 @@ def test_new_versions_are_not_hidden_by_the_browser_cache(client):
     asset = re.search(r"/assets/[^\"]+\.js", page.text)[0]
     assert "immutable" in client.get(asset).headers["cache-control"]
     assert client.get("/", headers={"If-None-Match": page.headers["etag"]}).status_code == 304
+
+
+def test_rename_project(client, project):
+    u = f"/api/projects/{project['id']}"
+    before = client.get(u).json()["source"]["title"]
+    assert client.patch(u, json={"title": "  My   interview "}).json()["title"] == "My interview"
+    assert client.patch(u, json={"title": "   "}).status_code == 400
+    assert client.patch(u, json={"title": "x" * 201}).status_code == 422
+    assert client.patch("/api/projects/none", json={"title": "x"}).status_code == 404
+    assert client.get(u).json()["source"]["title"] == "My interview"
+    client.patch(u, json={"title": before})
+
+
+def test_old_file_name_placeholders():
+    """Recipes saved before version 1.2 keep producing the same file names."""
+    from clipper.models import Export
+    assert Export(name="{nr}_{titlu}_{scor}-{sursa} {data} {altceva}").name == "{nr}_{title}_{score}-{source} {date} {altceva}"

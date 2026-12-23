@@ -1,4 +1,4 @@
-"""Ce poate merge prost: fișiere stricate, disc plin, memorie puțină, ffmpeg blocat, reporniri, rețea picată."""
+"""What can go wrong: damaged files, full disk, low memory, stuck ffmpeg, restarts, network down."""
 import errno
 import hashlib
 import json
@@ -26,7 +26,7 @@ def client():
 
 @pytest.fixture
 def fake_ffmpeg(tmp_path, monkeypatch):
-    """Un ffmpeg de probă scris în Python, ca să meargă la fel pe Linux, macOS și Windows."""
+    """A sample ffmpeg written in Python, so it works the same on Linux, macOS and Windows."""
     real, fakes = subprocess.Popen, {}
 
     def popen(args, *a, **k):
@@ -41,7 +41,7 @@ def fake_ffmpeg(tmp_path, monkeypatch):
 
 
 def died(signal, windows):
-    """Sfârșit brusc, cum îl vede fiecare sistem."""
+    """A sudden end, as each system sees it."""
     return f"import ctypes; ctypes.windll.kernel32.ExitProcess({windows})" if sys.platform == "win32" else f"os.kill(os.getpid(), {signal})"
 
 
@@ -56,7 +56,7 @@ def restart():
     return store.load_all()
 
 
-# -- setări și proiecte pe disc ----------------------------------------------
+# -- settings and projects on disk ---------------------------------------------
 
 
 @pytest.mark.parametrize("raw", ["", "{", "[]", "null", '{"render_workers": 99, "vocabulary": "Cluj"}', '{"encoder": 5, "device": null, "vocabulary": "Cluj"}'])
@@ -91,9 +91,9 @@ def test_damaged_project_is_recovered():
     f.write_text(json.dumps(d))
     restart()
     p = store.get(pid)
-    assert p.status == "ready" and [c.title for c in p.clips] == ["bun"] and "deteriorate" in p.notes[0]
-    assert p.recipe.audio.loudness == -16 and p.recipe.captions == Recipe().captions  # mărimea greșită revine la cea implicită
-    assert (f.parent / "project.stricat.json").exists()
+    assert p.status == "ready" and [c.title for c in p.clips] == ["bun"] and "damaged" in p.notes[0]
+    assert p.recipe.audio.loudness == -16 and p.recipe.captions == Recipe().captions  # a wrong size goes back to the default
+    assert (f.parent / "project.damaged.json").exists()
 
 
 def test_old_recipe_keeps_what_is_still_valid(client):
@@ -112,7 +112,7 @@ def test_truncated_project_with_video_can_be_resumed(raw):
     (d / "project.json").write_text(raw)
     restart()
     p = store.get(pid)
-    assert p.status == "error" and "Reia" in p.error and p.source.file == "source.mp4"
+    assert p.status == "error" and "Resume" in p.error and p.source.file == "source.mp4"
 
 
 def test_interrupted_work_continues_but_never_loops():
@@ -123,14 +123,14 @@ def test_interrupted_work_continues_but_never_loops():
     for _ in range(2):
         todo, renders = restart()
         assert a in todo and (b, [cid]) in renders
-        for x in (a, b):  # programul cade iar, în același loc
+        for x in (a, b):  # the program crashes again in the same place
             with store.edit(x) as p:
                 p.status = "running" if x == a else "ready"
                 for c in p.clips:
                     c.render.status = "running"
     todo, renders = restart()
     assert a not in todo and not any(x == b for x, _ in renders)
-    assert "de mai multe ori" in store.get(a).error and "de mai multe ori" in store.get(b).notes[-1]
+    assert "several times" in store.get(a).error and "several times" in store.get(b).notes[-1]
     store.delete(a), store.delete(b)
 
 
@@ -154,7 +154,7 @@ def test_clean_stop_leaves_work_queued(monkeypatch):
     store.delete(pid)
 
 
-# -- disc și memorie ---------------------------------------------------------
+# -- disk and memory -------------------------------------------------------------
 
 
 def full(*a, **k):
@@ -168,9 +168,9 @@ def test_full_disk_is_explained(client, monkeypatch):
     assert r.status_code == 404
     r = client.put(f"/api/projects/{pid}/recipe", json=Recipe().model_dump())
     assert r.status_code == 507 and r.json()["detail"] == safe.FULL
-    jobs._finish(pid, "error", safe.FULL)  # starea ajunge la om chiar dacă nu se poate salva
+    jobs._finish(pid, "error", safe.FULL)  # the state reaches the user even if it cannot be saved
     assert store.get(pid).error == safe.FULL
-    assert client.delete(f"/api/projects/{pid}").status_code == 200  # ștergerea merge și cu discul plin
+    assert client.delete(f"/api/projects/{pid}").status_code == 200  # deleting works with a full disk too
 
 
 def test_app_starts_with_unfinished_work_and_a_full_disk(monkeypatch):
@@ -189,7 +189,7 @@ def test_big_upload_refused_before_it_starts(client, monkeypatch):
     assert r.status_code != 507
     monkeypatch.setattr(safe, "free_disk", lambda p: 10 * 2**20)
     r = client.post("/api/uploads", files={"file": ("a.mp4", b"0" * 2 * 2**20)})
-    assert r.status_code == 507 and "Nu e loc pe disc" in r.json()["detail"]
+    assert r.status_code == 507 and "Not enough disk space" in r.json()["detail"]
 
 
 def test_atomic_write_keeps_the_old_file(tmp_path, monkeypatch):
@@ -226,20 +226,20 @@ def test_renders_wait_for_memory(monkeypatch):
     y = threading.Thread(target=one, args=("b", b))
     y.start()
     time.sleep(.3)
-    assert order == ["a"]  # prima pornește oricum, a doua așteaptă
+    assert order == ["a"]  # the first starts anyway, the second waits
     a.set()
     x.join()
     y.join(5)
     assert order == ["a", "b"] and jobs._going == 0
 
 
-# -- ffmpeg ------------------------------------------------------------------
+# -- ffmpeg ------------------------------------------------------------------------
 
 
 def test_stuck_ffmpeg_is_stopped(fake_ffmpeg, tmp_path):
     fake_ffmpeg("time.sleep(60)")
     t = time.time()
-    with pytest.raises(media.MediaError, match="nu a mai înaintat"):
+    with pytest.raises(media.MediaError, match="stopped making progress"):
         media.run(["-i", "x", tmp_path / "y.mp4"], idle=1)
     assert time.time() - t < 6
 
@@ -249,16 +249,16 @@ def test_stuck_ffmpeg_can_be_cancelled(fake_ffmpeg, tmp_path):
     ev = threading.Event()
     threading.Timer(.3, ev.set).start()
     t = time.time()
-    with pytest.raises(media.Cancelled):  # citim din el, deci numai paza îl poate opri
+    with pytest.raises(media.Cancelled):  # we are reading from it, so only the watcher can stop it
         signals.visual(tmp_path / "x.mp4", 30, lambda x: None, ev)
     assert time.time() - t < 6
 
 
 @pytest.mark.parametrize("script, text", [
-    (died(9, 0xC0000017), "memorie"),
-    (died(11, 0xC0000005), "0xc0000005" if sys.platform == "win32" else "semnal 11"),
-    ("print('av: No space left on device', file=sys.stderr); sys.exit(1)", "Discul este plin"),
-], ids=["memorie", "blocat", "disc"])
+    (died(9, 0xC0000017), "memory"),
+    (died(11, 0xC0000005), "0xc0000005" if sys.platform == "win32" else "signal 11"),
+    ("print('av: No space left on device', file=sys.stderr); sys.exit(1)", "disk is full"),
+], ids=["memory", "blocked", "disk"])
 def test_killed_ffmpeg_is_explained(fake_ffmpeg, tmp_path, script, text):
     fake_ffmpeg(script)
     with pytest.raises(media.MediaError, match=text):
@@ -282,7 +282,7 @@ def test_broken_audio_track_does_not_stop_the_video(tmp_path):
         w.setparams((1, 2, 16000, 0, "NONE", ""))
         w.writeframes(b"\0\0" * 16000)
     assert media.wav_ok(f)
-    f.write_bytes(f.read_bytes()[:9000])  # scris pe jumătate
+    f.write_bytes(f.read_bytes()[:9000])  # half written
     assert not media.wav_ok(f)
 
 
@@ -306,7 +306,7 @@ def test_failed_render_is_retried_on_cpu(monkeypatch):
     store.delete(pid)
 
 
-# -- modele ------------------------------------------------------------------
+# -- models ------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -340,7 +340,7 @@ def test_corrupt_model_is_downloaded_again(models, monkeypatch):
 
 @pytest.mark.parametrize("links", [True, False])
 def test_only_damaged_model_files_are_deleted(tmp_path, monkeypatch, links):
-    """Ca pe disc: numele din blobs/ e amprenta, dar fișierul mare stă în alt depozit, sub alt nume. Pe Windows nu există legături."""
+    """As on disk: the name in blobs/ is the hash, but the big file lives in another store under another name. Windows has no symlinks."""
     monkeypatch.setattr(transcribe, "MODELS", tmp_path)
     root = tmp_path / "whisper" / "models--Systran--faster-whisper-small"
     snap, store_ = root / "snapshots" / "abc", tmp_path / "whisper" / "blobs"
@@ -372,7 +372,7 @@ def test_good_model_is_not_deleted_when_memory_runs_out(models, monkeypatch):
         raise RuntimeError("std::bad_alloc")
     monkeypatch.setattr(transcribe, "_model", load)
     monkeypatch.setattr(transcribe, "device", lambda: "cpu")
-    with pytest.raises(media.MediaError, match="memorie"):
+    with pytest.raises(media.MediaError, match="memory"):
         transcribe._get("small")
     assert (d / "model.bin").read_bytes() == b"x" and not transcribe._drop_damaged("small")
 
@@ -394,7 +394,7 @@ def test_offline_without_models_says_what_to_do(models, monkeypatch):
         raise ConnectionError("offline")
     monkeypatch.setattr(transcribe, "_model", load)
     monkeypatch.setattr(transcribe, "device", lambda: "cpu")
-    with pytest.raises(media.MediaError, match="internetul"):
+    with pytest.raises(media.MediaError, match="internet"):
         transcribe._get("small")
 
 
@@ -437,7 +437,7 @@ def test_long_transcription_resumes(tmp_path, monkeypatch):
     assert lang == "ro" and seen == [300, 300, 400, 400] and [w[0] for w in words] == [1, 2, 301, 302, 601, 602]
 
 
-# -- descărcare --------------------------------------------------------------
+# -- download ----------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -472,9 +472,9 @@ def test_network_trouble_is_retried(site):
 def test_youtube_refusing_for_a_moment_is_retried(site):
     no = site.err("ERROR: [youtube] x: Requested format is not available")
     assert site(no, no, {"file": "source.mp4"})()["file"] == "source.mp4"
-    with pytest.raises(media.MediaError, match="câteva minute"):
+    with pytest.raises(media.MediaError, match="few minutes"):
         site(no, no, no)()
-    with pytest.raises(media.MediaError, match="nu este un video"):  # pe alte site-uri nu are rost să insistăm
+    with pytest.raises(media.MediaError, match="no downloadable video"):  # on other sites there is no point in insisting
         site(site.err("ERROR: [Instagram] x: Requested format is not available"))()
 
 
@@ -513,7 +513,7 @@ def test_interrupted_update_is_repaired(monkeypatch):
     assert download._update() is False and state[0] and calls[1][0] == "--force-reinstall" and "2026.12.1" in calls[1][1]
 
 
-# -- server ------------------------------------------------------------------
+# -- server ------------------------------------------------------------------------
 
 
 def test_unknown_error_is_a_sentence(client, monkeypatch):
@@ -526,7 +526,7 @@ def test_report_has_no_secrets(client):
     client.put("/api/settings", json={"values": {"llm_provider": "openai", "llm_api_key": "sk-SECRET", "llm_base_url": "http://om:parola@local/v1"}})
     put()
     t = client.get("/api/report").text
-    assert "ffmpeg" in t and "Memorie" in t and "Jurnal" in t and "SECRET" not in t and "parola" not in t
+    assert "ffmpeg" in t and "Memory" in t and "Log:" in t and "SECRET" not in t and "parola" not in t
     config._FILE.unlink()
 
 
@@ -545,7 +545,7 @@ def test_readonly_data_folder_is_explained(tmp_path):
     assert r.returncode and "Traceback" not in r.stderr and "folder" in r.stderr.lower()
 
 
-# -- AI și fișiere intermediare ----------------------------------------------
+# -- AI and intermediate files -------------------------------------------------------
 
 
 @pytest.mark.parametrize("body", [b"", b"null", b"[]", b'{"choices": []}', b'{"choices": [{"message": null}]}', b'{"choices": [{"message": {"content": 5}}]}',
@@ -613,9 +613,9 @@ def test_deleted_while_working_is_not_an_error(monkeypatch, caplog):
     assert not [r for r in caplog.records if r.levelname == "ERROR"]
 
 
-@pytest.mark.parametrize("part, err", [("full", media.MediaError("Transcrierea are nevoie de memorie")), ("full", RuntimeError("ceva")), ("visual", media.MediaError("Imaginea nu merge"))])
+@pytest.mark.parametrize("part, err", [("full", media.MediaError("Transcription needs memory")), ("full", RuntimeError("ceva")), ("visual", media.MediaError("The image does not work"))])
 def test_error_in_one_stage_reaches_the_user(monkeypatch, part, err):
-    """O etapă care dă greș le oprește pe celelalte; asta nu trebuie să arate ca o anulare."""
+    """A stage that fails stops the others; that must not look like a cancellation."""
     pid = put("queued")
     d = store.folder(pid)
     (d / "source.mp4").write_bytes(b"x")
@@ -659,7 +659,7 @@ def test_full_ffmpeg_is_found_outside_path(tmp_path, monkeypatch):
     (tmp_path / "ffmpeg").write_text("")
     monkeypatch.setenv("PATH", "ceva")
     monkeypatch.setattr(media, "_FULL_FFMPEG", (str(tmp_path / "nu"), str(tmp_path)))
-    monkeypatch.setattr(media, "_lacks", lambda: "" if str(tmp_path) in os.environ["PATH"] else "Lipsește.")
+    monkeypatch.setattr(media, "_lacks", lambda: "" if str(tmp_path) in os.environ["PATH"] else "Missing.")
     media.require_ffmpeg()
     assert os.environ["PATH"] == f"{tmp_path}{os.pathsep}ceva"
 
@@ -670,7 +670,7 @@ def test_one_app_per_data_folder(tmp_path):
     a = run(0, 60)
     assert a.stdout.readline().strip() == "True"
     assert run(0, 0).communicate(timeout=30)[0].strip() == "False"
-    b = run(20, 0)  # așteaptă până se închide prima, chiar și omorâtă
+    b = run(20, 0)  # waits until the first one closes, even if killed
     time.sleep(1)
     a.kill()
     a.wait()
@@ -721,32 +721,32 @@ def test_claude_answer_in_the_wrong_shape_is_asked_again(monkeypatch):
         with pytest.raises(llm.LLMError):
             llm.ask("s", "u", llm.Picks, st)
     client([N(stop_reason="refusal", parsed_output=None)])
-    with pytest.raises(llm.LLMError, match="refuzat"):
+    with pytest.raises(llm.LLMError, match="refused"):
         llm.ask("s", "u", llm.Picks, st)
 
 
 @pytest.mark.parametrize("url", ["http://[::1", "http://a:port/x", "http://a:99999/x", "https://ex ample.com/a", "https://" + "a" * 5000 + ".com", "https://a.com/\x00", "https://", "//a.com/x", "a\nb", "ytsearch:x"])
 def test_strange_links_are_refused_clearly(client, url):
     r = client.post("/api/projects", json={"urls": [url], "recipe": {}})
-    assert r.status_code == 400 and "link valid" in r.json()["detail"]
+    assert r.status_code == 400 and "valid link" in r.json()["detail"]
     assert download.check_url(" youtu.be/abc ") == "https://youtu.be/abc" and download.check_url("https://ro.wikipedia.org/wiki/Ștefan?x=ă b".replace(" ", ""))
 
 
 @pytest.mark.parametrize("err, text", [
-    ("[youtube:truncated_id] abc: Incomplete YouTube ID abc. URL looks truncated.", "incomplet"),
-    ("[youtube] x: Sign in to confirm your age. This video may be inappropriate for some users.", "vârstă"),
+    ("[youtube:truncated_id] abc: Incomplete YouTube ID abc. URL looks truncated.", "incomplete"),
+    ("[youtube] x: Sign in to confirm your age. This video may be inappropriate for some users.", "age-restricted"),
     ("[youtube] x: Sign in to confirm you\u2019re not a bot. Use --cookies", "robot"),
-    ("[youtube] x: Join this channel to get access to members-only content like this video", "membrii"),
-    ("[youtube] x: Premieres in 3 hours", "nu a început"),
-    ("[youtube] x: The uploader has not made this video available in your country", "țara"),
+    ("[youtube] x: Join this channel to get access to members-only content like this video", "members"),
+    ("[youtube] x: Premieres in 3 hours", "not started"),
+    ("[youtube] x: The uploader has not made this video available in your country", "country"),
     ("[youtube] x: This video is DRM protected", "DRM"),
-    ("[youtube] x: Video unavailable. This video has been removed by the uploader", "nu mai există"),
-    ("[generic] File: Unable to download webpage: HTTP Error 429: Too Many Requests", "prea multe cereri"),
+    ("[youtube] x: Video unavailable. This video has been removed by the uploader", "no longer a video"),
+    ("[generic] File: Unable to download webpage: HTTP Error 429: Too Many Requests", "too many requests"),
     ("[youtube] x: HTTP Error 429: Too Many Requests", "robot"),
-    ("[youtube] aB403cD_xYz: Requested format is not available", "limitează"),
-    ("[Instagram] x: Requested format is not available", "nu este un video"),
-    ("[vimeo] 1: The web client only works when logged-in. Use --cookies", "logat"),
-    ("[Instagram] x: Requested content is not available, rate-limit reached or login required", "logat"),
+    ("[youtube] aB403cD_xYz: Requested format is not available", "limiting"),
+    ("[Instagram] x: Requested format is not available", "no downloadable video"),
+    ("[vimeo] 1: The web client only works when logged-in. Use --cookies", "signed in"),
+    ("[Instagram] x: Requested content is not available, rate-limit reached or login required", "signed in"),
     ("unable to download video data: HTTP Error 403: Forbidden", "403"),
     ("Unable to connect to proxy', OSError('Tunnel connection failed: 502 Bad Gateway')", "internet"),
 ])
@@ -755,7 +755,7 @@ def test_site_errors_are_translated(err, text):
 
 
 def test_password_is_checked_before_the_upload(monkeypatch):
-    """Fără parolă, corpul cererii nu trebuie citit deloc."""
+    """Without a password the request body must not be read at all."""
     import asyncio
     monkeypatch.setattr(server, "PASSWORD", "secret")
     read, sent = [], []
@@ -792,7 +792,7 @@ def test_our_own_mistake_is_not_reported_as_deleted(client, monkeypatch, caplog)
 
 
 def _slow_text(monkeypatch, seconds):
-    """Transcriere precisă falsă: aceleași cuvinte, cu majuscule."""
+    """Fake precise transcription: the same words, in capitals."""
     calls = []
 
     def refine(d, start, end, lang, notes):
@@ -818,7 +818,7 @@ def _spoken(clips=()):
 
 
 def test_trimming_answers_fast_and_text_improves_later(client, monkeypatch):
-    words = [{"s": i, "e": i + (.5 if i < 29 else 1.1), "t": f"corectat{i}"} for i in range(20, 30)]  # ultimul trece puțin peste capăt
+    words = [{"s": i, "e": i + (.5 if i < 29 else 1.1), "t": f"corectat{i}"} for i in range(20, 30)]  # the last one reaches a little past the edge
     pid = _spoken([Clip(start=20, end=29.5, words=words)])
     cid = store.get(pid).clips[0].id
     _slow_text(monkeypatch, 1)
@@ -828,7 +828,7 @@ def test_trimming_answers_fast_and_text_improves_later(client, monkeypatch):
     assert [w["t"] for w in r.json()["words"]] == [f"w{i}" for i in range(15, 20)] + [f"corectat{i}" for i in range(20, 30)] + [f"w{i}" for i in range(30, 35)]
     want = [f"W{i}" for i in range(15, 20)] + [f"corectat{i}" for i in range(20, 30)] + [f"W{i}" for i in range(30, 35)]
     _until(lambda: [w.t for w in store.get(pid).clips[0].words] == want)
-    assert store.get(pid).clips[0].rev  # editorul deschis află că s-a schimbat
+    assert store.get(pid).clips[0].rev  # an open editor learns that something changed
     _until(lambda: not jobs._later)
 
 

@@ -4,24 +4,24 @@ import { ACCENTS, canNotify, chime, setPrefs, usePrefs } from "./prefs";
 import type { Preset, Recipe, Settings } from "./types";
 import { Danger, Group, Icon, type NavItem, Pick, Sections, Seg, Slider, Text, Toggle, useStore } from "./ui";
 
-type Id = "aspect" | "ai" | "youtube" | "transcriere" | "dictionar" | "performanta" | "retete" | "spatiu" | "comenzi" | "despre" | "diagnostic";
+type Id = "appearance" | "ai" | "youtube" | "transcription" | "dictionary" | "performance" | "recipes" | "storage" | "shortcuts" | "versions" | "diagnostics";
 const NAV: NavItem<Id>[] = [
-  { id: "aspect", name: "Aplicația", icon: "brush" }, { id: "ai", name: "Inteligență artificială", icon: "spark" }, { id: "youtube", name: "YouTube", icon: "tube" },
-  { id: "transcriere", name: "Transcriere", icon: "mic" }, { id: "dictionar", name: "Dicționar", icon: "book" }, { id: "performanta", name: "Performanță", icon: "chip" },
-  { id: "retete", name: "Rețete", icon: "frame" }, { id: "spatiu", name: "Spațiu pe disc", icon: "disk" }, { id: "comenzi", name: "Comenzi rapide", icon: "keys" }, { id: "despre", name: "Versiuni", icon: "info" }, { id: "diagnostic", name: "Diagnostic", icon: "pulse" },
+  { id: "appearance", name: "Appearance", icon: "brush" }, { id: "ai", name: "Artificial intelligence", icon: "spark" }, { id: "youtube", name: "YouTube", icon: "tube" },
+  { id: "transcription", name: "Transcription", icon: "mic" }, { id: "dictionary", name: "Dictionary", icon: "book" }, { id: "performance", name: "Performance", icon: "chip" },
+  { id: "recipes", name: "Recipes", icon: "frame" }, { id: "storage", name: "Storage", icon: "disk" }, { id: "shortcuts", name: "Shortcuts", icon: "keys" }, { id: "versions", name: "Versions", icon: "info" }, { id: "diagnostics", name: "Diagnostics", icon: "pulse" },
 ];
-const SERVER: Id[] = ["ai", "youtube", "transcriere", "dictionar", "performanta"]; // au buton de salvare; restul se aplică pe loc
-const plan = ([a, b]: [string, string]) => (a === b ? a : `${a} apoi ${b}`);
+const SERVER: Id[] = ["ai", "youtube", "transcription", "dictionary", "performance"]; // these have a save button; the rest applies immediately
+const plan = ([a, b]: [string, string]) => (a === b ? a : `${a} then ${b}`);
 interface Sys { encoder: string; device: string; models: [string, string]; models_en: [string, string]; data: string; versions: Record<string, string>; threads: number; codecs: string[] }
 interface Disk { projects: { id: string; title: string; bytes: number }[]; models: number; library: number; free: number }
-const ENC: Record<string, string> = { x264: "procesor", nvenc: "placa NVIDIA", videotoolbox: "cipul Apple", qsv: "Intel Quick Sync" };
-const size = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1).replace(".", ",")} GB` : `${Math.max(b ? 1 : 0, Math.round(b / 1e6))} MB`);
+const ENC: Record<string, string> = { x264: "the processor", nvenc: "the NVIDIA card", videotoolbox: "the Apple chip", qsv: "Intel Quick Sync" };
+const size = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(b ? 1 : 0, Math.round(b / 1e6))} MB`);
 
 export function SettingsPage({ at }: { at?: string }) {
   const { boot, setBoot, toast } = useStore();
   const [s, setS] = useState<Settings>(boot.settings);
   const [sys, setSys] = useState<Sys | null>(null);
-  const tab = NAV.find((x) => x.id === at)?.id ?? "aspect";
+  const tab = NAV.find((x) => x.id === at)?.id ?? "appearance";
   const loadSys = () => get<Sys>("/api/system").then(setSys).catch(() => {});
   useEffect(() => { loadSys(); }, []);
   const up = (v: Partial<Settings>) => setS((x) => ({ ...x, ...v }));
@@ -32,25 +32,25 @@ export function SettingsPage({ at }: { at?: string }) {
   };
   const x: Part = { s, up, save, sys };
   return (
-    <form className="settings" onSubmit={async (e) => { e.preventDefault(); if (await save()) toast("Setări salvate"); }}>
-      <h1>Setări</h1>
-      <Sections label="Setări" at={tab} go={(id) => { history.replaceState(null, "", `#/setari/${id}`); dispatchEvent(new HashChangeEvent("hashchange")); }} items={NAV}>
+    <form className="settings" onSubmit={async (e) => { e.preventDefault(); if (await save()) toast("Settings saved"); }}>
+      <h1>Settings</h1>
+      <Sections label="Settings" at={tab} go={(id) => { history.replaceState(null, "", `#/settings/${id}`); dispatchEvent(new HashChangeEvent("hashchange")); }} items={NAV}>
         <h2>{NAV.find((n) => n.id === tab)!.name}</h2>
-        {tab === "aspect" && <AppPart />}
+        {tab === "appearance" && <AppPart />}
         {tab === "ai" && <AiPart {...x} />}
         {tab === "youtube" && <TubePart {...x} />}
-        {tab === "transcriere" && <SpeechPart {...x} />}
-        {tab === "dictionar" && <WordsPart {...x} />}
-        {tab === "performanta" && <SpeedPart {...x} />}
-        {tab === "retete" && <PresetsPart />}
-        {tab === "spatiu" && <DiskPart />}
-        {tab === "comenzi" && <KeysPart />}
-        {tab === "despre" && <AboutPart sys={sys} />}
-        {tab === "diagnostic" && <ReportPart />}
+        {tab === "transcription" && <SpeechPart {...x} />}
+        {tab === "dictionary" && <WordsPart {...x} />}
+        {tab === "performance" && <SpeedPart {...x} />}
+        {tab === "recipes" && <PresetsPart />}
+        {tab === "storage" && <DiskPart />}
+        {tab === "shortcuts" && <KeysPart />}
+        {tab === "versions" && <AboutPart sys={sys} />}
+        {tab === "diagnostics" && <ReportPart />}
       </Sections>
       {(SERVER.includes(tab) || dirty) && <div className={`savebar ${dirty ? "on" : ""}`}>
-        <button className="btn primary" disabled={!dirty}>Salvează</button>
-        {dirty ? <button type="button" className="btn quiet" onClick={() => setS(boot.settings)}>Renunță</button> : <span className="dim">Totul e salvat.</span>}
+        <button className="btn primary" disabled={!dirty}>Save</button>
+        {dirty ? <button type="button" className="btn quiet" onClick={() => setS(boot.settings)}>Discard</button> : <span className="dim">Everything is saved.</span>}
       </div>}
     </form>
   );
@@ -61,21 +61,21 @@ function AppPart() {
   const p = usePrefs();
   const { toast } = useStore();
   const notify = async (v: boolean) => {
-    if (v && (await Notification.requestPermission()) !== "granted") return toast("Browserul blochează notificările pentru această adresă.", true);
+    if (v && (await Notification.requestPermission()) !== "granted") return toast("The browser blocks notifications for this address.", true);
     setPrefs({ notify: v });
   };
   return (
     <>
-      <p className="dim">Se aplică imediat și doar în browserul acesta.</p>
-      <Seg label="Temă" value={p.theme} onChange={(theme) => setPrefs({ theme })} options={[{ v: "auto", t: "Ca sistemul" }, { v: "dark", t: "Întunecată" }, { v: "light", t: "Luminoasă" }]} />
-      <div className="field"><span className="label" id="acc">Culoarea butoanelor</span>
+      <p className="dim">Applies immediately, in this browser only.</p>
+      <Seg label="Theme" value={p.theme} onChange={(theme) => setPrefs({ theme })} options={[{ v: "auto", t: "Same as system" }, { v: "dark", t: "Dark" }, { v: "light", t: "Bright" }]} />
+      <div className="field"><span className="label" id="acc">Button color</span>
         <div className="accents" role="radiogroup" aria-labelledby="acc">{ACCENTS.map(([n, c]) => <button type="button" role="radio" key={c} aria-checked={p.accent === c} aria-label={n} title={n} style={{ background: c }} onClick={() => setPrefs({ accent: c })}>{p.accent === c && <Icon n="check" />}</button>)}</div></div>
-      <Seg label="Mărimea clipurilor în listă" value={p.cards} onChange={(cards) => setPrefs({ cards })} options={[{ v: "s", t: "Mici" }, { v: "m", t: "Medii" }, { v: "l", t: "Mari" }]} />
-      <Toggle label="Animații" hint="Oprește-le dacă te distrag sau dacă aplicația se mișcă greu." value={p.motion === "auto"} onChange={(v) => setPrefs({ motion: v ? "auto" : "off" })} />
-      <Group title="Când clipurile sunt gata">
-        <div className="with-btn"><Toggle label="Sunet" hint="Două note scurte, cât timp aplicația e deschisă." value={p.sound} onChange={(sound) => setPrefs({ sound })} /><button type="button" className="btn quiet" onClick={chime}><Icon n="sound" />Ascultă</button></div>
-        {canNotify() ? <Toggle label="Notificare" hint="Doar când ești în altă filă." value={p.notify} onChange={notify} />
-          : <p className="hint">Notificările merg doar prin https sau pe localhost.</p>}
+      <Seg label="Clip size in the list" value={p.cards} onChange={(cards) => setPrefs({ cards })} options={[{ v: "s", t: "Small" }, { v: "m", t: "Medium" }, { v: "l", t: "Large" }]} />
+      <Toggle label="Animations" hint="Turn them off if they distract you or if the app feels slow." value={p.motion === "auto"} onChange={(v) => setPrefs({ motion: v ? "auto" : "off" })} />
+      <Group title="When clips are ready">
+        <div className="with-btn"><Toggle label="Sound" hint="Two short notes, while the app is open." value={p.sound} onChange={(sound) => setPrefs({ sound })} /><button type="button" className="btn quiet" onClick={chime}><Icon n="sound" />Listen</button></div>
+        {canNotify() ? <Toggle label="Notification" hint="Only when you are in another tab." value={p.notify} onChange={notify} />
+          : <p className="hint">Notifications only work over https or on localhost.</p>}
       </Group>
     </>
   );
@@ -86,19 +86,19 @@ function AiPart({ s, up, save }: Part) {
   const [testing, setTesting] = useState(false);
   const test = async () => {
     setTesting(true);
-    if (await save()) try { const x = await post<{ title: string }>("/api/settings/test"); toast(`AI-ul răspunde. Exemplu de titlu: ${x.title}`); } catch (e) { toast((e as Error).message, true); }
+    if (await save()) try { const x = await post<{ title: string }>("/api/settings/test"); toast(`The AI is responding. Sample title: ${x.title}`); } catch (e) { toast((e as Error).message, true); }
     setTesting(false);
   };
   return (
     <>
-      <p className="dim">Opțional. Fără AI, clipurile se aleg cu algoritmul local, gratuit. Cu AI, un model citește transcrierea, alege după sens și scrie titluri și descrieri. Transcrierea (doar textul) se trimite la furnizorul ales.</p>
-      <Seg label="Furnizor" value={s.llm_provider} onChange={(v) => up({ llm_provider: v, llm_api_key: "", llm_model: "" })} options={[{ v: "none", t: "Fără AI" }, { v: "anthropic", t: "Claude" }, { v: "openai", t: "Alt server sau local" }]} />
+      <p className="dim">Optional. Without AI, clips are picked by the free local algorithm. With AI, a model reads the transcript, chooses by meaning and writes titles and descriptions. The transcript (text only) is sent to the provider you choose.</p>
+      <Seg label="Provider" value={s.llm_provider} onChange={(v) => up({ llm_provider: v, llm_api_key: "", llm_model: "" })} options={[{ v: "none", t: "No AI" }, { v: "anthropic", t: "Claude" }, { v: "openai", t: "Other server or local" }]} />
       {s.llm_provider !== "none" && <>
-        {s.llm_provider === "openai" && <Text label="Adresa serverului" value={s.llm_base_url} onChange={(v) => up({ llm_base_url: v })} placeholder="http://localhost:11434/v1" hint="Orice server compatibil OpenAI: Ollama, LM Studio, OpenRouter, OpenAI." />}
-        <Text label="Cheie API" type="password" value={s.llm_api_key} onChange={(v) => up({ llm_api_key: v })} placeholder={s.has_key && s.llm_provider === boot.settings.llm_provider ? "Cheie salvată" : s.llm_provider === "anthropic" ? (s.env_key ? "Se folosește ANTHROPIC_API_KEY" : "sk-ant-...") : "Lasă gol pentru servere locale"} hint="Se păstrează doar pe calculatorul acesta." />
-        <Text label="Model" value={s.llm_model} onChange={(v) => up({ llm_model: v })} placeholder={s.llm_provider === "anthropic" ? "claude-opus-5-6" : "qwen2.5:14b"} hint={s.llm_provider === "anthropic" ? "Lasă gol pentru modelul recomandat." : undefined} />
-        <div className="actions"><button type="button" className="btn" disabled={testing} onClick={test}>{testing ? "Încerc" : "Salvează și testează"}</button>
-          {s.has_key && <button type="button" className="btn quiet" onClick={() => save(s, { clear_key: true })}>Șterge cheia</button>}</div>
+        {s.llm_provider === "openai" && <Text label="Server address" value={s.llm_base_url} onChange={(v) => up({ llm_base_url: v })} placeholder="http://localhost:11434/v1" hint="Any OpenAI-compatible server: Ollama, LM Studio, OpenRouter, OpenAI." />}
+        <Text label="API key" type="password" value={s.llm_api_key} onChange={(v) => up({ llm_api_key: v })} placeholder={s.has_key && s.llm_provider === boot.settings.llm_provider ? "Key saved" : s.llm_provider === "anthropic" ? (s.env_key ? "Using ANTHROPIC_API_KEY" : "sk-ant-...") : "Leave empty for local servers"} hint="Stored only on this computer." />
+        <Text label="Model" value={s.llm_model} onChange={(v) => up({ llm_model: v })} placeholder={s.llm_provider === "anthropic" ? "claude-opus-5-6" : "qwen2.5:14b"} hint={s.llm_provider === "anthropic" ? "Leave empty for the recommended model." : undefined} />
+        <div className="actions"><button type="button" className="btn" disabled={testing} onClick={test}>{testing ? "Testing" : "Save and test"}</button>
+          {s.has_key && <button type="button" className="btn quiet" onClick={() => save(s, { clear_key: true })}>Delete key</button>}</div>
       </>}
     </>
   );
@@ -107,22 +107,22 @@ function AiPart({ s, up, save }: Part) {
 function TubePart({ s, up }: Part) {
   const { setBoot, toast } = useStore();
   const file = useRef<HTMLInputElement>(null);
-  // separat de formular: ce e modificat și nesalvat acolo rămâne
+  // separate from the form: whatever is changed and unsaved there stays
   const cookies = (has_cookies: boolean) => { up({ has_cookies }); setBoot((b) => ({ ...b, settings: { ...b.settings, has_cookies } })); };
   return (
     <>
-      <Seg label="Calitatea descărcată" value={s.download_height} onChange={(v) => up({ download_height: v })} options={[{ v: 720, t: "720p" }, { v: 1080, t: "1080p" }, { v: 1440, t: "1440p" }, { v: 2160, t: "4K" }]} />
-      <Group title="Dacă YouTube cere autentificare" hint="Se întâmplă când crede că ești robot sau la videouri cu restricție de vârstă. Ajunge una dintre variante.">
-        <Pick label="Contul din browser" value={s.cookies_browser} onChange={(v) => up({ cookies_browser: v as Settings["cookies_browser"] })} options={[{ v: "", t: "Nu folosi" }, ...["chrome", "firefox", "edge", "brave", "opera", "safari"].map((x) => ({ v: x, t: x[0].toUpperCase() + x.slice(1) }))]}
-          hint="Merge când Clipper rulează direct pe calculatorul tău, nu în Docker." />
+      <Seg label="Download quality" value={s.download_height} onChange={(v) => up({ download_height: v })} options={[{ v: 720, t: "720p" }, { v: 1080, t: "1080p" }, { v: 1440, t: "1440p" }, { v: 2160, t: "4K" }]} />
+      <Group title="If YouTube asks you to sign in" hint="Happens when it thinks you are a robot, or for age-restricted videos. Either option is enough.">
+        <Pick label="Browser account" value={s.cookies_browser} onChange={(v) => up({ cookies_browser: v as Settings["cookies_browser"] })} options={[{ v: "", t: "Do not use" }, ...["chrome", "firefox", "edge", "brave", "opera", "safari"].map((x) => ({ v: x, t: x[0].toUpperCase() + x.slice(1) }))]}
+          hint="Works when Clipper runs directly on your computer, not in Docker." />
         <div className="actions">
-          <button type="button" className="btn" onClick={() => file.current!.click()}><Icon n="up" />{s.has_cookies ? "Înlocuiește cookies.txt" : "Încarcă cookies.txt"}</button>
-          {s.has_cookies && <button type="button" className="btn quiet" onClick={async () => { try { await del("/api/cookies"); cookies(false); } catch (e) { toast((e as Error).message, true); } }}>Șterge cookies</button>}
+          <button type="button" className="btn" onClick={() => file.current!.click()}><Icon n="up" />{s.has_cookies ? "Replace cookies.txt" : "Upload cookies.txt"}</button>
+          {s.has_cookies && <button type="button" className="btn quiet" onClick={async () => { try { await del("/api/cookies"); cookies(false); } catch (e) { toast((e as Error).message, true); } }}>Delete cookies</button>}
           <input ref={file} type="file" hidden accept=".txt" onChange={async (e) => {
             const f = e.target.files?.[0]; e.target.value = "";
             if (!f) return;
             const d = new FormData(); d.append("file", f);
-            try { await put("/api/cookies", d); cookies(true); toast("Cookies salvate"); } catch (x) { toast((x as Error).message, true); }
+            try { await put("/api/cookies", d); cookies(true); toast("Cookies saved"); } catch (x) { toast((x as Error).message, true); }
           }} />
         </div>
       </Group>
@@ -132,26 +132,26 @@ function TubePart({ s, up }: Part) {
 
 const SpeechPart = ({ s, up, sys }: Part) => (
   <>
-    <Seg label="Precizie" value={s.speech_quality} onChange={(v) => up({ speech_quality: v })} options={[{ v: "fast", t: "Rapidă" }, { v: "balanced", t: "Echilibrată" }, { v: "max", t: "Precisă" }]} />
-    <Pick label="Rulează pe" value={s.device} onChange={(v) => up({ device: v })} options={[{ v: "auto", t: "Alege singur" }, { v: "cpu", t: "Procesor" }, { v: "cuda", t: "Placă NVIDIA" }]} />
-    {sys && <Facts rows={[["Română și alte limbi", plan(sys.models)], ["Engleză", plan(sys.models_en)], ["Rulează acum pe", sys.device === "cuda" ? "placa NVIDIA" : "procesor"]]} />}
-    <p className="hint">Modelele se descarcă singure la prima folosire. Cel mare are 1,6 GB.</p>
+    <Seg label="Accuracy" value={s.speech_quality} onChange={(v) => up({ speech_quality: v })} options={[{ v: "fast", t: "Fast" }, { v: "balanced", t: "Balanced" }, { v: "max", t: "Accurate" }]} />
+    <Pick label="Runs on" value={s.device} onChange={(v) => up({ device: v })} options={[{ v: "auto", t: "Choose automatically" }, { v: "cpu", t: "Processor" }, { v: "cuda", t: "NVIDIA card" }]} />
+    {sys && <Facts rows={[["English", plan(sys.models_en)], ["Other languages", plan(sys.models)], ["Currently running on", sys.device === "cuda" ? "the NVIDIA card" : "the processor"]]} />}
+    <p className="hint">Models download on their own the first time they are used. The large one is 1.6 GB.</p>
   </>
 );
 
 const WordsPart = ({ s, up }: Part) => (
   <>
-    <Text label="Nume și termeni" multi={4} value={s.vocabulary} onChange={(v) => up({ vocabulary: v.slice(0, 600) })} placeholder="Raed Arafat, Dockge, Cluj-Napoca" hint="Ajută transcrierea să le scrie corect. Se folosește la videourile adăugate de acum înainte." />
-    <Text label="Cuvinte de cenzurat" multi={4} value={s.censor_words} onChange={(v) => up({ censor_words: v.slice(0, 600) })} placeholder="cuvinte despărțite prin virgulă" hint="Se adaugă la lista de înjurături din aplicație. Cenzura se pornește din rețetă, la Sunet." />
+    <Text label="Names and terms" multi={4} value={s.vocabulary} onChange={(v) => up({ vocabulary: v.slice(0, 600) })} placeholder="Marques Brownlee, Dockge, San Francisco" hint="Helps the transcription spell them correctly. Used for videos added from now on." />
+    <Text label="Words to censor" multi={4} value={s.censor_words} onChange={(v) => up({ censor_words: v.slice(0, 600) })} placeholder="words separated by commas" hint="Added to the built-in list of swear words. Turn censoring on in the recipe, under Sound." />
   </>
 );
 
 const SpeedPart = ({ s, up, sys }: Part) => (
   <>
-    <Pick label="Codare video" value={s.encoder} onChange={(v) => up({ encoder: v })} options={[{ v: "auto", t: "Alege singur" }, { v: "x264", t: "Procesor" }, { v: "nvenc", t: "NVIDIA" }, { v: "videotoolbox", t: "Apple" }, { v: "qsv", t: "Intel Quick Sync" }]} />
-    <Slider label="Randări în paralel" value={s.render_workers} min={1} max={8} onChange={(v) => up({ render_workers: v })} />
-    <p className="hint">Mai multe randări deodată ajută doar cu procesor puternic sau placă video. Dacă serverul se blochează, coboară la 1.</p>
-    {sys && <Facts rows={[["Codează acum pe", ENC[sys.encoder]], ["Fire de execuție", String(sys.threads)], ["Formate disponibile", sys.codecs.map((c) => ({ h264: "H.264", hevc: "HEVC", av1: "AV1" })[c]).join(", ")]]} />}
+    <Pick label="Video encoding" value={s.encoder} onChange={(v) => up({ encoder: v })} options={[{ v: "auto", t: "Choose automatically" }, { v: "x264", t: "Processor" }, { v: "nvenc", t: "NVIDIA" }, { v: "videotoolbox", t: "Apple" }, { v: "qsv", t: "Intel Quick Sync" }]} />
+    <Slider label="Parallel renders" value={s.render_workers} min={1} max={8} onChange={(v) => up({ render_workers: v })} />
+    <p className="hint">Rendering several clips at once only helps with a powerful processor or a video card. If the server freezes, go down to 1.</p>
+    {sys && <Facts rows={[["Currently encoding on", ENC[sys.encoder]], ["Threads", String(sys.threads)], ["Available formats", sys.codecs.map((c) => ({ h264: "H.264", hevc: "HEVC", av1: "AV1" })[c]).join(", ")]]} />}
   </>
 );
 
@@ -162,27 +162,27 @@ function PresetsPart() {
   const out = () => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify(mine.map(({ name, recipe }) => ({ name, recipe })), null, 1)], { type: "application/json" }));
-    a.download = "clipper_retete.json";
+    a.download = "clipper_recipes.json";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   const load = async (f: File) => {
     try {
       const list = JSON.parse(await f.text()) as { name: string; recipe: Recipe }[];
-      if (!Array.isArray(list) || !list.every((x) => typeof x?.name === "string" && x.recipe)) throw new Error("Fișierul nu conține rețete Clipper.");
+      if (!Array.isArray(list) || !list.every((x) => typeof x?.name === "string" && x.recipe)) throw new Error("The file contains no Clipper recipes.");
       let presets: Preset[] = boot.presets;
       for (const { name, recipe } of list) presets = (await post<{ presets: Preset[] }>("/api/presets", { name, recipe })).presets;
       setBoot((b) => ({ ...b, presets }));
-      toast(list.length === 1 ? "Rețetă adăugată" : `${list.length} rețete adăugate`);
-    } catch (e) { toast(e instanceof SyntaxError ? "Fișierul nu este JSON." : (e as Error).message, true); }
+      toast(list.length === 1 ? "Recipe added" : `${list.length} recipes added`);
+    } catch (e) { toast(e instanceof SyntaxError ? "The file is not JSON." : (e as Error).message, true); }
   };
   return (
     <>
-      <p className="dim">{mine.length ? "Rețetele salvate de tine. Le poți muta pe alt calculator cu un fișier." : "Încă nu ai salvat nicio rețetă. Potrivește setările pe pagina de start, apoi apasă Salvează rețeta."}</p>
-      {mine.length > 0 && <ul className="rows">{mine.map((p) => <li key={p.id}><span>{p.name}</span><Danger className="btn quiet" confirm="Sigur?" onConfirm={async () => { try { const x = await del<{ presets: Preset[] }>(`/api/presets/${p.id}`); setBoot((b) => ({ ...b, presets: x.presets })); } catch (e) { toast((e as Error).message, true); } }}><Icon n="trash" />Șterge</Danger></li>)}</ul>}
+      <p className="dim">{mine.length ? "Recipes you have saved. You can move them to another computer with a file." : "You have not saved any recipes yet. Adjust the settings on the start page, then press Save recipe."}</p>
+      {mine.length > 0 && <ul className="rows">{mine.map((p) => <li key={p.id}><span>{p.name}</span><Danger className="btn quiet" confirm="Are you sure?" onConfirm={async () => { try { const x = await del<{ presets: Preset[] }>(`/api/presets/${p.id}`); setBoot((b) => ({ ...b, presets: x.presets })); } catch (e) { toast((e as Error).message, true); } }}><Icon n="trash" />Delete</Danger></li>)}</ul>}
       <div className="actions">
-        {mine.length > 0 && <button type="button" className="btn" onClick={out}><Icon n="down" />Salvează într-un fișier</button>}
-        <button type="button" className="btn" onClick={() => file.current!.click()}><Icon n="up" />Adaugă din fișier</button>
+        {mine.length > 0 && <button type="button" className="btn" onClick={out}><Icon n="down" />Save to a file</button>}
+        <button type="button" className="btn" onClick={() => file.current!.click()}><Icon n="up" />Add from a file</button>
         <input ref={file} type="file" hidden accept=".json,application/json" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) load(f); }} />
       </div>
     </>
@@ -194,38 +194,38 @@ function DiskPart() {
   const [d, setD] = useState<Disk | null>(null);
   const load = () => get<Disk>("/api/storage").then(setD).catch((e) => toast(e.message, true));
   useEffect(() => { load(); }, []);
-  if (!d) return <p className="dim">Măsor</p>;
+  if (!d) return <p className="dim">Measuring</p>;
   const videos = d.projects.reduce((a, p) => a + p.bytes, 0), total = videos + d.models + d.library || 1, top = d.projects[0]?.bytes || 1;
-  const parts: [string, number, string][] = [["Videouri și clipuri", videos, "var(--accent)"], ["Modele de transcriere", d.models, "var(--audience)"], ["Muzică și logouri", d.library, "var(--value)"]];
+  const parts: [string, number, string][] = [["Videos and clips", videos, "var(--accent)"], ["Transcription models", d.models, "var(--audience)"], ["Music and logos", d.library, "var(--value)"]];
   return (
     <>
-      <div className="disk"><p><strong>{size(total)}</strong> folosiți, {size(d.free)} liberi</p>
+      <div className="disk"><p><strong>{size(total)}</strong> used, {size(d.free)} free</p>
         <div className="disk-bar" aria-hidden>{parts.map(([n, b, c]) => <i key={n} style={{ flexGrow: b / total, background: c }} />)}</div>
         <ul>{parts.map(([n, b, c]) => <li key={n}><i style={{ background: c }} />{n}<span className="dim">{size(b)}</span></li>)}</ul></div>
-      {d.projects.length > 0 && <Group title="Videouri">
+      {d.projects.length > 0 && <Group title="Videos">
         <ul className="rows">{d.projects.map((p) => <li key={p.id} style={{ "--w": `${(p.bytes / top) * 100}%` } as React.CSSProperties} className="sized"><a href={`#/p/${p.id}`}>{p.title}</a><span className="dim">{size(p.bytes)}</span>
-          <Danger className="btn quiet" confirm="Sigur ștergi?" onConfirm={async () => { try { await del(`/api/projects/${p.id}`); await load(); } catch (e) { toast((e as Error).message, true); } }}><Icon n="trash" />Șterge</Danger></li>)}</ul>
-        <p className="hint">Ștergerea scoate videoul sursă și toate clipurile lui.</p>
+          <Danger className="btn quiet" confirm="Delete it for good?" onConfirm={async () => { try { await del(`/api/projects/${p.id}`); await load(); } catch (e) { toast((e as Error).message, true); } }}><Icon n="trash" />Delete</Danger></li>)}</ul>
+        <p className="hint">Deleting removes the source video and all its clips.</p>
       </Group>}
     </>
   );
 }
 
 const KEYS: [string, [string[], string][]][] = [
-  ["Oriunde", [[["N"], "Video nou"], [[","], "Setări"], [["?"], "Lista aceasta"]]],
-  ["În editor", [[["Spațiu"], "Redă sau pune pauză"], [["←", "→"], "O secundă înapoi sau înainte"], [["I"], "Clipul începe aici"], [["O"], "Clipul se termină aici"], [["J", "K"], "Clipul anterior sau următor"], [["Ctrl", "Z"], "Anulează ultima modificare"]]],
-  ["Pe textul clipului", [[["Enter"], "Corectează cuvântul"], [["Delete"], "Taie sau pune la loc"], [["Shift", "clic"], "Alege până la cuvântul apăsat"]]],
+  ["Anywhere", [[["N"], "New video"], [[","], "Settings"], [["?"], "This list"]]],
+  ["In the editor", [[["Space"], "Play or pause"], [["←", "→"], "One second back or forward"], [["I"], "The clip starts here"], [["O"], "The clip ends here"], [["J", "K"], "Previous or next clip"], [["Ctrl", "Z"], "Undo the last change"]]],
+  ["On the clip text", [[["Enter"], "Correct the word"], [["Delete"], "Cut or put back"], [["Shift", "click"], "Select up to the pressed word"]]],
 ];
 const KeysPart = () => <>{KEYS.map(([t, rows]) => <Group key={t} title={t}><dl className="keys">{rows.map(([k, what]) => <div key={what}><dt>{k.map((x) => <kbd key={x}>{x}</kbd>)}</dt><dd>{what}</dd></div>)}</dl></Group>)}</>;
 
 function AboutPart({ sys }: { sys: Sys | null }) {
-  if (!sys) return <p className="dim">Se încarcă</p>;
+  if (!sys) return <p className="dim">Loading</p>;
   const old = parseInt(sys.versions.ffmpeg) < 7;
   return (
     <>
-      {old && <div className="notice"><p>Folosești ffmpeg {sys.versions.ffmpeg}, o versiune veche. {"În Docker, apasă Deploy în Dockge ca să se construiască imaginea nouă. Instalat direct, actualizează ffmpeg din sistem."}</p></div>}
+      {old && <div className="notice"><p>You are using ffmpeg {sys.versions.ffmpeg}, an old version. {"In Docker, press Deploy in Dockge to build the new image. If installed directly, update ffmpeg on your system."}</p></div>}
       <Facts rows={Object.entries(sys.versions)} />
-      <p className="hint">Datele tale sunt în <code>{sys.data}</code>.</p>
+      <p className="hint">Your data is in <code>{sys.data}</code>.</p>
     </>
   );
 }
@@ -234,25 +234,25 @@ function ReportPart() {
   const [t, setT] = useState("");
   const box = useRef<HTMLPreElement>(null);
   const load = async () => {
-    try { const r = await fetch("/api/report"); if (!r.ok) throw 0; setT(await r.text()); } catch { toast("Raportul nu poate fi citit acum.", true); }
+    try { const r = await fetch("/api/report"); if (!r.ok) throw 0; setT(await r.text()); } catch { toast("The report cannot be read right now.", true); }
   };
   useEffect(() => { load(); }, []);
   useEffect(() => { box.current?.scrollTo(0, 1e9); }, [t]);
   const save = () => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([t], { type: "text/plain" }));
-    a.download = "clipper_raport.txt";
+    a.download = "clipper_report.txt";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   const copy = async () => {
-    try { await navigator.clipboard.writeText(t); toast("Raport copiat"); } catch { save(); } // fără https, browserul nu lasă copierea
+    try { await navigator.clipboard.writeText(t); toast("Report copied"); } catch { save(); } // without https the browser does not allow copying
   };
   return (
     <>
-      <p className="dim">Dacă ceva nu merge, aici scrie ce s-a întâmplat. Raportul nu conține chei sau parole, dar apar linkurile videourilor prelucrate.</p>
-      <div className="actions"><button type="button" className="btn primary" disabled={!t} onClick={copy}>Copiază raportul</button><button type="button" className="btn" disabled={!t} onClick={save}><Icon n="down" />Salvează</button><button type="button" className="btn quiet" onClick={load}><Icon n="redo" />Actualizează</button></div>
-      <pre className="report" ref={box} tabIndex={0} aria-label="Raport">{t || "Se citește"}</pre>
+      <p className="dim">If something goes wrong, this is where it says what happened. The report contains no keys or passwords, but it does list the links of processed videos.</p>
+      <div className="actions"><button type="button" className="btn primary" disabled={!t} onClick={copy}>Copy report</button><button type="button" className="btn" disabled={!t} onClick={save}><Icon n="down" />Save</button><button type="button" className="btn quiet" onClick={load}><Icon n="redo" />Refresh</button></div>
+      <pre className="report" ref={box} tabIndex={0} aria-label="Report">{t || "Reading"}</pre>
     </>
   );
 }

@@ -1,17 +1,17 @@
-/** status 0 = serverul nu a răspuns deloc */
+/** status 0 = the server did not answer at all */
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); }
 }
-/** Merită încercat din nou singur: serverul repornește sau rețeaua a clipit. */
+/** Worth retrying on its own: the server is restarting or the network blinked. */
 export const passing = (e: unknown) => e instanceof ApiError && (e.status === 0 || (e.status >= 502 && e.status <= 504));
-const DOWN: Record<number, string> = { 401: "Trebuie să te autentifici din nou. Reîncarcă pagina.", 413: "Fișierul este prea mare pentru serverul din față (proxy). Mărește limita lui sau deschide aplicația direct.", 502: "Aplicația repornește. Încearcă din nou în câteva secunde.", 503: "Aplicația repornește. Încearcă din nou în câteva secunde.", 504: "Aplicația răspunde prea greu. Încearcă din nou." };
+const DOWN: Record<number, string> = { 401: "You need to sign in again. Reload the page.", 413: "The file is too large for the proxy in front of the server. Raise its limit or open the app directly.", 502: "The app is restarting. Try again in a few seconds.", 503: "The app is restarting. Try again in a few seconds.", 504: "The app is responding too slowly. Try again." };
 const problem = (status: number, body: string) => {
   try {
     const d = JSON.parse(body).detail;
     const m = typeof d === "string" ? d : d?.[0]?.msg;
     if (m) return new ApiError(m, status);
-  } catch { /* răspuns fără JSON */ }
-  return new ApiError(DOWN[status] ?? `Serverul a răspuns cu eroarea ${status}.`, status);
+  } catch { /* response without JSON */ }
+  return new ApiError(DOWN[status] ?? `The server answered with error ${status}.`, status);
 };
 const pause = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
@@ -25,14 +25,14 @@ async function once<T>(method: string, url: string, body?: unknown): Promise<T> 
       body: form ? body : body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError("Aplicația nu răspunde. Verifică dacă Clipper mai rulează.", 0);
+    throw new ApiError("The app is not responding. Check that Clipper is still running.", 0);
   }
   const text = await r.text().catch(() => "");
   if (!r.ok) throw problem(r.status, text);
-  try { return JSON.parse(text); } catch { throw new ApiError("Răspunsul s-a pierdut pe drum. Încearcă din nou.", 0); }
+  try { return JSON.parse(text); } catch { throw new ApiError("The response was lost on the way. Try again.", 0); }
 }
 
-/** Citirile se reiau singure peste o repornire scurtă; comenzile nu, ca să nu se facă de două ori. */
+/** Reads retry on their own across a short restart; commands do not, so nothing runs twice. */
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   for (const wait of method === "GET" ? [400, 1200, 2500] : []) {
     try { return await once<T>(method, url, body); } catch (e) { if (!passing(e)) throw e; }
@@ -46,7 +46,7 @@ export const put = <T,>(u: string, b?: unknown) => call<T>("PUT", u, b);
 export const patch = <T,>(u: string, b: unknown) => call<T>("PATCH", u, b);
 export const del = <T,>(u: string) => call<T>("DELETE", u);
 
-/** Încărcare cu progres (fetch nu îl oferă pentru trimitere). */
+/** Upload with progress (fetch does not report it for sending). */
 export function upload<T>(url: string, form: FormData, onProgress: (x: number) => void): Promise<T> {
   return new Promise((ok, fail) => {
     const x = new XMLHttpRequest();
@@ -58,7 +58,7 @@ export function upload<T>(url: string, form: FormData, onProgress: (x: number) =
         else fail(problem(x.status, x.responseText));
       } catch { fail(problem(x.status, "")); }
     };
-    x.onerror = () => fail(new ApiError("Încărcarea s-a întrerupt. Verifică legătura cu serverul, apoi apasă din nou.", 0));
+    x.onerror = () => fail(new ApiError("The upload was interrupted. Check the connection to the server, then press again.", 0));
     x.send(form);
   });
 }
@@ -70,7 +70,7 @@ export const clock = (t: number, tenths = false) => {
   return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
 };
 export const megabytes = (b: number) => `${(b / 1048576).toFixed(b < 1e7 ? 1 : 0)} MB`;
-/** Acceptă „90”, „1:30” sau „1:02:03”. */
+/** Accepts "90", "1:30" or "1:02:03". */
 export const parseClock = (v: string): number | null => {
   const p = v.trim().split(":").map(Number);
   return !v.trim() || p.some((x) => !isFinite(x) || x < 0) || p.length > 3 ? null : p.reduce((a, x) => a * 60 + x, 0);

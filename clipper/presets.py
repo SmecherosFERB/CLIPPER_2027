@@ -1,4 +1,4 @@
-"""Rețete gata făcute + cele salvate de utilizator."""
+"""Built-in recipes + the ones saved by the user."""
 from __future__ import annotations
 
 import json
@@ -23,17 +23,17 @@ BUILTIN = [
         "frame": {"layout": "auto", "empty": "crop"},
         "captions": {"font": "Bangers", "size": 4.8, "accent": "#3DF2A0", "animation": "highlight", "y": 0.62},
         "cuts": {"remove_silence": False}}),
-    dict(id="oneword", name="Un cuvânt pe rând", recipe={
+    dict(id="oneword", name="One word at a time", recipe={
         "find": {"min_len": 15, "max_len": 40},
         "captions": {"animation": "word", "font": "Anton", "size": 6.6, "y": 0.6, "keywords": True, "accent": "#FF5A4E"},
         "cuts": {"max_pause": 0.35, "speed": 1.05, "remove_fillers": True}}),
-    dict(id="clean", name="Curat, fără text", recipe={
+    dict(id="clean", name="Clean, no text", recipe={
         "captions": {"enabled": False}, "hook": {"enabled": False}, "cuts": {"remove_silence": False}}),
-    dict(id="campaign", name="Campanie plătită", recipe={
+    dict(id="campaign", name="Paid campaign", recipe={
         "find": {"min_len": 20, "max_len": 45},
         "brand": {"disclosure": "#ad", "progress": True},
         "captions": {"animation": "highlight"}, "audio": {"censor": "beep"}}),
-    dict(id="landscape", name="Fragment pentru YouTube", recipe={
+    dict(id="landscape", name="YouTube excerpt", recipe={
         "find": {"min_len": 90, "max_len": 300, "count": 4},
         "frame": {"aspect": "16:9", "layout": "center"}, "hook": {"enabled": False},
         "captions": {"size": 2.7, "y": 0.9, "animation": "plain", "uppercase": False, "max_words": 9, "punctuation": True,
@@ -63,7 +63,7 @@ def every() -> list[dict]:
 def save(name: str, recipe: Recipe) -> str:
     name = re.sub(r"\s+", " ", name).strip()[:50]
     if not name:
-        raise ValueError("Dă un nume rețetei.")
+        raise ValueError("Give the recipe a name.")
     items = [u for u in _user() if u["name"].lower() != name.lower()]
     pid = uuid.uuid4().hex[:8]
     items.append(dict(id=pid, name=name, recipe=recipe.model_dump()))

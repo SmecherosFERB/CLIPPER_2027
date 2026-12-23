@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "clipper-2027"
-version = "1.1.0"
-description = "Taie automat videouri lungi în clipuri scurte, local, fără abonament."
+version = "1.2.0"
+description = "Cuts long videos into short clips automatically, on your own machine, with no subscription."
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.168",
@@ -18,7 +18,7 @@ dependencies = [
   "onnxruntime>=1.32",
   "faster-whisper>=1.2",
   "yt-dlp[default]>=2026.12",
-  "deno>=2.9",            # runtime JS cerut de yt-dlp pentru YouTube
+  "deno>=2.9",            # JS runtime yt-dlp needs for YouTube
   "anthropic>=2.25",
 ]
 

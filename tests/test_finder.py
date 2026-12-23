@@ -12,7 +12,7 @@ DULL = "Și atunci am mers acolo puțin. Era o zi obișnuită la birou. Am stat 
 
 
 def speak(blocks, pause=1.2, wps=2.6):
-    """Transcriere sintetică: cuvinte la ritm constant, pauză după fiecare propoziție."""
+    """Synthetic transcript: words at a steady pace, a pause after every sentence."""
     t, out = 0.5, []
     for b in blocks:
         for w in b.split():
@@ -25,7 +25,7 @@ def speak(blocks, pause=1.2, wps=2.6):
 
 
 def different(n):
-    """Blocuri cu texte diferite între ele, ca într-un video adevărat."""
+    """Blocks with different texts, as in a real video."""
     a = "bani timp casă școală muzică sport munte mare câine carte film drum pâine vin soare ploaie".split()
     b = "simplu greu rapid scump ieftin vechi nou ciudat frumos periculos".split()
     return [f"De ce {a[k % 16]} pare atât de {b[k % 10]} pentru toți? Eu cred că {a[(k + 5) % 16]} schimbă {k + 3} lucruri importante. "
@@ -141,7 +141,7 @@ def test_intro_and_outro_are_skipped():
     got = f.select(f.score(f.candidates()))
     assert got and all(c.start >= 25 and c.end <= dur - 25 for c in got)
     f, _, _ = _finder([GOOD, DULL], min_len=8, max_len=20, skip_start=600)
-    assert f.candidates()  # la un video mai scurt decât intro-ul nu rămânem fără nimic
+    assert f.candidates()  # on a video shorter than the intro we are not left with nothing
 
 
 def test_preferred_length():
@@ -187,13 +187,13 @@ def test_clip_edges_move_into_the_real_pause(tmp_path):
     sr = 16000
     t = np.arange(4 * sr) / sr
     x = .3 * np.sin(2 * np.pi * 220 * t)
-    x[(t > 2.0) & (t < 2.12)] *= .001  # pauza adevărată; transcrierea ar zice 1.85
+    x[(t > 2.0) & (t < 2.12)] *= .001  # the real pause; the transcript would say 1.85
     f = tmp_path / "a.wav"
     with wave.open(str(f), "wb") as w:
         w.setnchannels(1), w.setsampwidth(2), w.setframerate(sr)
         w.writeframes((x * 32767).astype(np.int16).tobytes())
     assert 2.0 < quiet_point(f, 1.85, 1.6, 2.15) < 2.12
-    assert quiet_point(f, 3.0, 2.8, 3.2) == 3.0  # fără pauză, rămâne unde era
+    assert quiet_point(f, 3.0, 2.8, 3.2) == 3.0  # no pause, stays where it was
     assert quiet_point(f, 3.99, 3.9, 4.5) == 3.99
     assert quiet_point(f, 9, 8.9, 9.2) == 9
 

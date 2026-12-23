@@ -1,20 +1,31 @@
 # Clipper 2027
 
-Pui un link de YouTube sau un video, primești cele mai bune momente ca clipuri verticale, cu subtitrări, titlu și descriere. Rulează pe calculatorul tău: fără abonament, fără watermark, fără limită de minute.
+Paste a YouTube link or drop in a video and get its best moments as vertical clips, with subtitles, a title and a description. It runs on your own computer: no subscription, no watermark, no minute limits.
 
-![Pagina de start: linkul, rețetele și previzualizarea](docs/ecran.webp)
+![Start page: the link, the recipes and the preview](docs/screenshot.webp)
 
-## Pornire
+**Contents**
 
-Ai nevoie de **Python 3.12 - 3.14** și **ffmpeg** (7 sau mai nou, dacă se poate). Pe Mac: `brew install ffmpeg-full`, fiindcă varianta simplă din Homebrew nu mai poate pune subtitrări. Imaginea Docker le aduce pe amândouă: ffmpeg 9.1, pe o bază Debian stabilă cu Python 3.13.
+- [Getting started](#getting-started)
+- [How clips are chosen](#how-clips-are-chosen)
+- [What you can configure](#what-you-can-configure)
+- [AI (optional)](#ai-optional)
+- [YouTube asks you to sign in](#youtube-asks-you-to-sign-in)
+- [Troubleshooting](#troubleshooting)
+- [Network access](#network-access)
+- [Development](#development)
 
-**macOS și Linux**
+## Getting started
+
+You need **Python 3.12 - 3.14** and **ffmpeg** (7 or newer if possible). On a Mac use `brew install ffmpeg-full`, because the plain Homebrew build can no longer draw subtitles. The Docker image includes both: ffmpeg 9.1 on a stable Debian base with Python 3.13.
+
+**macOS and Linux**
 
 ```bash
 ./start.sh
 ```
 
-**Windows**: dublu clic pe `start.bat`.
+**Windows**: double-click `start.bat`.
 
 **Docker**
 
@@ -22,102 +33,102 @@ Ai nevoie de **Python 3.12 - 3.14** și **ffmpeg** (7 sau mai nou, dacă se poat
 docker compose up --build
 ```
 
-Aplicația se deschide la <http://localhost:8027>. Prima pornire instalează dependențele, iar primul video descarcă modelele de transcriere (pentru română, aproape 2 GB). Ca să le ai dinainte:
+The app opens at <http://localhost:8027>. The first start installs the dependencies, and the first video downloads the transcription models (almost 2 GB for languages other than English). To fetch them ahead of time:
 
 ```bash
 ./start.sh --fetch-models
 ```
 
-## Cum alege clipurile
+## How clips are chosen
 
-1. Transcrie vorbirea și găsește propozițiile complete, ca un clip să nu înceapă sau să se termine la mijloc de idee.
-2. Dă fiecărui fragment cinci note:
+1. The speech is transcribed and split into complete sentences, so a clip does not start or end in the middle of an idea.
+2. Every passage gets five scores:
 
-| Semnal | Ce măsoară |
+| Signal | What it measures |
 |---|---|
-| Cârlig | cât de tare prind primele secunde: întrebări, cifre, afirmații puternice |
-| Cursivitate | dacă începe și se termină clar și are ritm |
-| Valoare | informații concrete, emoție, cuvinte rare față de restul videoului |
-| Energie | voce, râsete, aplauze, mișcare |
-| Audiență | porțiunile cele mai revăzute pe YouTube, când linkul le are |
+| Hook | how strongly the first seconds grab attention: questions, numbers, strong claims |
+| Coherence | whether it starts and ends cleanly and keeps its pace |
+| Value | concrete information, emotion, words that are rare in the rest of the video |
+| Energy | voice, laughter, applause, movement |
+| Audience | the most replayed parts on YouTube, when the link has them |
 
-3. Scade nota clipurilor cu porțiuni moarte la mijloc și a celor cu reclame sau îndemnuri la abonare.
-4. Combină notele după tipul de conținut și după ponderile tale, apoi alege momente care nu se suprapun și nu repetă același subiect.
-5. Așază începutul și sfârșitul în pauza reală din sunet. Când scoate pauzele, ascultă și sunetul, nu doar transcrierea, ca să nu taie vorba cuiva.
+3. Clips with dead stretches in the middle, ads or calls to subscribe lose points.
+4. The scores are combined according to the content type and your weights. Then moments are picked that do not overlap or repeat the same topic.
+5. The start and the end are placed in a real pause in the sound. When removing pauses, the app also listens to the audio, not just the transcript, so nobody is cut off.
 
-Scorul 0-99 compară momentele din același video. Nu este o garanție de vizualizări. Unde nu se vorbește (gaming, sport), alege după energie.
+The 0-99 score compares moments within the same video. It is not a guarantee of views. Where nobody speaks (gaming, sports), clips are chosen by energy.
 
-## Ce poți configura
+## What you can configure
 
-- **Câte clipuri:** automat sau un număr fix, durată minimă și maximă, lungime preferată, scor minim, varietate, intro și final sărite, subiecte căutate și ocolite, cât contează fiecare semnal.
-- **Încadrare:** 9:16, 4:5, 1:1, 16:9; urmărirea feței, doi vorbitori, cameră plus joc, imaginea întreagă cu fundal; benzile negre din sursă se taie singure.
-- **Culoare:** șapte stiluri și reglaje pentru luminozitate, contrast, saturație, temperatură, claritate.
-- **Subtitrări:** 10 stiluri, 11 fonturi, 5 animații, culori, mărime, poziție, spațiere, unul sau două rânduri, cuvinte importante colorate.
-- **Montaj:** pauze și bâlbe scoase, viteză, zoom alternant, stingere la final.
-- **Sunet:** zgomot redus, voce mai clară, volum adus la nivelul ales (rețele sociale, podcast, TV), muzică de fundal, cenzură cu lista ta de cuvinte.
-- **Marcă:** logo, cont, bară de progres, marcaj `#ad`.
-- **Export:** H.264, HEVC sau AV1, calitate, numele fișierelor, subtitrări SRT și textul postării în arhivă.
+- **Clips:** automatic or a fixed number, minimum and maximum length, preferred length, minimum score, variety, skipped intro and ending, topics to look for and to avoid, how much each signal counts.
+- **Frame:** 9:16, 4:5, 1:1, 16:9; face tracking, two speakers, camera plus game, full picture with background; black bars in the source are cropped automatically.
+- **Color:** seven styles, plus brightness, contrast, saturation, temperature and sharpness.
+- **Subtitles:** 10 styles, 11 fonts, 5 animations, colors, size, position, spacing, one or two lines, colored key words.
+- **Cuts:** pauses and filler words removed, speed, alternating zoom, fade out.
+- **Sound:** noise reduction, clearer voice, volume matched to a target (social media, podcast, TV), background music, censoring with your own word list.
+- **Brand:** logo, handle, progress bar, `#ad` label.
+- **Export:** H.264, HEVC or AV1, quality, file names, SRT subtitles and post text in the archive.
 
-Orice combinație se salvează ca rețetă și se poate muta pe alt calculator cu un fișier. După analiză poți corecta fiecare clip: muți capetele, tai video ștergând cuvinte, schimbi textul. Vezi rezultatul imediat, înainte de randare, inclusiv ce ar acoperi butoanele din TikTok, Reels și Shorts.
+Any combination can be saved as a recipe and moved to another computer as a file. After the analysis you can correct every clip: move its edges, cut video by deleting words, change the text. You see the result immediately, before rendering, including what the buttons in TikTok, Reels and Shorts would cover.
 
-## AI (opțional)
+## AI (optional)
 
-Fără AI totul funcționează cu algoritmul local. Cu AI, un model citește transcrierea, alege după sens și scrie titluri mai bune. Se pornește din **Setări**:
+Everything works without AI, using the local algorithm. With AI, a model reads the transcript, chooses by meaning and writes better titles. Turn it on in **Settings**:
 
-- **Claude**, cu cheie introdusă în Setări sau cu autentificarea de pe calculator:
+- **Claude**, with a key entered in Settings or with the sign-in on your computer:
 
   ```bash
   ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
   ```
 
-- **Orice server compatibil OpenAI**, inclusiv local (Ollama, LM Studio).
+- **Any OpenAI-compatible server**, including local ones (Ollama, LM Studio).
 
-Se trimite doar text (transcrierea și titlul videoului), niciodată imaginea sau sunetul.
+Only text is sent (the transcript and the video title), never the picture or the sound.
 
-## YouTube cere autentificare?
+## YouTube asks you to sign in
 
-Uneori YouTube răspunde că vrea să confirme că nu ești robot. În **Setări** alege browserul în care ești conectat la YouTube sau încarcă un fișier `cookies.txt`. Altfel, descarcă videoul și trage-l în aplicație.
+Sometimes YouTube wants confirmation that you are not a robot. In **Settings**, choose the browser you are signed in to YouTube with or upload a `cookies.txt` file. Otherwise, download the video yourself and drop it into the app.
 
-În fiecare zi, în fundal, aplicația aduce ultima versiune yt-dlp, pentru că YouTube se schimbă des. O verifică înainte să o folosească.
+Every day, in the background, the app fetches the latest yt-dlp, because YouTube changes often. It checks the new version before using it.
 
-Folosește doar videouri pentru care ai drepturi sau permisiune.
+Only use videos you have the rights or permission to use.
 
-## Când ceva nu merge
+## Troubleshooting
 
-Aplicația repară singură ce poate și spune pe înțeles ce nu poate:
+The app repairs what it can and says plainly what it cannot:
 
-- **S-a oprit în timpul lucrului** (curent, actualizare, repornire): la pornire continuă de unde a rămas. Dacă același video o oprește de mai multe ori, nu mai insistă și îți spune.
-- **Memorie puțină:** are nevoie de cam 1 GB liber; recomandat 4 GB. Sub atât folosește un model de transcriere mai mic și lucrează pe rând. Dacă nu ajunge nici așa, primești un mesaj, nu o cădere.
-- **Disc plin:** te anunță din timp, iar aplicația pornește și atunci, ca să poți șterge din **Setări, Spațiu pe disc**. Un video de o oră are nevoie de cam 3 GB.
-- **Fișiere stricate:** proiectele, modelele și setările deteriorate se recuperează sau se descarcă din nou.
+- **Stopped while working** (power cut, update, restart): it continues where it left off. If the same video keeps bringing it down, it stops retrying and tells you.
+- **Low memory:** it needs about 1 GB free; 4 GB is recommended. Below that it uses a smaller transcription model and works on one thing at a time. If even that does not fit, you get a message, not a crash.
+- **Full disk:** you are warned in advance, and the app still starts so you can delete videos in **Settings, Storage**. A one-hour video needs about 3 GB.
+- **Damaged files:** damaged projects, models and settings are recovered or downloaded again.
 
-Pentru orice altceva, **Setări, Diagnostic** arată starea și un raport de copiat, fără parole sau chei. Verificarea completă a instalării:
+For anything else, **Settings, Diagnostics** shows a report you can copy, without passwords or keys. To check the whole installation:
 
 ```bash
 ./start.sh --check
 ```
 
-În Docker:
+In Docker:
 
 ```bash
 docker compose exec clipper python -m clipper --check
 ```
 
-## Acces din rețea
+## Network access
 
-Implicit, aplicația răspunde doar pe calculatorul tău. Pentru telefon sau alt calculator setează o parolă:
+By default the app only answers on your own computer. To use it from a phone or another computer, set a password:
 
 ```bash
-CLIPPER_PASSWORD=parola-ta ./start.sh --host 0.0.0.0
+CLIPPER_PASSWORD=your-password ./start.sh --host 0.0.0.0
 ```
 
-| Variabilă | Rol |
+| Variable | Purpose |
 |---|---|
-| `CLIPPER_DATA` | unde se țin proiectele (implicit `./data`) |
-| `CLIPPER_MODELS` | unde se țin modelele |
-| `CLIPPER_PASSWORD` | parola de acces |
+| `CLIPPER_DATA` | where projects are kept (default `./data`) |
+| `CLIPPER_MODELS` | where the models are kept |
+| `CLIPPER_PASSWORD` | the access password |
 
-## Dezvoltare
+## Development
 
 ```bash
 .venv/bin/pip install -e ".[dev]" && .venv/bin/python -m pytest
@@ -127,12 +138,13 @@ CLIPPER_PASSWORD=parola-ta ./start.sh --host 0.0.0.0
 cd web && npm install && npm run build
 ```
 
-Versiunile exacte sunt fixate în `requirements.lock`, ca instalarea să iasă la fel oriunde. Aducerea lor la zi:
+The compiled interface is included in `clipper/static`, so Node is only needed if you change `web/`. Exact versions are pinned in `requirements.lock`, so the installation is the same everywhere. To update them:
 
 ```bash
 uv pip compile pyproject.toml --universal --python-version 3.12 --upgrade --generate-hashes -o requirements.lock
 ```
 
-Interfața compilată este inclusă în `clipper/static`, deci Node e necesar doar dacă modifici `web/`.
-
-[Analiza pieței](docs/analiza-pietei.md) și [licențele componentelor incluse](clipper/assets/LICENTE.md).
+- [Architecture](docs/architecture.md): how the code is organised and how a video moves through it
+- [Changelog](CHANGELOG.md)
+- [Market analysis](docs/market-analysis.md)
+- [Licenses of bundled components](clipper/assets/LICENSES.md)

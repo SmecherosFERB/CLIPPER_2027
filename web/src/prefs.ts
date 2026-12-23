@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from "react";
 
-/** Preferințe ale acestui browser, nu ale serverului: fiecare dispozitiv le are pe ale lui. */
+/** Preferences of this browser, not of the server: every device has its own. */
 export interface Prefs { theme: "auto" | "dark" | "light"; accent: string; motion: "auto" | "off"; cards: "s" | "m" | "l"; sound: boolean; notify: boolean; guides: boolean }
-export const ACCENTS: [string, string][] = [["Apus", "#ff9a4d"], ["Coral", "#ff8a80"], ["Lămâie", "#f2d24b"], ["Mentă", "#5fd9b8"], ["Cer", "#7bbcff"], ["Lavandă", "#bda8ff"]];
+export const ACCENTS: [string, string][] = [["Sunset", "#ff9a4d"], ["Coral", "#ff8a80"], ["Lemon", "#f2d24b"], ["Mint", "#5fd9b8"], ["Sky", "#7bbcff"], ["Lavender", "#bda8ff"]];
 const KEY = "clipper.prefs", BASE: Prefs = { theme: "dark", accent: ACCENTS[0][1], motion: "auto", cards: "m", sound: true, notify: false, guides: false };
 let now: Prefs = BASE;
-try { now = { ...BASE, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") }; } catch { /* valorile de bază */ }
+try { now = { ...BASE, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") }; } catch { /* base values */ }
 const subs = new Set<() => void>(), light = matchMedia("(prefers-color-scheme: light)"), still = matchMedia("(prefers-reduced-motion: reduce)");
 
 function paint() {
@@ -21,14 +21,14 @@ light.addEventListener("change", paint);
 still.addEventListener("change", paint);
 export function setPrefs(v: Partial<Prefs>) {
   now = { ...now, ...v };
-  try { localStorage.setItem(KEY, JSON.stringify(now)); } catch { /* fără spațiu sau navigare privată */ }
+  try { localStorage.setItem(KEY, JSON.stringify(now)); } catch { /* no storage left, or private browsing */ }
   paint();
   subs.forEach((f) => f());
 }
 export const usePrefs = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => now);
 
 let audio: AudioContext | null = null;
-/** Două note scurte, sintetizate: nu e nevoie de niciun fișier. */
+/** Two short synthesised notes: no file needed. */
 export function chime() {
   try {
     audio ??= new AudioContext();
@@ -40,12 +40,12 @@ export function chime() {
       g.gain.setValueAtTime(0, t + at); g.gain.linearRampToValueAtTime(0.14, t + at + 0.015); g.gain.exponentialRampToValueAtTime(0.0008, t + at + 0.7);
       o.connect(g).connect(audio!.destination); o.start(t + at); o.stop(t + at + 0.75);
     });
-  } catch { /* browserul nu permite sunet */ }
+  } catch { /* the browser does not allow sound */ }
 }
 export const canNotify = () => "Notification" in window && window.isSecureContext;
 export function announce(title: string, body: string, hash: string) {
   if (now.sound) chime();
   if (now.notify && canNotify() && Notification.permission === "granted" && document.hidden) {
-    try { const n = new Notification(title, { body, icon: "/icon.svg" }); n.onclick = () => { window.focus(); location.hash = hash; n.close(); }; } catch { /* unele telefoane cer un service worker */ }
+    try { const n = new Notification(title, { body, icon: "/icon.svg" }); n.onclick = () => { window.focus(); location.hash = hash; n.close(); }; } catch { /* some phones require a service worker */ }
   }
 }

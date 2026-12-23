@@ -1,14 +1,14 @@
-# ffmpeg 9 vine din Debian „forky”, dar numai el, cu bibliotecile lui. Restul rămâne pe Debian stabil:
-# Python-ul din forky se blochează la instalare pe unele servere.
+# ffmpeg 9 comes from Debian "forky", on its own, with its libraries. Everything else stays on Debian stable:
+# the Python in forky crashes during installation on some servers.
 FROM debian:forky-slim AS ffmpeg
-# „forky” se schimbă zilnic: dacă azi nu se poate instala, construirea merge mai departe cu ffmpeg din Debian stabil
+# forky changes daily: if it cannot be installed today, the build carries on with ffmpeg from Debian stable
 RUN mkdir -p /opt/ffmpeg/bin /opt/ffmpeg/lib; \
  ( apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends ffmpeg \
  && cp /usr/bin/ffmpeg /usr/bin/ffprobe /opt/ffmpeg/bin/ \
  && ldd /usr/bin/ffmpeg /usr/bin/ffprobe | grep -o '/[^ :]*\.so[^ :]*' | sort -u | xargs -I{} cp -L {} /opt/ffmpeg/lib/ \
  && for b in ffmpeg ffprobe; do \
       printf '#!/bin/sh\nexec /opt/ffmpeg/lib/ld-linux-*.so.* --library-path /opt/ffmpeg/lib /opt/ffmpeg/bin/%s "$@"\n' $b > /opt/ffmpeg/$b; \
-    done && chmod +x /opt/ffmpeg/ffmpeg /opt/ffmpeg/ffprobe ) || echo "ffmpeg 9 nu s-a putut instala"
+    done && chmod +x /opt/ffmpeg/ffmpeg /opt/ffmpeg/ffprobe ) || echo "ffmpeg 9 could not be installed"
 
 FROM debian:trixie-slim
 COPY --from=ffmpeg /opt/ffmpeg /opt/ffmpeg
@@ -17,7 +17,7 @@ RUN echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries \
  && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates fontconfig-config \
  && ln -s /opt/ffmpeg/ffmpeg /opt/ffmpeg/ffprobe /usr/local/bin/ \
  && if ! [ -x /opt/ffmpeg/ffmpeg ] || ! ffmpeg -v error -f lavfi -i testsrc2=d=0.2 -f lavfi -i sine=d=0.2 -c:v libx264 -c:a aac -f mp4 -y /tmp/t.mp4 || ! ffprobe -v error /tmp/t.mp4; then \
-      echo "ffmpeg 9 nu merge aici: folosesc versiunea din Debian stabil"; \
+      echo "ffmpeg 9 does not work here: using the version from Debian stable"; \
       rm -rf /opt/ffmpeg /usr/local/bin/ffmpeg /usr/local/bin/ffprobe; \
       apt-get install -y --no-install-recommends ffmpeg; \
     fi \
@@ -27,13 +27,13 @@ WORKDIR /app
 USER clipper
 RUN python3 -m venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH
-# exact versiunile cu care a fost testată aplicația: ce apare nou pe internet nu strică următoarea construire
+# exactly the versions the app was tested with: new releases cannot break the next build
 COPY requirements.lock ./
 RUN pip install --no-cache-dir --disable-pip-version-check --retries 10 --timeout 60 -r requirements.lock
 COPY clipper ./clipper
-# proba instalării: ce nu merge pe acest procesor se vede acum, nu la primul video
-RUN CLIPPER_DATA=/tmp/proba python -m clipper --check && rm -rf /tmp/proba
-# yt-dlp se actualizează singur: YouTube se schimbă mai des decât imaginea
+# installation check: whatever fails on this processor shows up now, not at the first video
+RUN CLIPPER_DATA=/tmp/check python -m clipper --check && rm -rf /tmp/check
+# yt-dlp updates itself: YouTube changes more often than the image
 ENV CLIPPER_DATA=/data CLIPPER_AUTO_UPDATE=1 PYTHONUNBUFFERED=1
 VOLUME /data
 EXPOSE 8027

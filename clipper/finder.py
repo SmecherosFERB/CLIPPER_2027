@@ -1,9 +1,9 @@
-"""Algoritmul de selecție.
+"""The selection algorithm.
 
-1. Împarte transcrierea în propoziții și generează toate ferestrele care încep și se termină la o propoziție.
-2. Notează fiecare fereastră pe 5 criterii: cârlig, coerență, valoare, energie, audiență.
-3. Alege cele mai bune fără suprapuneri, penalizând clipurile care spun același lucru.
-Fără vorbire (gaming, sport), ferestrele se construiesc în jurul vârfurilor de energie.
+1. Splits the transcript into sentences and generates every window that starts and ends at a sentence.
+2. Scores each window on 5 criteria: hook, coherence, value, energy, audience.
+3. Picks the best ones without overlaps, penalising clips that say the same thing.
+Without speech (gaming, sports), windows are built around energy peaks.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from .models import Find
 from .signals import HOP, rank01
 
 PARTS = ("hook", "flow", "value", "energy", "audience")
-GENRES = {  # ponderi de bază pe tip de conținut
+GENRES = {  # base weights per content type
     "talk": dict(hook=.30, flow=.22, value=.22, energy=.14, audience=.22),
     "tutorial": dict(hook=.24, flow=.26, value=.34, energy=.06, audience=.20),
     "comedy": dict(hook=.18, flow=.18, value=.06, energy=.40, audience=.28),
@@ -33,12 +33,12 @@ GENRES = {  # ponderi de bază pe tip de conținut
 
 @dataclass
 class Sentence:
-    a: int  # primul cuvânt
-    b: int  # după ultimul cuvânt
+    a: int  # first word
+    b: int  # after the last word
     s: float
     e: float
     text: str
-    closed: bool  # se termină cu punctuație sau pauză clară
+    closed: bool  # ends with punctuation or a clear pause
 
 
 @dataclass
@@ -59,11 +59,11 @@ def sentences(words: list[list]) -> list[Sentence]:
     if not words:
         return []
     punct = sum(w[2][-1:] in ".?!…" for w in words) / len(words)
-    gap_end = 0.8 if punct > 0.03 else 0.45  # fără punctuație (subtitrări automate) ne bazăm pe pauze
+    gap_end = 0.8 if punct > 0.03 else 0.45  # without punctuation (automatic captions) we rely on pauses
     out: list[Sentence] = []
 
     def emit(a, b, closed):
-        if b - a > 34 and words[b - 1][1] - words[a][0] > 14:  # prea lungă: rupem la cea mai mare pauză din mijloc
+        if b - a > 34 and words[b - 1][1] - words[a][0] > 14:  # too long: break at the largest pause in the middle
             lo, hi = a + (b - a) // 4, b - (b - a) // 4
             k = max(range(lo, hi), key=lambda x: words[x][0] - words[x - 1][1] + (0.25 if words[x - 1][2][-1:] in ",;:" else 0))
             gap = words[k][0] - words[k - 1][1]
@@ -85,10 +85,10 @@ def sentences(words: list[list]) -> list[Sentence]:
 
 
 def hook_score(text: str) -> tuple[float, list[str]]:
-    """Cât de repede prinde deschiderea. `text` = primele ~4-5 secunde."""
+    """How fast the opening grabs attention. `text` = the first ~4-5 seconds."""
     found = [(w, r) for rx, w, r in lx.HOOKS.values() if rx.search(text)]
     if lx.QUESTION.search(text):
-        found.append((.8 if len(set(lx.tokens(text))) >= 3 else .5, "question"))  # „Ce mai faci?” nu e un cârlig
+        found.append((.8 if len(set(lx.tokens(text))) >= 3 else .5, "question"))  # "How are you?" is not a hook
     if lx.NUMBER.search(text):
         found.append((.45, "number"))
     found.sort(reverse=True)
@@ -125,7 +125,7 @@ def _cos(a: Counter, b: Counter, idf: dict) -> float:
 
 @functools.lru_cache(maxsize=50_000)
 def _stem(w: str) -> str:
-    """Rădăcina aproximativă, fără diacritice: „masina” scris de om găsește „mașinile” din transcriere."""
+    """Approximate stem, without diacritics: a typed "masina" finds "mașinile" in the transcript."""
     w = "".join(ch for ch in unicodedata.normalize("NFD", w) if not unicodedata.combining(ch))
     return w if len(w) < 5 else w[:max(4, len(w) - 2)]
 
@@ -150,10 +150,10 @@ class Finder:
         self.lo = max(0.0, find.range_start)
         self.hi = min(duration, find.range_end) if find.range_end > find.range_start else duration
         lo, hi = max(self.lo, find.skip_start), min(self.hi, duration - find.skip_end)
-        if hi - lo >= max(find.min_len, .3 * (self.hi - self.lo)):  # la un video scurt nu sărim tot conținutul
+        if hi - lo >= max(find.min_len, .3 * (self.hi - self.lo)):  # on a short video we do not skip all of the content
             self.lo, self.hi = lo, hi
 
-    # -- generare ------------------------------------------------------------
+    # -- generation -------------------------------------------------------------
 
     def candidates(self) -> list[Cand]:
         c = self._speech() if self.talk else []
@@ -173,7 +173,7 @@ class Finder:
                 d = S[j].e - s.s
                 if d > f.max_len or S[j].e > self.hi:
                     break
-                if j > i and S[j].s - S[j - 1].e > 12:  # o pauză lungă înseamnă altă secvență
+                if j > i and S[j].s - S[j - 1].e > 12:  # a long pause means another sequence
                     break
                 if d >= f.min_len:
                     out.append(Cand(s.s, S[j].e, i=i, j=j))
@@ -193,7 +193,7 @@ class Finder:
             if used[k] or not self.lo <= t <= self.hi:
                 continue
             used[max(0, k - int(4 / HOP)): k + int(4 / HOP)] = True
-            for frac in (.45, .62):  # vârful cade după mijloc: e nevoie de context înainte
+            for frac in (.45, .62):  # the peak falls after the middle: context is needed before it
                 s = min(max(self.lo, t - target * frac), max(self.lo, self.hi - target))
                 e = min(self.hi, s + target)
                 s, e = self._snap(s, e, t)
@@ -202,7 +202,7 @@ class Finder:
         return out
 
     def _snap(self, s: float, e: float, peak: float) -> tuple[float, float]:
-        """Mută capetele pe o tăietură de cadru apropiată, fără să iasă din limite sau să taie un cuvânt."""
+        """Moves the edges to a nearby frame cut, without leaving the limits or cutting a word."""
         for c in self.cuts:
             if abs(c - s) < 2 and c < peak - 1 and self.find.min_len <= e - c <= self.find.max_len:
                 s = c + .04
@@ -226,10 +226,10 @@ class Finder:
             t += max(1, size / 2)
         return out
 
-    # -- notare --------------------------------------------------------------
+    # -- scoring ------------------------------------------------------------------
 
     def _interest(self, idf: dict) -> np.ndarray:
-        """Cât ține atenția fiecare propoziție: ce spune, cât de repede și cu câtă energie. Percentile în videoul ei."""
+        """How well each sentence holds attention: what it says, how fast and with how much energy. Percentiles within its video."""
         S = self.sents
         cum = np.concatenate([[0], np.cumsum(self.energy)])
         dur = np.array([max(.3, s.e - s.s) for s in S])
@@ -240,7 +240,7 @@ class Finder:
         return .35 * rank01(info) + .25 * rank01(loud) + .2 * rank01(pace) + .2 * rank01(hook)
 
     def _hold(self, c: Cand, cum_i: np.ndarray, cum_t: np.ndarray) -> float:
-        """Cel mai slab sfert de clip: acolo pleacă oamenii, oricât de bun ar fi restul. Pauzele lungi contează ca slăbiciune."""
+        """The weakest quarter of the clip: that is where people leave, however good the rest is. Long pauses count as weakness."""
         S, cuts = self.sents, [c.start + (c.end - c.start) * k / 4 for k in range(5)]
         worst = 1.0
         a = c.i
@@ -276,7 +276,7 @@ class Finder:
             total = len(PARTS)
         q = {_stem(t) for t in lx.tokens(self.find.query)}
 
-        # densitatea de informație, ca percentile între ferestre
+        # information density, as percentiles between windows
         dens = np.zeros(len(cands), np.float32)
         for n, c in enumerate(cands):
             if c.i < 0:
@@ -338,7 +338,7 @@ class Finder:
                     c.reasons.insert(0, "replayed")
             raw = sum(w[k] * p.get(k, 0) for k in PARTS) / total
             raw *= self._length_fit(dur)
-            raw *= .92 + .16 * float(hold[n])  # fără porțiuni moarte în mijloc
+            raw *= .92 + .16 * float(hold[n])  # no dead stretches in the middle
             if hold[n] > .85:
                 c.reasons.append("steady")
             promo = len(lx.PROMO.findall(text)) if c.i >= 0 else 0
@@ -388,13 +388,13 @@ class Finder:
             s += .12
             why.append("payoff")
         if last.text.rstrip().endswith("?"):
-            s -= .12  # se termină cu o întrebare fără răspuns
+            s -= .12  # ends with an unanswered question
         if self.react is not None:
             k = int(last.e / HOP)
             if len(self.react[k:k + 5]) and float(self.react[k:k + 5].max()) > .25:
                 s += .1
                 why.append("punchline")
-        # schimbarea subiectului la margini e bună, în interior e rea
+        # a change of topic is good at the edges, bad inside
         n = c.j - c.i + 1
         if n >= 4:
             mid = c.i + n // 2
@@ -408,7 +408,7 @@ class Finder:
         return min(1, max(0, s)), why
 
     def _length_fit(self, d: float) -> float:
-        """Preferință blândă pentru 25-50 s (mediana clipurilor virale), în limitele alese de utilizator."""
+        """Mild preference for 25-50 s (the median of viral clips), within the limits chosen by the user."""
         a, b = self.find.min_len, self.find.max_len
         if self.find.prefer != "auto" and b > a:
             x = min(1, max(0, (d - a) / (b - a)))
@@ -430,7 +430,7 @@ class Finder:
         cov = sum(1 for t in q if t in have or len(t) >= 4 and any(len(h) >= 4 and (h.startswith(t) or t.startswith(h)) for h in have)) / len(q)
         return cov
 
-    # -- selecție ------------------------------------------------------------
+    # -- selection -----------------------------------------------------------------
 
     def select(self, cands: list[Cand]) -> list[Cand]:
         f = self.find
@@ -457,7 +457,7 @@ class Finder:
         return sorted(chosen, key=lambda c: -c.score)
 
     def _fill(self, chosen: list[Cand], pool: list[Cand], limit: int) -> list[Cand]:
-        """Ai cerut un număr fix și nu a ieșit: un clip pus la mijloc poate bloca două. Îl schimbăm dacă astfel încap mai multe."""
+        """A fixed number was requested and not reached: one clip in the middle can block two. Swap it if more fit that way."""
         def grow(kept: list[Cand]) -> list[Cand]:
             out = list(kept)
             for c in pool:
@@ -475,7 +475,7 @@ class Finder:
         return chosen
 
     def _repeats(self, top: Cand):
-        """Spune dacă un candidat reia cuvânt cu cuvânt mult din `top` (teaser la început, reluări)."""
+        """Tells whether a candidate repeats much of `top` word for word (teaser at the start, repeats)."""
         import bisect
         if self._grams is None:
             w = [re.sub(r"\W", "", x[2].lower()) for x in self.words]
@@ -503,7 +503,7 @@ class Finder:
         return self.find.spread * (.22 * sim + .05 * near)
 
     def pad(self, start: float, end: float) -> tuple[float, float]:
-        """Puțin aer la capete, fără să prindem cuvinte vecine; păstrează râsul/aplauzele de la final."""
+        """A little air at the edges without catching neighbouring words; keeps the laughter/applause at the end."""
         import bisect
         W = self.words
         a = bisect.bisect_left(self._starts, start - .01)
@@ -521,7 +521,7 @@ class Finder:
         return round(s, 3), round(e, 3)
 
     def settle(self, wav, s: float, e: float, words) -> tuple[float, float]:
-        """Așază capetele în pauza reală dintre cuvinte, cel mult până la mijlocul cuvintelor vecine."""
+        """Places the edges in the real pause between words, at most up to the middle of the neighbouring words."""
         import bisect
         from .signals import quiet_point
         if not words:
@@ -535,7 +535,7 @@ class Finder:
         return s, e
 
     def curve(self, cands: list[Cand], points: int = 400) -> list[float]:
-        """Curba de potențial pentru interfață: cât de bun e cel mai bun clip care trece prin fiecare moment."""
+        """Potential curve for the interface: how good is the best clip passing through each moment."""
         n = min(points, max(20, int(self.duration)))
         y = np.zeros(n)
         step = self.duration / n
@@ -553,7 +553,7 @@ class Finder:
 
 
 def calibrate(raw: float) -> int:
-    """0..1 -> 0..99. Media videourilor cade spre 55-65, vârfurile spre 85-95."""
+    """0..1 -> 0..99. The average of videos falls around 55-65, the peaks around 85-95."""
     return int(round(99 / (1 + math.exp(-7.0 * (raw - .52)))))
 
 
@@ -573,16 +573,16 @@ def gap(a: Cand, b: Cand) -> float:
     return max(0.0, max(a.start, b.start) - min(a.end, b.end))
 
 
-# -- texte pentru publicare, fără AI -----------------------------------------
+# -- publishing texts, without AI ----------------------------------------------
 
 
 def make_title(words: list[list], limit: int = 9) -> str:
-    """Cea mai „cârlig” propoziție din primele 3, scurtată la lungimea unui titlu."""
+    """The strongest hook among the first 3 sentences, shortened to the length of a title."""
     whole = re.compile(r"[.?!][\"'”’)]*$")
     texts: list[str] = []
     for x in sentences(words)[:4]:
         if texts and not whole.search(texts[-1]) and len(texts[-1].split()) < 6:
-            texts[-1] += " " + x.text  # frază ruptă de o pauză
+            texts[-1] += " " + x.text  # sentence broken by a pause
         else:
             texts.append(x.text)
     if not texts:

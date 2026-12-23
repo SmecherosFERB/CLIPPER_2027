@@ -1,4 +1,4 @@
-"""Învelișuri subțiri peste ffmpeg/ffprobe."""
+"""Thin wrappers around ffmpeg/ffprobe."""
 from __future__ import annotations
 
 import functools
@@ -28,12 +28,12 @@ class Cancelled(Exception):
     pass
 
 
-# Homebrew ține varianta completă separat, fără să o pună în PATH; cea simplă nu are biblioteca de subtitrări
+# Homebrew keeps the full build separate, outside PATH; the plain one lacks the subtitle library
 _FULL_FFMPEG = ("/opt/homebrew/opt/ffmpeg-full/bin", "/usr/local/opt/ffmpeg-full/bin", "/home/linuxbrew/.linuxbrew/opt/ffmpeg-full/bin")
 
 
 def require_ffmpeg() -> None:
-    """Un ffmpeg care chiar poate randa. Altfel eroarea ar apărea abia la primul clip, de neînțeles."""
+    """An ffmpeg that can actually render. Otherwise the error would only show up at the first clip, impossible to understand."""
     lacks = _lacks()
     if lacks:
         before = os.environ.get("PATH", "")
@@ -44,20 +44,20 @@ def require_ffmpeg() -> None:
                     return
                 os.environ["PATH"] = before
         how = ("brew install ffmpeg-full" if sys.platform == "darwin" else "winget install Gyan.FFmpeg" if sys.platform == "win32"
-               else "sudo apt install ffmpeg (pe Fedora: varianta din RPM Fusion)")
-        raise MediaError(f"{lacks} Instalează: {how}, apoi pornește din nou aplicația.")
+               else "sudo apt install ffmpeg (on Fedora: the RPM Fusion build)")
+        raise MediaError(f"{lacks} Install it: {how}, then start the app again.")
 
 
 def _lacks() -> str:
     missing = [x for x in ("ffmpeg", "ffprobe") if not shutil.which(x)]
     if missing:
-        return f"Lipsește {' și '.join(missing)}."
+        return f"{' and '.join(missing)} not found."
     try:
         has = lambda kind, name: re.search(rb"^\s*\S+\s+" + name + rb"\s", quick(["ffmpeg", "-hide_banner", f"-{kind}"]).stdout, re.M)
-        parts = [what for kind, name, what in (("filters", b"ass", "subtitrări (libass)"), ("encoders", b"libx264", "video H.264 (libx264)")) if not has(kind, name)]
+        parts = [what for kind, name, what in (("filters", b"ass", "subtitles (libass)"), ("encoders", b"libx264", "H.264 video (libx264)")) if not has(kind, name)]
     except (OSError, MediaError) as e:
-        return f"ffmpeg nu pornește: {e}."
-    return f"Varianta de ffmpeg instalată nu are {' și '.join(parts)}." if parts else ""
+        return f"ffmpeg does not start: {e}."
+    return f"The installed ffmpeg build lacks {' and '.join(parts)}." if parts else ""
 
 
 @functools.lru_cache(maxsize=1)
@@ -67,7 +67,7 @@ def ffmpeg_version() -> str:
 
 
 def run(args: list[str], cancel: threading.Event | None = None, idle: float = 300) -> None:
-    """ffmpeg spre un fișier. Se oprește la cerere sau dacă fișierul nu mai crește `idle` secunde."""
+    """ffmpeg to a file. Stops on request or if the file has not grown for `idle` seconds."""
     out = Path(args[-1])
     p = subprocess.Popen(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", *map(str, args)],
                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -92,17 +92,17 @@ def run(args: list[str], cancel: threading.Event | None = None, idle: float = 30
 
 
 def quick(args: list[str], seconds: float = 60) -> subprocess.CompletedProcess:
-    """O comandă scurtă, cu limită de timp: un fișier stricat nu blochează aplicația."""
+    """A short command with a time limit: a damaged file does not block the app."""
     try:
         return subprocess.run(args, capture_output=True, timeout=seconds)
     except subprocess.TimeoutExpired:
-        log.warning("prea lent, renunț: %s", " ".join(map(str, args))[:300])
+        log.warning("too slow, giving up: %s", " ".join(map(str, args))[:300])
         return subprocess.CompletedProcess(args, 124, b"", b"")
 
 
 def last_line(err: bytes) -> str:
     lines = [x for x in err.decode("utf-8", "replace").strip().splitlines() if x.strip()]
-    return " / ".join(lines[-2:])[-400:] or "ffmpeg s-a oprit fără mesaj."
+    return " / ".join(lines[-2:])[-400:] or "ffmpeg stopped without a message."
 
 
 def _ratio(v: str) -> float:
@@ -114,8 +114,8 @@ def _ratio(v: str) -> float:
 
 
 def steady_fps(avg: float, base: float) -> float:
-    """Cadre variabile (telefoane, capturi de ecran): media e mai mică decât ritmul real, iar clipul ar sacada."""
-    if avg and base and avg < .9 * base and abs(avg - base / 2) > .02 * base:  # exact jumătate = întrețesut, media e bună
+    """Variable frame rate (phones, screen recordings): the average is below the real rate, and the clip would stutter."""
+    if avg and base and avg < .9 * base and abs(avg - base / 2) > .02 * base:  # exactly half = interlaced, the average is right
         return base if base <= 60 else max(avg, 30.0)
     return avg or base or 30.0
 
@@ -124,13 +124,13 @@ def probe(path: Path) -> dict:
     r = quick(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)], 120)
     if r.returncode:
         log.info("ffprobe: %s", last_line(r.stderr))
-        raise MediaError("Fișierul nu poate fi citit ca video. Poate fi incomplet sau deteriorat.")
+        raise MediaError("The file cannot be read as video. It may be incomplete or damaged.")
     try:
         d = json.loads(r.stdout)
         return _read_probe(d)
     except (ValueError, KeyError, TypeError, AttributeError) as e:
-        log.warning("ffprobe a răspuns neașteptat pentru %s: %r", path.name, e)
-        raise MediaError("Fișierul nu poate fi citit ca video. Poate fi incomplet sau deteriorat.") from None
+        log.warning("unexpected ffprobe answer for %s: %r", path.name, e)
+        raise MediaError("The file cannot be read as video. It may be incomplete or damaged.") from None
 
 
 def _read_probe(d: dict) -> dict:
@@ -138,10 +138,10 @@ def _read_probe(d: dict) -> dict:
                 and not s.get("disposition", {}).get("attached_pic")), None)
     aud = next((s for s in d.get("streams", []) if s.get("codec_type") == "audio"), None)
     if not vid:
-        raise MediaError("Fișierul nu conține imagine video.")
+        raise MediaError("The file contains no video picture.")
     w, h = int(vid["width"]), int(vid["height"])
     if w < 2 or h < 2:
-        raise MediaError("Fișierul nu conține imagine video.")
+        raise MediaError("The file contains no video picture.")
     sar = _ratio((vid.get("sample_aspect_ratio") or "1:1").replace(":", "/")) or 1.0
     rot = next((abs(int(float(x.get("rotation", 0)))) for x in vid.get("side_data_list", []) if "rotation" in x), 0)
     w = int(round(w * sar / 2) * 2)
@@ -150,7 +150,7 @@ def _read_probe(d: dict) -> dict:
     fps = steady_fps(_ratio(vid.get("avg_frame_rate", "")), _ratio(vid.get("r_frame_rate", "")))
     dur = float(d.get("format", {}).get("duration") or vid.get("duration") or 0)
     if not 0 < dur < 1e6:
-        raise MediaError("Nu pot afla durata videoului.")
+        raise MediaError("Cannot determine the length of the video.")
     return dict(width=w, height=h, fps=min(fps, 120.0), duration=dur, vcodec=vid.get("codec_name", ""),
                 pix=vid.get("pix_fmt", ""), acodec=aud.get("codec_name", "") if aud else "", has_audio=bool(aud),
                 hdr=vid.get("color_transfer") in ("smpte2084", "arib-std-b67") and has_filter("zscale"))
@@ -169,7 +169,7 @@ def browser_ok(info: dict, path: Path) -> bool:
 
 
 def make_preview(src: Path, dst: Path, cancel=None) -> None:
-    tmp = dst.with_name(f"preview.{os.getpid()}.part.mp4")  # un ffmpeg rămas de la o oprire bruscă nu scrie peste al nostru
+    tmp = dst.with_name(f"preview.{os.getpid()}.part.mp4")  # an ffmpeg left from a sudden stop must not write over ours
     run(["-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=-2:'trunc(min(540,ih)/2)*2'", "-c:v", "libx264",
          "-preset", "ultrafast", "-crf", "27", "-g", "48", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
          "-ac", "2", "-movflags", "+faststart", tmp], cancel)
@@ -183,7 +183,7 @@ def extract_wav(src: Path, dst: Path, cancel=None) -> None:
 
 
 def wav_ok(path: Path) -> bool:
-    """Există, se deschide și are ceva în el."""
+    """It exists, opens and has something in it."""
     import wave
     try:
         with wave.open(str(path)) as w:
@@ -193,7 +193,7 @@ def wav_ok(path: Path) -> bool:
 
 
 def read_wav(path: Path, start: float = 0, end: float | None = None) -> np.ndarray:
-    """PCM 16k mono direct din fișier, fără să încărcăm ore întregi în memorie."""
+    """PCM 16k mono straight from the file, without loading hours of audio into memory."""
     import wave
     with wave.open(str(path)) as w:
         sr, n = w.getframerate(), w.getnframes()
@@ -205,14 +205,14 @@ def read_wav(path: Path, start: float = 0, end: float | None = None) -> np.ndarr
 
 def thumbnail(src: Path, t: float, dst: Path, width: int = 480) -> None:
     run([*seek_opts(Path(src)), "-ss", f"{max(0, t):.3f}", "-i", src, "-frames:v", "1", "-vf", f"scale={width}:-2", "-q:v", "4", dst], idle=60)
-    if not Path(dst).exists():  # după ultimul cadru ffmpeg termină „cu bine”, dar fără imagine
-        raise MediaError("Nu există imagine la acest moment.")
+    if not Path(dst).exists():  # past the last frame ffmpeg finishes "successfully", but without a picture
+        raise MediaError("There is no picture at this moment.")
 
 
 @functools.lru_cache(maxsize=256)
 def seek_opts(src: Path) -> tuple[str, ...]:
-    """Opțiuni puse înainte de -ss. H.264 4:4:4 făcut cu x264 vechi se decodează greșit după un salt dacă
-    ffmpeg nu vede versiunea codorului, scrisă o singură dată, la începutul fișierului."""
+    """Options placed before -ss. H.264 4:4:4 made with an old x264 decodes wrongly after a seek if
+    ffmpeg does not see the encoder version, written only once, at the start of the file."""
     r = quick(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,pix_fmt", "-of", "csv=p=0", str(src)])
     if not r.stdout.startswith(b"h264,yuv444"):
         return ()
@@ -222,7 +222,7 @@ def seek_opts(src: Path) -> tuple[str, ...]:
 
 
 def picture_box(src: Path, duration: float) -> list[float]:
-    """Unde e imaginea, dacă sursa are benzi negre: [x, y, lățime, înălțime] ca fracții din cadru."""
+    """Where the picture is, if the source has black bars: [x, y, width, height] as fractions of the frame."""
     import cv2
     peak = None
     for k in range(12):
@@ -241,7 +241,7 @@ def picture_box(src: Path, duration: float) -> list[float]:
         if not len(lit):
             return full
         a, b = int(lit[0]), n - 1 - int(lit[-1])
-        # benzile reale sunt simetrice; altfel e doar o scenă întunecată la margine
+        # real bars are symmetrical; otherwise it is just a scene with a dark edge
         if min(a, b) < .012 * n or abs(a - b) > .03 * n or a + b > .7 * n:
             out.append((0.0, 1.0))
         else:
@@ -250,7 +250,7 @@ def picture_box(src: Path, duration: float) -> list[float]:
     return [round(v, 4) for v in (x, y, w, h)]
 
 
-# calitatea (mică, echilibrată, mare) pe scara fiecărui encoder
+# quality (small, balanced, large) on each encoder's own scale
 _SOFT = {
     "h264": (["-c:v", "libx264", "-preset", "veryfast"], "-crf", (25, 20, 16)),
     "hevc": (["-c:v", "libx265", "-preset", "veryfast", "-x265-params", "log-level=error", "-tag:v", "hvc1"], "-crf", (28, 23, 19)),
@@ -260,7 +260,7 @@ _SOFT = {
 
 def _enc(name: str, codec: str = "h264", quality: str = "balanced") -> list[str]:
     q = ("small", "balanced", "high").index(quality)
-    tag = ["-tag:v", "hvc1"] if codec == "hevc" else []  # fără el, iPhone nu recunoaște fișierul
+    tag = ["-tag:v", "hvc1"] if codec == "hevc" else []  # without it the iPhone does not recognise the file
     if name == "nvenc":
         return ["-c:v", f"{codec}_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", str((27, 21, 17)[q] + (8 if codec == "av1" else 0)), "-b:v", "0", *tag]
     if name == "videotoolbox":
@@ -289,5 +289,5 @@ def encoder_args(choice: str = "auto", codec: str = "h264", quality: str = "bala
         if encoder_works(name, codec):
             return name, _enc(name, codec, quality)
     if codec != "h264" and not encoder_works("x264", codec):
-        raise MediaError(f"Versiunea ta de ffmpeg nu știe să scrie {codec.upper()}. Alege H.264 la Export.")
+        raise MediaError(f"Your ffmpeg version cannot write {codec.upper()}. Choose H.264 under Export.")
     return "x264", _enc("x264", codec, quality)

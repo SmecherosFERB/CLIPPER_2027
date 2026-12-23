@@ -6,7 +6,7 @@ import type { Preview, Recipe } from "./types";
 export const RATIO: Record<string, number> = { "9:16": 9 / 16, "4:5": 4 / 5, "1:1": 1, "16:9": 16 / 9 };
 type Group = Preview["groups"][number];
 
-/** Aceeași formulă ca la randare (YUV BT.709), scrisă ca matrice RGB pentru filtrul din browser. */
+/** Same formula as the renderer (YUV BT.709), written as an RGB matrix for the browser filter. */
 export function lookMatrix(k: Recipe["look"]): string | null {
   const { brightness: b, contrast: c, saturation: s, warmth } = k;
   if (b === 0 && c === 1 && s === 1 && warmth === 0) return null;
@@ -17,11 +17,11 @@ const Grade = ({ id, m }: { id: string; m: string | null }) => m && (
   <svg className="defs" aria-hidden><filter id={id} colorInterpolationFilters="sRGB" x="0" y="0" width="1" height="1"><feColorMatrix values={m} /></filter></svg>
 );
 
-/** Straturile de text, cu aceleași proporții ca la randare. `t` e timpul din clipul final. */
+/** Text layers with the same proportions as the render. `t` is the time in the final clip. */
 export function Overlay({ r, title, groups, t, length, W, H, logo }: {
   r: Recipe; title: string; groups: Group[]; t: number; length: number; W: number; H: number; logo?: string;
 }) {
-  const { boot } = useStore(), line = (f: string) => boot.fonts.find((x) => x.name === f)?.line ?? 1.5; // înălțimea rândului ca la randare
+  const { boot } = useStore(), line = (f: string) => boot.fonts.find((x) => x.name === f)?.line ?? 1.5; // line height as in the render
   const u = Math.min(H, (W * 16) / 9) / 100;
   const c = r.captions;
   const gi = groups.findIndex((g, i) => {
@@ -81,7 +81,7 @@ function useSize() {
   return [ref, size] as const;
 }
 
-const DEMO = "Nimeni nu îți spune asta, dar primele trei secunde decid totul. Dacă nu prinzi omul repede, a trecut mai departe.".split(" ");
+const DEMO = "Nobody tells you this, but the first three seconds decide everything. If you do not hook people fast, they have already moved on.".split(" ");
 
 function demoGroups(r: Recipe): Group[] {
   const n = r.captions.animation === "word" ? 1 : r.captions.max_words;
@@ -101,8 +101,8 @@ function demoGroups(r: Recipe): Group[] {
   return out;
 }
 
-/** Previzualizarea stilului pe un cadru demonstrativ, înainte să existe un video. */
-/** Ce acoperă TikTok, Reels și Shorts peste un clip vertical: butoanele din dreapta, numele și descrierea de jos. Poziții aproximative. */
+/** Style preview on a demo frame, before any video exists. */
+/** What TikTok, Reels and Shorts cover on a vertical clip: the buttons on the right, the name and description at the bottom. Approximate positions. */
 const Guide = () => (
   <svg className="guide" viewBox="0 0 90 160" aria-hidden>
     <rect x="0" y="128" width="90" height="32" className="g-zone" /><rect x="74" y="72" width="16" height="56" className="g-zone" /><rect x="0" y="0" width="90" height="11" className="g-zone" />
@@ -114,10 +114,10 @@ const Guide = () => (
 export function GuideButton({ r }: { r: Recipe }) {
   const { guides } = usePrefs();
   if (r.frame.aspect !== "9:16") return null;
-  return <button type="button" className="chip small" aria-pressed={guides} title="Butoanele și textele pe care TikTok, Reels și Shorts le pun peste video" onClick={() => setPrefs({ guides: !guides })}><Icon n="phone" />Ca în aplicații</button>;
+  return <button type="button" className="chip small" aria-pressed={guides} title="The buttons and text that TikTok, Reels and Shorts place over the video" onClick={() => setPrefs({ guides: !guides })}><Icon n="phone" />As in the apps</button>;
 }
 
-/** Previzualizarea de lângă setări. Pe telefon, când ieși din dreptul ei, rămâne mică în colț, ca să vezi ce schimbi. */
+/** The preview beside the settings. On phones it stays small in the corner once you scroll past it, so you can see what you change. */
 export function LookSide({ r, poster, logo }: { r: Recipe; poster?: string; logo?: string }) {
   const box = useRef<HTMLElement>(null);
   const [away, setAway] = useState(false);
@@ -131,7 +131,7 @@ export function LookSide({ r, poster, logo }: { r: Recipe; poster?: string; logo
     <aside ref={box} className={`look-side a${r.frame.aspect.replace(":", "")}`}>
       <StylePreview r={r} poster={poster} logo={logo} />
       <GuideButton r={r} />
-      {away && <button type="button" className="pip" aria-label="Înapoi la previzualizare" onClick={() => box.current!.scrollIntoView({ block: "center", behavior: "smooth" })}><StylePreview r={r} poster={poster} logo={logo} /></button>}
+      {away && <button type="button" className="pip" aria-label="Back to the preview" onClick={() => box.current!.scrollIntoView({ block: "center", behavior: "smooth" })}><StylePreview r={r} poster={poster} logo={logo} /></button>}
     </aside>
   );
 }
@@ -162,7 +162,7 @@ export function StylePreview({ r, poster, logo }: { r: Recipe; poster?: string; 
         {fit ? <div className="scene"><Person /></div> : split ? <><div><Person /></div><div><Person alt /></div></>
           : stack ? <><div><Person /></div><div className="game" /></> : <Person />}
       </div>
-      {w > 0 && <Overlay r={r} title="Greșeala pe care o fac toți la început" groups={r.captions.smart && (split || stack) ? groups.map((g) => ({ ...g, y: split ? 0.5 : r.frame.cam_share })) : groups} t={t} length={length} W={w} H={h} logo={logo} />}
+      {w > 0 && <Overlay r={r} title="The mistake everyone makes at the start" groups={r.captions.smart && (split || stack) ? groups.map((g) => ({ ...g, y: split ? 0.5 : r.frame.cam_share })) : groups} t={t} length={length} W={w} H={h} logo={logo} />}
       {guides && r.frame.aspect === "9:16" && <Guide />}
     </div>
   );
@@ -178,9 +178,9 @@ export const Person = ({ alt, id, matrix }: { alt?: boolean; id?: string; matrix
   </svg>
 );
 
-/** O rețetă întreagă, în miniatură: format, încadrare, titlu și stilul textului. */
+/** A whole recipe in miniature: format, framing, title and text style. */
 export function Mini({ r }: { r: Recipe }) {
-  const c = r.captions, f = r.frame, word = c.uppercase ? "AȘA" : "Așa", next = c.uppercase ? "ARATĂ" : "arată";
+  const c = r.captions, f = r.frame, word = c.uppercase ? "LIKE" : "Like", next = c.uppercase ? "THIS" : "this";
   const two = f.layout === "split" || f.layout === "stack", wide = f.aspect === "16:9";
   return (
     <span className="mini-frame" style={{ aspectRatio: RATIO[f.aspect], width: wide ? "100%" : undefined }} aria-hidden>
@@ -206,7 +206,7 @@ const at = (p: number[][], t: number) => {
 
 export interface PlayerApi { seek: (src: number) => void; toggle: () => void }
 
-/** Redă direct din sursă, cu decupajul, tăieturile și textul clipului, fără randare. */
+/** Plays straight from the source with the clip's crop, cuts and text, without rendering. */
 export function LivePlayer({ src, start, end, plan, r, title, logo, onTime, api }: {
   src: string; start: number; end: number; plan: Preview | null; r: Recipe; title: string; logo?: string;
   onTime?: (srcTime: number, playing: boolean) => void; api?: React.RefObject<PlayerApi | null>;
@@ -299,11 +299,11 @@ export function LivePlayer({ src, start, end, plan, r, title, logo, onTime, api 
       {w > 0 && plan && <Overlay r={r} title={title} groups={plan.groups} t={out} length={plan.length} W={w} H={h} logo={logo} />}
       {guides && r.frame.aspect === "9:16" && <Guide />}
       <video ref={video} src={src} playsInline preload="auto" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onError={() => setBad(true)} />
-      <button type="button" className={`playpad ${playing ? "on" : ""}`} onClick={toggle} aria-label={playing ? "Pauză" : "Redă"}>
+      <button type="button" className={`playpad ${playing ? "on" : ""}`} onClick={toggle} aria-label={playing ? "Pause" : "Play"}>
         {!playing && <span><svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor" /></svg></span>}
       </button>
-      {!plan && <div className="stage-note">Calculez cadrajul</div>}
-      {bad && <div className="stage-note">Browserul nu poate reda încă sursa. Se pregătește o copie compatibilă.</div>}
+      {!plan && <div className="stage-note">Working out the framing</div>}
+      {bad && <div className="stage-note">The browser cannot play the source yet. A compatible copy is being prepared.</div>}
     </div>
   );
 }

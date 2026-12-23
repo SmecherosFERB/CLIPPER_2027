@@ -1,4 +1,4 @@
-"""Subtitrări animate (ASS, desenate de libass) + export SRT."""
+"""Animated subtitles (ASS, drawn by libass) + SRT export."""
 from __future__ import annotations
 
 import re
@@ -6,8 +6,8 @@ import re
 from . import lexicon as lx
 from .models import Brand, Captions, HookTitle
 
-# nume -> (fișier, înălțimea folosită de libass raportată la em). Împărțind la ea, „mărimea” înseamnă
-# același lucru pentru orice font și coincide cu font-size din previzualizarea CSS.
+# name -> (file, the height libass uses relative to the em). Dividing by it makes "size" mean
+# the same thing for every font and match font-size in the CSS preview.
 FONT_INFO = {
     "Montserrat ExtraBold": ("Montserrat-800.ttf", 1.5620),
     "Poppins ExtraBold": ("Poppins-800.ttf", 1.7620),
@@ -22,7 +22,7 @@ FONT_INFO = {
     "Inter": ("Inter-700.ttf", 1.4302),
 }
 FONTS = list(FONT_INFO)
-_BOLD = {"Oswald", "Inter"}  # fișiere cu greutatea 700 sub numele de bază
+_BOLD = {"Oswald", "Inter"}  # files with weight 700 under the base name
 
 
 def ass_size(font: str, em_px: float) -> float:
@@ -54,7 +54,7 @@ def shown(word: str, st: Captions, censor: bool) -> str:
 
 
 def groups(words: list[dict], max_words: int, max_chars: int) -> list[list[dict]]:
-    """Rupe la pauze, la final de propoziție și când rândul s-ar umple."""
+    """Breaks at pauses, at the end of a sentence and when the line would fill up."""
     out: list[list[dict]] = []
     cur: list[dict] = []
     for i, w in enumerate(words):
@@ -67,7 +67,7 @@ def groups(words: list[dict], max_words: int, max_chars: int) -> list[list[dict]
         cur.append(w)
     if cur:
         out.append(cur)
-    # un cuvânt rămas singur la final arată stângaci: îl lipim de grupul dinainte dacă încape
+    # a single word left at the end looks clumsy: join it to the previous group if it fits
     for i in range(len(out) - 1, 0, -1):
         a, b = out[i - 1], out[i]
         if (len(b) == 1 and max_words >= 3 and len(a) <= max_words and len(a) > 1 and b[0]["s"] - a[-1]["e"] < .35
@@ -84,9 +84,9 @@ def keyword(w: str) -> bool:
 
 def build_ass(words: list[dict], dur: float, W: int, H: int, st: Captions, hook: HookTitle, title: str,
               brand: Brand, censor: bool, seams: list[tuple[float, float, float]] = ()) -> str:
-    unit = min(H, W * 16 / 9) / 100  # mărimile rămân egale vizual pe orice format
-    fs = st.size * unit  # mărimea em, în pixeli
-    k = unit / 19.2  # 1.0 la 1080x1920
+    unit = min(H, W * 16 / 9) / 100  # sizes stay visually equal in any format
+    fs = st.size * unit  # em size, in pixels
+    k = unit / 19.2  # 1.0 at 1080x1920
     mx = int(W * .07)
     head = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "WrapStyle: 0",
@@ -160,7 +160,7 @@ def _caption_events(add, words, dur, W, H, st, fs, k, mx, censor, seams):
                         row.append(f"{{\\c{acc}}}{t}{{\\c{base}}}" if keys[j] else t)
                 elif st.animation == "reveal":
                     row.append(t if j <= i and not keys[j] else f"{{\\c{acc}}}{t}{{\\c{base}}}" if j <= i else f"{{\\alpha&HFF&}}{t}{{\\alpha&H00&}}")
-                else:  # box: același text, invizibil, cu un contur gros doar pe cuvântul activ
+                else:  # box: the same text, invisible, with a thick outline only on the active word
                     row.append(t)
                     glow.append(f"{{\\alpha&H00&}}{t}{{\\alpha&HFF&}}" if j == i else t)
             if glow:
@@ -169,7 +169,7 @@ def _caption_events(add, words, dur, W, H, st, fs, k, mx, censor, seams):
 
 
 def balance(text: str, width: int) -> list[str]:
-    """Rânduri de lungimi apropiate, maximum 3."""
+    """Lines of similar length, 3 at most."""
     ws = text.split()
     n = min(3, max(1, -(-len(text) // max(1, width))))
     if n == 1:

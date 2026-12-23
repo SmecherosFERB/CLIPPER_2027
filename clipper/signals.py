@@ -1,4 +1,4 @@
-"""Semnale pe secundă: volum, râs/aplauze/strigăte, mișcare, tăieturi de cadru, „most replayed”."""
+"""Per-second signals: volume, laughter/applause/shouting, movement, frame cuts, "most replayed"."""
 from __future__ import annotations
 
 import csv
@@ -16,9 +16,9 @@ from .media import Cancelled
 from .safe import Watch
 
 log = logging.getLogger("clipper")
-HOP = 0.5  # rezoluția semnalelor, în secunde
+HOP = 0.5  # signal resolution, in seconds
 _YAMNET = "https://huggingface.co/zeropointnine/yamnet-onnx/resolve/main/yamnet.onnx"
-_REACT = {  # clase AudioSet -> cât spun despre o reacție puternică
+_REACT = {  # AudioSet classes -> how much they say about a strong reaction
     "Laughter": 1.0, "Belly laugh": 1.0, "Giggle": .8, "Chuckle, chortle": .8, "Snicker": .7, "Baby laughter": .8,
     "Applause": .8, "Clapping": .6, "Cheering": 1.0, "Crowd": .4, "Shout": .8, "Yell": .8, "Screaming": .9,
     "Children shouting": .6, "Gasp": .8, "Whoop": .9, "Explosion": .6, "Gunshot, gunfire": .5,
@@ -30,7 +30,7 @@ def grid(duration: float) -> int:
 
 
 def loudness(wav: Path, duration: float) -> np.ndarray:
-    """RMS în dB pe fiecare pas, citit pe bucăți."""
+    """RMS in dB for each step, read in chunks."""
     n = grid(duration)
     out = np.full(n, -80.0, np.float32)
     with wave.open(str(wav)) as w:
@@ -42,12 +42,12 @@ def loudness(wav: Path, duration: float) -> np.ndarray:
                 break
             rms = np.sqrt((x[:k * step].reshape(k, step) ** 2).mean(1) + 1e-9)
             out[i:i + k] = (20 * np.log10(rms))[:max(0, n - i)]
-    return np.round(out, 1)  # diferențele inaudibile dintre versiuni de ffmpeg nu schimbă clasamentul
+    return np.round(out, 1)  # inaudible differences between ffmpeg versions do not change the ranking
 
 
 def quiet_point(wav: Path, t: float, lo: float, hi: float) -> float:
-    """Cel mai liniștit moment din [lo, hi], cu preferință pentru cele apropiate de t. Timpii transcrierii sunt aproximativi;
-    aici se vede unde se termină vorba cu adevărat."""
+    """The quietest moment in [lo, hi], preferring those close to t. Transcript times are approximate;
+    this shows where speech really ends."""
     if hi - lo < .04:
         return t
     with wave.open(str(wav)) as w:
@@ -63,18 +63,18 @@ def quiet_point(wav: Path, t: float, lo: float, hi: float) -> float:
     at = a / sr + (np.arange(n) + .5) / 100
     db = np.maximum(10 * np.log10(p + 1e-9), -60)
     ok = (at >= lo) & (at <= hi)
-    ok[[0, -1]] = False  # marginile mediei sunt false minime
+    ok[[0, -1]] = False  # the edges of the average are false minima
     if not ok.any():
         return t
     cost = np.where(ok, db + 16 * np.abs(at - t), np.inf)
     k = int(cost.argmin())
     now = int(np.abs(at - t).argmin())
-    return round(float(at[k]), 3) if db[k] < db[now] - 3 else t  # sub 3 dB diferența nu se aude
+    return round(float(at[k]), 3) if db[k] < db[now] - 3 else t  # below 3 dB the difference is inaudible
 
 
 @functools.lru_cache(maxsize=256)
 def voice(wav: Path, start: float, end: float) -> tuple[tuple[float, float], ...]:
-    """Unde vorbește cineva între start și end (timp relativ la start), după sunet, nu după transcriere."""
+    """Where someone speaks between start and end (time relative to start), from the sound, not from the transcript."""
     try:
         from faster_whisper.vad import VadOptions, get_speech_timestamps
         with wave.open(str(wav)) as w:
@@ -85,14 +85,14 @@ def voice(wav: Path, start: float, end: float) -> tuple[tuple[float, float], ...
             return ()
         found = get_speech_timestamps(x, VadOptions(min_silence_duration_ms=100, speech_pad_ms=30, min_speech_duration_ms=100))
         return tuple((v["start"] / sr, v["end"] / sr) for v in found)
-    except Exception as e:  # fără detector tăiem doar după transcriere
-        log.warning("detectorul de voce: %s", e)
+    except Exception as e:  # without the detector we cut from the transcript only
+        log.warning("voice detector: %s", e)
         return ()
 
 
 @functools.lru_cache(maxsize=1)
 def _yamnet():
-    """Model de 16 MB, descărcat o singură dată. Fără el, mergem mai departe doar cu volumul."""
+    """16 MB model, downloaded once. Without it we carry on with volume only."""
     import httpx
     import onnxruntime as ort
     f = MODELS / "yamnet.onnx"
@@ -110,7 +110,7 @@ def _yamnet():
             s = ort.InferenceSession(str(f), so, providers=["CPUExecutionProvider"])
             break
         except Exception:
-            f.unlink(missing_ok=True)  # descărcare stricată: o luăm de la capăt o singură dată
+            f.unlink(missing_ok=True)  # damaged download: start over, once
             if not again:
                 raise
     names = [r["display_name"] for r in csv.DictReader((ASSETS / "models" / "yamnet_class_map.csv").open(encoding="utf-8"))]
@@ -140,7 +140,7 @@ def reactions(wav: Path, duration: float, progress, cancel) -> np.ndarray:
 
 
 def visual(src: Path, duration: float, progress, cancel: threading.Event) -> tuple[np.ndarray, list[float]]:
-    """Mișcare pe pas + momentele tăieturilor. La videouri lungi citim doar cadrele-cheie (de ~20x mai rapid)."""
+    """Movement per step + the times of the cuts. For long videos we read keyframes only (about 20x faster)."""
     w, h = 64, 36
     fast = duration > 15 * 60
     fps = 1 / HOP if fast else 4
@@ -187,7 +187,7 @@ def heat(points: list, duration: float) -> np.ndarray | None:
     t = (np.arange(n) + 0.5) * HOP
     mid = [(a + b) / 2 for a, b, _ in points]
     v = np.interp(t, mid, [p[2] for p in points]).astype(np.float32)
-    # primele secunde sunt mereu „cele mai vizionate” pentru că toți pornesc de acolo: nu e un semnal real
+    # the first seconds are always the "most viewed" because everyone starts there: not a real signal
     lead = t < max(points[0][1], duration * 0.015)
     if (~lead).any():
         v[lead] = np.minimum(v[lead], np.median(v[~lead]))
@@ -203,7 +203,7 @@ def smooth(x: np.ndarray, seconds: float) -> np.ndarray:
 
 
 def rank01(x: np.ndarray) -> np.ndarray:
-    """Percentila fiecărei valori în videoul ei: comparăm momentele între ele, nu cu alte videouri."""
+    """The percentile of each value within its video: we compare moments with each other, not with other videos."""
     if len(x) < 2 or float(np.ptp(x)) < 1e-6:
         return np.full(len(x), 0.5, np.float32)
     s = np.sort(x)
@@ -211,15 +211,15 @@ def rank01(x: np.ndarray) -> np.ndarray:
 
 
 def _marked(x: np.ndarray, full: float) -> np.ndarray:
-    """Percentile, dar aplatizate spre 0,5 când semnalul abia variază: altfel zgomotul ar arăta ca un moment tare."""
+    """Percentiles, but flattened towards 0.5 when the signal barely varies: otherwise noise would look like a strong moment."""
     trust = min(1.0, float(x.max() - np.median(x)) / full) if len(x) else 0
     return .5 + (rank01(x) - .5) * trust
 
 
 def energy(db: np.ndarray, react: np.ndarray | None, motion: np.ndarray, talk: bool) -> np.ndarray:
-    """Curba de energie 0..1: cât iese momentul din ritmul normal al videoului."""
+    """Energy curve 0..1: how much a moment stands out from the normal pace of the video."""
     speech = np.maximum(db, -50)
-    burst = speech - smooth(speech, 90)  # față de media locală, nu față de tot videoul
+    burst = speech - smooth(speech, 90)  # relative to the local average, not to the whole video
     a = _marked(smooth(burst, 2), 4)  # dB
     mv = smooth(motion, 2)
     m = _marked(mv, 1 + .5 * float(np.median(mv)) if len(mv) else 1)

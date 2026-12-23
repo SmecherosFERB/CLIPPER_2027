@@ -1,4 +1,4 @@
-"""Proiectele sunt foldere cu un project.json. Simplu de mutat, de salvat și de reparat."""
+"""Projects are folders with a project.json. Easy to move, back up and repair."""
 from __future__ import annotations
 
 import logging
@@ -49,7 +49,7 @@ def _valid(model, v):
 
 
 def _repair(pid: str, data) -> Project | None:
-    """Salvează ce se poate dintr-un proiect stricat sau scris de altă versiune, în loc să dispară din listă."""
+    """Saves what it can from a project that is damaged or written by another version, instead of dropping it from the list."""
     if not isinstance(data, dict):
         data = {}
     recipe = mend(data.get("recipe"))
@@ -59,21 +59,21 @@ def _repair(pid: str, data) -> Project | None:
         meta = read_json(PROJECTS / pid / "meta.json", {})
         if not f:
             return None
-        src = Source(kind="file", file=f.name, title=str((meta or {}).get("title") or "Video recuperat"))
+        src = Source(kind="file", file=f.name, title=str((meta or {}).get("title") or "Recovered video"))
     clips = [c for x in data.get("clips") or [] if (c := _valid(Clip, x))] if isinstance(data.get("clips"), list) else []
     p = Project(id=pid, source=src, recipe=recipe, clips=clips)
     if isinstance(data.get("created"), (int, float)):
         p.created = data["created"]
     if clips and src.duration:
         p.status, p.stage, p.progress = "ready", "ready", 1
-        p.notes = ["Datele proiectului erau deteriorate. Am recuperat ce s-a putut; verifică rețeta înainte să randezi."]
+        p.notes = ["The project data was damaged. Everything possible was recovered; check the recipe before rendering."]
     else:
-        p.status, p.error = "error", "Datele proiectului erau deteriorate, dar videoul există. Apasă Reia."
+        p.status, p.error = "error", "The project data was damaged, but the video exists. Press Resume."
     return p
 
 
 def load_all() -> tuple[list[str], list[tuple[str, list[str]]]]:
-    """La pornire. Întoarce ce rula când s-a închis aplicația: analize și randări de continuat."""
+    """At startup. Returns what was running when the app closed: analyses and renders to continue."""
     todo, renders = [], []
     with _lock:
         for f in PROJECTS.glob("*/project.json"):
@@ -83,14 +83,14 @@ def load_all() -> tuple[list[str], list[tuple[str, list[str]]]]:
             data = read_json(f)
             p = _valid(Project, data)
             if not p or p.id != pid:
-                log.warning("proiectul %s are date stricate, încerc să îl recuperez", pid)
+                log.warning("project %s has damaged data, trying to recover it", pid)
                 p = _repair(pid, data)
                 try:
-                    shutil.copyfile(f, f.with_name("project.stricat.json"))
+                    shutil.copyfile(f, f.with_name("project.damaged.json"))
                     if p:
                         _write(p)
                 except OSError as e:
-                    log.warning("nu pot salva proiectul recuperat: %s", e)
+                    log.warning("cannot save the recovered project: %s", e)
                 if not p:
                     continue
             stuck = [c.id for c in p.clips if c.render.status in ("queued", "running")]
@@ -99,11 +99,11 @@ def load_all() -> tuple[list[str], list[tuple[str, list[str]]]]:
                     c.render.status, c.render.progress = "none", 0
             working = p.status in ("queued", "running")
             if working:
-                p.status, p.error = "error", "Întrerupt la închiderea aplicației. Apasă Reia."
+                p.status, p.error = "error", "Interrupted when the app closed. Press Resume."
             if working:
-                stuck = []  # analiza alege din nou clipurile și le randează ea
+                stuck = []  # the analysis picks the clips again and renders them itself
             if working or stuck:
-                # continuăm singuri o dată; dacă tot aici se oprește, ceva din video doboară aplicația și nu intrăm în buclă
+                # continue on our own once; if it stops here again, something in the video brings the app down and we avoid a loop
                 if p.tries < 2:
                     p.tries += 1
                     if working:
@@ -111,7 +111,7 @@ def load_all() -> tuple[list[str], list[tuple[str, list[str]]]]:
                     if stuck:
                         renders.append((p.id, stuck))
                 else:
-                    text = "Aplicația s-a oprit de mai multe ori la acest video, cel mai probabil din lipsă de memorie. În Setări alege transcrierea Rapidă și o singură randare în paralel, apoi apasă Reia. Detalii în Setări, Diagnostic."
+                    text = "The app stopped several times on this video, most likely from lack of memory. In Settings choose Fast transcription and a single parallel render, then press Resume. Details in Settings, Diagnostics."
                     if working:
                         p.error = text
                     else:
@@ -119,11 +119,11 @@ def load_all() -> tuple[list[str], list[tuple[str, list[str]]]]:
                 try:
                     _write(p)
                 except OSError as e:
-                    log.warning("nu pot nota reluarea: %s", e)
+                    log.warning("cannot record the resume: %s", e)
             _cache[p.id] = p
-            for x in (*f.parent.glob("export_*.zip"), *f.parent.glob("*.tmp"), *f.parent.glob("*.part.*"), *f.parent.glob("clips/*.part.*")):  # descărcări și scrieri întrerupte
+            for x in (*f.parent.glob("export_*.zip"), *f.parent.glob("*.tmp"), *f.parent.glob("*.part.*"), *f.parent.glob("clips/*.part.*")):  # interrupted downloads and writes
                 x.unlink(missing_ok=True)
-        for d in PROJECTS.iterdir():  # resturi de la proiecte șterse sau încărcări întrerupte
+        for d in PROJECTS.iterdir():  # leftovers from deleted projects or interrupted uploads
             if d.is_dir() and _ID.match(d.name) and not (d / "project.json").exists():
                 shutil.rmtree(d, ignore_errors=True)
     return todo, renders
@@ -148,10 +148,10 @@ def add(p: Project) -> None:
 
 @contextmanager
 def edit(pid: str, save: bool = True, kind: str = "project"):
-    """Modificare atomică. save=False pentru progres, ca să nu scriem pe disc la fiecare procent."""
+    """Atomic change. save=False for progress, so we do not write to disk at every percent."""
     with _lock:
         p = _cache[pid].model_copy(deep=True)
-        yield p  # dacă blocul dă eroare, nimic din modificare nu se păstrează
+        yield p  # if the block fails, nothing of the change is kept
         if save:
             _write(p)
         _cache[pid] = p

@@ -1,5 +1,5 @@
-# La fiecare modificare, testele trec și pe Windows și macOS, cu exact versiunile din requirements.lock.
-name: Verificare
+# Every change is tested on Linux, Windows and macOS with the exact versions in requirements.lock.
+name: CI
 on:
   push:
     paths-ignore: ["**.md", "docs/**"]
@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  teste:
+  tests:
     strategy:
       fail-fast: false
       matrix:
@@ -16,7 +16,7 @@ jobs:
         python: ["3.12", "3.14"]
     concurrency:
       group: ${{ github.ref }}-${{ matrix.os }}-${{ matrix.python }}
-      cancel-in-progress: false  # Mac-urile stau mult la coadă: o urcare nouă nu le întrerupe
+      cancel-in-progress: false  # Macs queue for a long time: a new push does not interrupt them
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -34,38 +34,38 @@ jobs:
       - run: python -m clipper --check
       - run: python -m pytest -q -p no:cacheprovider
 
-  # Același docker-compose.yml ca în Dockge: imaginea se construiește, pornește, randează o probă și repornește.
-  # Nu publică nimic; totul rămâne pe calculatorul GitHub și dispare la sfârșit.
+  # The same docker-compose.yml as in Dockge: the image is built, started, renders a sample and restarts.
+  # Publishes nothing; everything stays on the GitHub runner and disappears at the end.
   docker:
-    concurrency:  # separat de teste, ca să nu aștepte după un Mac liber
+    concurrency:  # separate from the tests, so it does not wait for a free Mac
       group: ${{ github.ref }}-docker
       cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      CLIPPER_PASSWORD: proba-automata
+      CLIPPER_PASSWORD: ci-check
     steps:
       - uses: actions/checkout@v6
-      - name: Construire
+      - name: Build
         run: docker compose build --pull
-      - name: Pornire
+      - name: Start
         run: docker compose up -d --wait --wait-timeout 120
-      - name: Verificare în container
+      - name: Installation check inside the container
         run: docker compose exec -T clipper python -m clipper --check
-      - name: Versiunea ffmpeg
+      - name: ffmpeg version
         run: |
           v=$(docker compose exec -T clipper ffmpeg -version | head -1); echo "$v"
-          case "$v" in "ffmpeg version 9"*) ;; *) echo "::warning::Imaginea a rămas la ffmpeg din Debian stabil: $v" ;; esac
-      - name: Pagina răspunde, iar parola e cerută
+          case "$v" in "ffmpeg version 9"*) ;; *) echo "::warning::The image fell back to ffmpeg from Debian stable: $v" ;; esac
+      - name: The app answers and requires the password
         run: |
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8027/api/projects)" = 401
           curl -fsS -u "clipper:$CLIPPER_PASSWORD" http://127.0.0.1:8027/api/projects
-      - name: Repornire cu datele păstrate
+      - name: Restart keeps the data
         run: |
-          docker compose exec -T clipper sh -c 'echo da > /data/proba'
+          docker compose exec -T clipper sh -c 'echo yes > /data/check'
           docker compose down
           docker compose up -d --wait --wait-timeout 120
-          docker compose exec -T clipper grep da /data/proba
-      - name: Jurnal
+          docker compose exec -T clipper grep yes /data/check
+      - name: Log
         if: always()
         run: docker compose logs --no-color --tail 200
