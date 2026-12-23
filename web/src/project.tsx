@@ -20,7 +20,7 @@ export function ProjectPage({ id, clip }: { id: string; clip?: string }) {
   const [gone, setGone] = useState("");
   const [dialog, setDialog] = useState<"" | "find" | "look">("");
   const [sort, setSort] = useState<"score" | "time">("score");
-  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [ticked, setPicked] = useState<Set<string>>(new Set());
   const load = useCallback(() => get<Project>(`/api/projects/${id}`).then(setP).catch((e) => setGone(e.message)), [id]);
   const ev = live[id];
   useEffect(() => { load(); }, [load, ev?.summary?.status, ev?.summary?.clips]);
@@ -30,6 +30,7 @@ export function ProjectPage({ id, clip }: { id: string; clip?: string }) {
     return { ...p, status: ev.summary.status, stage: ev.summary.stage, progress: ev.summary.progress, error: ev.summary.error,
       clips: p.clips.map((c) => { const x = ev.renders?.[c.id]; if (!x) return c; const { dirty, ...render } = x; return { ...c, dirty, render }; }) };
   }, [p, ev]);
+  const picked = new Set(view?.clips.filter((c) => ticked.has(c.id)).map((c) => c.id)); // fără clipurile înlocuite între timp
   if (gone) return <div className="solo"><h1>Proiectul nu mai există</h1><p>{gone}</p><a className="btn" href="#/">Video nou</a></div>;
   if (!view) return null;
   const s = view.source;

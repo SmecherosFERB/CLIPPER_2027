@@ -42,6 +42,38 @@ def cancel(pid: str) -> None:
     _event(pid).set()
 
 
+# Copia pentru browser are coada și oprirea ei: a opri randările nu trebuie să lase editorul fără imagine.
+_previews = ThreadPoolExecutor(1, "preview")
+_preview_stop: dict[str, threading.Event] = {}
+
+
+def ensure_preview(pid: str) -> None:
+    with _guard:
+        if pid in _preview_stop:
+            return
+        ev = _preview_stop[pid] = threading.Event()
+    _previews.submit(_preview, pid, ev)
+
+
+def cancel_preview(pid: str) -> None:
+    with _guard:
+        ev = _preview_stop.get(pid)
+    if ev:
+        ev.set()
+
+
+def shutdown() -> None:
+    for p in store.all_projects():
+        cancel(p.id)
+        cancel_preview(p.id)
+
+
+def resume_previews() -> None:
+    for p in store.all_projects():
+        if p.source.file and p.source.duration and not p.source.preview:
+            ensure_preview(p.id)
+
+
 # -- analiză -----------------------------------------------------------------
 
 STAGES = {"download": (0, .30), "prepare": (.30, .36), "listen": (.36, .80), "find": (.80, .90), "polish": (.90, 1.0)}
@@ -80,7 +112,8 @@ def _run(pid: str, ev: threading.Event) -> None:
         analyze(pid, ev)
         log.info("analiză %s gata în %.1fs", pid, time.time() - t)
     except media.Cancelled:
-        _finish(pid, "cancelled")
+        if _event(pid) is ev:  # altfel a fost deja repornit
+            _finish(pid, "cancelled")
     except KeyError:
         pass  # proiect șters în timpul lucrului
     except media.MediaError as e:
@@ -143,8 +176,8 @@ def analyze(pid: str, ev: threading.Event) -> None:
     wav = d / "audio.wav"
     if info["has_audio"] and not wav.exists():
         media.extract_wav(src, wav, ev)
-    if not media.browser_ok(info, src) and not p.source.preview:
-        _renders.submit(_preview, pid, src, d, ev)
+    if not p.source.preview:
+        ensure_preview(pid)
     prog("prepare", 1)
 
     # 2. semnale: transcriere, sunet și imagine, în paralel
@@ -156,13 +189,20 @@ def analyze(pid: str, ev: threading.Event) -> None:
     find_clips(pid, d, info, words, lang, react, db, motion, cuts, prog, ev)
 
 
-def _preview(pid: str, src: Path, d: Path, ev) -> None:
+def _preview(pid: str, ev: threading.Event) -> None:
     try:
+        d = store.folder(pid)
+        src = d / store.get(pid).source.file
+        if media.browser_ok(media.probe(src), src):
+            return
         media.make_preview(src, d / "preview.mp4", ev)
         with store.edit(pid) as q:
             q.source.preview = "preview.mp4"
-    except (media.MediaError, media.Cancelled, KeyError):
-        pass
+    except (media.MediaError, media.Cancelled, KeyError, OSError) as e:
+        log.info("fără copie de previzualizare pentru %s: %s", pid, e)
+    finally:
+        with _guard:
+            _preview_stop.pop(pid, None)
 
 
 def _listen(pid, p: Project, d: Path, src: Path, wav: Path, info: dict, prog, ev):
@@ -411,7 +451,8 @@ def _render(pid: str, cid: str, ev: threading.Event) -> None:
             pass
         _set(pid, cid, status="done", progress=1, error="", **res)
     except media.Cancelled:
-        _set(pid, cid, status="none", progress=0)
+        if _event(pid) is ev:
+            _set(pid, cid, status="none", progress=0)
     except KeyError:
         pass
     except media.MediaError as e:

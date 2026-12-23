@@ -2,9 +2,29 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
+import subprocess
 import sys
 import threading
+import time
 import webbrowser
+
+
+def update_ytdlp() -> None:
+    """Site-urile video se schimbă des: la 3 zile luăm ultima versiune yt-dlp. Doar în mediul creat de start.sh / start.bat."""
+    if not os.environ.get("CLIPPER_AUTO_UPDATE") or sys.prefix == sys.base_prefix:
+        return
+    from .config import DATA
+    mark = DATA / ".yt-dlp"
+    if mark.exists() and time.time() - mark.stat().st_mtime < 3 * 86400:
+        return
+    try:
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "-U", "yt-dlp[default]"],
+                           timeout=90, capture_output=True)
+        if r.returncode == 0:
+            mark.touch()
+    except (OSError, subprocess.TimeoutExpired):
+        pass  # fără internet mergem mai departe cu ce avem
 
 
 def main() -> None:
@@ -29,6 +49,7 @@ def main() -> None:
             transcribe._get(n)
         print("Modelele sunt pregătite.")
         return
+    update_ytdlp()
     import uvicorn
     from .server import PASSWORD, app
     url = f"http://{'localhost' if a.host in ('127.0.0.1', '0.0.0.0') else a.host}:{a.port}"

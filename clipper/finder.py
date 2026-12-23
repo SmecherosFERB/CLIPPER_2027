@@ -488,11 +488,17 @@ def gap(a: Cand, b: Cand) -> float:
 
 def make_title(words: list[list], limit: int = 9) -> str:
     """Cea mai „cârlig” propoziție din primele 3, scurtată la lungimea unui titlu."""
-    ss = sentences(words)[:3]
-    if not ss:
+    whole = re.compile(r"[.?!][\"'”’)]*$")
+    texts: list[str] = []
+    for x in sentences(words)[:4]:
+        if texts and not whole.search(texts[-1]) and len(texts[-1].split()) < 6:
+            texts[-1] += " " + x.text  # frază ruptă de o pauză
+        else:
+            texts.append(x.text)
+    if not texts:
         return ""
-    best = max(ss, key=lambda s: hook_score(s.text)[0] + (.1 if 4 <= s.b - s.a <= 12 else 0))
-    t = re.sub(r"^(?:and|so|but|well|yeah|și|si|deci|dar|păi|pai|y|pero|bueno)[, ]+", "", best.text, flags=re.I)
+    text = max(texts[:3], key=lambda x: hook_score(x)[0] + (.1 if 4 <= len(x.split()) <= 12 else 0) + (.12 if whole.search(x) else 0))
+    t = re.sub(r"^(?:and|so|but|well|yeah|și|si|deci|dar|păi|pai|y|pero|bueno)[, ]+", "", text, flags=re.I)
     ws = [w for w in t.split() if not lx.is_filler(w)]
     if len(ws) > limit:
         cut = next((k + 1 for k in range(limit - 1, 3, -1) if ws[k][-1:] in ",;:"), limit)

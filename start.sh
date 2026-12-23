@@ -15,4 +15,5 @@ if [ ! -f .venv/gata ] || [ pyproject.toml -nt .venv/gata ]; then
   .venv/bin/python -m pip install -q -e .
   touch .venv/gata
 fi
+export CLIPPER_AUTO_UPDATE=1
 exec .venv/bin/python -m clipper "$@"

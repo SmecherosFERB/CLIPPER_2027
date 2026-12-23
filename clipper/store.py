@@ -80,12 +80,12 @@ def add(p: Project) -> None:
 def edit(pid: str, save: bool = True, kind: str = "project"):
     """Modificare atomică. save=False pentru progres, ca să nu scriem pe disc la fiecare procent."""
     with _lock:
-        p = _cache[pid]
-        yield p
+        p = _cache[pid].model_copy(deep=True)
+        yield p  # dacă blocul dă eroare, nimic din modificare nu se păstrează
         if save:
             _write(p)
-        snap = p.model_copy(deep=True)
-    _emit(kind, snap, pid)
+        _cache[pid] = p
+    _emit(kind, p, pid)
 
 
 def delete(pid: str) -> None:

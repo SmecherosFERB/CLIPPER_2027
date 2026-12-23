@@ -73,9 +73,9 @@ async def lifespan(_: FastAPI):
     media.require_ffmpeg()
     store.load_all()
     store.on_change(_broadcast)
+    jobs.resume_previews()
     yield
-    for p in store.all_projects():
-        jobs.cancel(p.id)
+    jobs.shutdown()
 
 
 # -- acces -------------------------------------------------------------------
@@ -294,7 +294,7 @@ class NewProjects(BaseModel):
 
 @app.post("/api/projects")
 def create(body: NewProjects):
-    urls = [download.check_url(u) for u in body.urls if u.strip()]
+    urls = list(dict.fromkeys(download.check_url(u) for u in body.urls if u.strip()))
     if not urls:
         raise HTTPException(400, "Pune cel puțin un link.")
     out = []
@@ -348,6 +348,7 @@ def project(pid: str):
 def remove(pid: str):
     store.get(pid)
     jobs.cancel(pid)
+    jobs.cancel_preview(pid)
     store.delete(pid)
     return dict(ok=True)
 
@@ -456,7 +457,7 @@ def patch_clip(pid: str, cid: str, body: ClipPatch):
         before = (c.start, c.end, c.title, [w.model_dump() for w in c.words], c.overrides)
         c.start, c.end = a, b
         if words is not None:
-            c.words = sorted(words, key=lambda w: w.s)
+            c.words = sorted((w for w in words if w.e > w.s and w.t.strip() and w.e > a and w.s < b), key=lambda w: w.s)
         if body.title is not None:
             c.title = body.title
         if body.description is not None:

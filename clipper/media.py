@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -60,7 +61,8 @@ def probe(path: Path) -> dict:
     r = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
                        capture_output=True)
     if r.returncode:
-        raise MediaError("Fișierul nu poate fi citit ca video: " + last_line(r.stderr))
+        log.info("ffprobe: %s", last_line(r.stderr))
+        raise MediaError("Fișierul nu poate fi citit ca video. Poate fi incomplet sau deteriorat.")
     d = json.loads(r.stdout)
     vid = next((s for s in d["streams"] if s["codec_type"] == "video"
                 and not s.get("disposition", {}).get("attached_pic")), None)
@@ -165,6 +167,8 @@ def picture_box(src: Path, duration: float) -> list[float]:
     (y, h), (x, w) = out
     return [round(v, 4) for v in (x, y, w, h)]
 
+
+log = logging.getLogger("clipper")
 
 _ENC = {
     "nvenc": ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "21", "-b:v", "0"],

@@ -71,6 +71,8 @@ Se trimite doar text (transcrierea și titlul videoului), niciodată imaginea sa
 
 Uneori YouTube răspunde că vrea să confirme că nu ești robot. În **Setări** alege browserul în care ești conectat la YouTube sau încarcă un fișier `cookies.txt`. Altfel, descarcă videoul și trage-l în aplicație.
 
+La trei zile, la pornire, `start.sh` și `start.bat` aduc ultima versiune yt-dlp, pentru că YouTube se schimbă des.
+
 Folosește doar videouri pentru care ai drepturi sau permisiune.
 
 ## Acces din rețea

@@ -90,6 +90,41 @@ def test_edit_marks_dirty_and_rerenders(client, project):
     assert not d["dirty"] and d["render"]["duration"] == pytest.approx(plan["length"], abs=.1)
 
 
+def test_rejected_edit_leaves_nothing_behind(client, project):
+    pid, cid = project["id"], project["clips"][0]["id"]
+    u = f"/api/projects/{pid}/clips/{cid}"
+
+    def now():
+        return next(c for c in client.get(f"/api/projects/{pid}").json()["clips"] if c["id"] == cid)
+    before = now()
+    assert client.patch(u, json={"title": "Alt titlu", "overrides": {"cuts": {"speed": 50}}}).status_code == 422
+    assert now() == before
+
+
+def test_impossible_words_are_dropped(client, project):
+    pid, c = project["id"], project["clips"][0]
+    u = f"/api/projects/{pid}/clips/{c['id']}"
+    a = c["start"]
+    r = client.patch(u, json={"words": [{"s": a + 2, "e": a + 1, "t": "invers"}, {"s": a + 1, "e": a + 1.5, "t": "bun"},
+                                        {"s": a + 9000, "e": a + 9001, "t": "departe"}, {"s": a + 2, "e": a + 3, "t": "  "}]}).json()
+    assert [w["t"] for w in r["words"]] == ["bun"]
+    client.patch(u, json={"words": []})
+
+
+def test_preview_survives_cancelling_renders(client, project, video, tmp_path):
+    f = tmp_path / "a.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-c", "copy", str(f)], check=True)
+    pid = client.post("/api/uploads", data={"recipe": json.dumps(ASS)}, files={"file": ("a.mkv", f.open("rb"))}).json()["id"]
+    client.post(f"/api/projects/{pid}/cancel")
+    end = time.time() + 20
+    while not client.get(f"/api/projects/{pid}").json()["source"]["preview"] and time.time() < end:
+        if client.get(f"/api/projects/{pid}").json()["status"] in ("cancelled", "error"):
+            client.post(f"/api/projects/{pid}/start", json={})
+        time.sleep(.2)
+    assert client.get(f"/api/projects/{pid}").json()["source"]["preview"] == "preview.mp4"
+    client.delete(f"/api/projects/{pid}")
+
+
 def test_manual_clip_zip_and_delete(client, project):
     pid = project["id"]
     c = client.post(f"/api/projects/{pid}/clips", json={"start": 1, "end": 4}).json()

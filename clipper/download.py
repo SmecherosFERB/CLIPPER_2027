@@ -51,8 +51,8 @@ def _explain(e: Exception) -> str:
         return ("YouTube cere confirmarea că nu ești robot. În Setări, alege browserul în care ești logat pe YouTube "
                 "sau încarcă un fișier cookies.txt, apoi apasă Reia.")
     if "403" in low:
-        return ("Site-ul a refuzat descărcarea (403). Actualizează yt-dlp (pip install -U \"yt-dlp[default]\") "
-                "sau adaugă cookies în Setări, apoi apasă Reia.")
+        return ("Site-ul a refuzat descărcarea (403). Repornește aplicația, ca să ia ultima versiune de yt-dlp, "
+                "sau alege în Setări browserul în care ești logat, apoi apasă Reia.")
     if "private" in low:
         return "Videoul este privat. Adaugă în Setări cookies de la un cont care are acces."
     if "unsupported url" in low:
@@ -78,8 +78,10 @@ def fetch(url: str, dest: Path, progress, cancel: threading.Event) -> dict:
                 progress(min(0.99, d.get("downloaded_bytes", 0) / tot))
 
     opts = _base_opts() | {
-        "format": (f"bv*[height<={height}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<={height}]+ba/"
-                   f"b[height<={height}]/bv*+ba/b"),
+        "format": "bv*+ba/b",
+        # „res” e latura mică, deci un Short 1080x1920 rămâne la 1080p; H.264 și AAC se văd direct în browser
+        "format_sort": [f"res:{height}", "fps", "vcodec:h264", "acodec:aac"],
+        "playlist_items": "1",
         "merge_output_format": "mp4/mkv",
         "outtmpl": str(dest / "source.%(ext)s"),
         "progress_hooks": [hook],

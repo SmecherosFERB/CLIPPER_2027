@@ -115,3 +115,8 @@ def test_repeated_passage_is_picked_once():
     texts = [" ".join(w[2] for w in f.words if c.start - .01 <= w[0] < c.end) for c in run(f)]
     assert len(texts) > 1 and len(set(texts)) == len(texts)
     assert sum("milion" in t for t in texts) == 1
+
+
+def test_title_continues_a_broken_sentence():
+    words, _ = speak(["Informațiile mele", "despre bani sunt sigure."], pause=1.5)
+    assert make_title(words) == "Informațiile mele despre bani sunt sigure"

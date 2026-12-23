@@ -11,5 +11,6 @@ if not exist .venv\gata (
   .venv\Scripts\python -m pip install -q -e . || (pause & exit /b 1)
   echo ok> .venv\gata
 )
+set CLIPPER_AUTO_UPDATE=1
 .venv\Scripts\python -m clipper %*
 if errorlevel 1 pause
