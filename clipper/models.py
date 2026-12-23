@@ -287,6 +287,16 @@ class Note(Part):
     entrance: Literal["none", "pop", "fade", "slide"] = "pop"
 
 
+class Scene(Part):
+    """How a part of the clip is framed, when the automatic choice is not the one you want."""
+    s: float = Field(ge=0)  # seconds in the source, like the words
+    e: float = Field(ge=0)
+    layout: Literal["left", "right", "split", "fit", "manual"] = "fit"  # left, right = follow that person
+    x: float = Field(.5, ge=0, le=1)  # manual: the middle of what is seen
+    y: float = Field(.5, ge=0, le=1)
+    zoom: float = Field(1.0, ge=1, le=3)
+
+
 class Clip(BaseModel):
     id: str = Field(default_factory=lambda: uuid.uuid4().hex[:8])
     start: float
@@ -301,6 +311,7 @@ class Clip(BaseModel):
     lines: dict[str, str] = {}  # translations corrected by hand: "language:original" -> text
     inserts: list[Insert] = []
     notes: list[Note] = []
+    scenes: list[Scene] = []
     refined: bool = False  # transcribed again with the good model
     manual: bool = False
     ai: bool = False

@@ -44,7 +44,7 @@ export interface RenderState {
 }
 export interface Clip {
   id: string; start: number; end: number; score: number; parts: Partial<Record<Signal, number>>; reasons: string[]; title: string;
-  description: string; hashtags: string[]; words: Word[]; lines: Record<string, string>; inserts: Insert[]; notes: Note[]; post?: { title: string; description: string }; refined: boolean; manual: boolean; ai: boolean;
+  description: string; hashtags: string[]; words: Word[]; lines: Record<string, string>; inserts: Insert[]; notes: Note[]; scenes: Scene[]; post?: { title: string; description: string }; refined: boolean; manual: boolean; ai: boolean;
   overrides: Partial<Record<Section, Record<string, unknown>>>; dirty: boolean; rev: number; render: RenderState;
 }
 export interface Summary {
@@ -73,6 +73,8 @@ export interface Preview {
 export interface Insert { asset: string; s: number; e: number; style: "full" | "top" | "card"; y: number; size: number; move: boolean; skip: number }
 /** A line of your own over a part of the clip. */
 export interface Note { text: string; s: number; e: number; font: string; size: number; color: string; box: string; x: number; y: number; style: string; entrance: string }
+/** How a part of the clip is framed. */
+export interface Scene { s: number; e: number; layout: "left" | "right" | "split" | "fit" | "manual"; x: number; y: number; zoom: number }
 /** The same, as it appears in the finished clip, between a and b. */
 export interface Shown extends Omit<Insert, "s" | "e"> { k: number; a: number; b: number; kind: "image" | "video"; ratio: number }
 export interface Translation { to: string; lines: { text: string; out: string; mine: boolean; of: "" | "title" | "post" }[]; left: number; busy?: boolean; error?: string; arriving?: number }

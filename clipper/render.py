@@ -166,12 +166,13 @@ def sentence_beats(clip: Clip) -> list[float]:
 
 
 def plan(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, cancel=None) -> dict:
-    needs_faces = r.frame.layout in ("auto", "follow", "split", "stack")
+    needs_faces = r.frame.layout in ("auto", "follow", "split", "stack") or any(x.layout in ("left", "right", "split") for x in clip.scenes)
     if needs_faces:
         an = cached(folder / "cache", folder / src.file, clip.start, clip.end, src.width, src.height, src.fps, cancel)
     else:
         an = dict(duration=clip.end - clip.start, cuts=[], faces=[], motion=[[0] * 16] * 9)
-    return build(an, r.frame, src.width, src.height, genre, sentence_beats(clip), src.box)
+    return build(an, r.frame, src.width, src.height, genre, sentence_beats(clip), src.box,
+                 [(x.s - clip.start, x.e - clip.start, x) for x in clip.scenes])
 
 
 def accents(pl: dict, tl: Timeline, clip: Clip, r: Recipe) -> None:

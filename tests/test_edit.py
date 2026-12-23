@@ -115,6 +115,19 @@ def test_the_neighbour_is_not_cut_by_the_edge_of_a_half():
             assert x + w <= other[0] - other[2] / 2 or x >= other[0] + other[2] / 2
 
 
+def test_the_framing_can_be_chosen_for_a_part():
+    from clipper.models import Scene
+    faces = [(.2, .4, .16, .3, 1.), (.8, .4, .16, .3, 3.)]
+
+    def pick(**k):
+        return Scene(s=0, e=1, **k)
+    pl = build(analysis(faces, cuts=[3.0]), Frame(), 1920, 1080, scenes=[(1, 2, pick(layout="right")), (2.5, 4, pick(layout="left")), (4, 5, pick(layout="manual", x=.3, y=.5, zoom=2)), (5, 9, pick(layout="fit"))])
+    assert [(s["s"], s["e"], s["layout"]) for s in pl["shots"]] == [(0, 1, "split"), (1, 2, "follow"), (2, 2.5, "split"), (2.5, 3, "follow"), (3, 4, "follow"), (4, 5, "fill"), (5, 6, "fit")]
+    middle = [(r := at(s["panels"][0]["path"], s["s"]))[0] + r[2] / 2 for s in pl["shots"]]
+    assert middle[1] == pytest.approx(.8, abs=.05) and middle[3] == middle[4] == pytest.approx(.2, abs=.05) and middle[5] == pytest.approx(.3, abs=.01)
+    assert at(pl["shots"][5]["panels"][0]["path"], 4)[3] == pytest.approx(.5)
+
+
 def test_follow_centers_the_face():
     pl = build(analysis([(.75, .4, .1, .18, 1.)]), Frame(layout="follow"), 1920, 1080)
     x, _, w, _ = at(pl["shots"][0]["panels"][0]["path"], 3)

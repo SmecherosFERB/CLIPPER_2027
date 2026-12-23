@@ -4,6 +4,7 @@ import { GuideButton, LivePlayer, type PlayerApi } from "./preview";
 import { mergeRecipe, More, topSignal } from "./project";
 import { Inserts } from "./inserts";
 import { noteAt, Notes } from "./notes";
+import { sceneAt, Scenes } from "./scenes";
 import { type Change, RecipeEditor } from "./recipe";
 import type { Translation, Clip, Preview, Project, Section, Word } from "./types";
 import { Dialog, Icon, reasonText, Score, Text, useStore } from "./ui";
@@ -19,6 +20,7 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
   const shown = useMemo(() => plan && { ...plan, inserts: plan.inserts.flatMap((x) => { const y = c.inserts[x.k]; if (y?.asset !== x.asset) return []; const { s: _, e: __, ...look } = y; return [{ ...x, ...look }]; }) }, [plan, c.inserts]);
   const notes = useMemo(() => plan?.notes.flatMap((x) => (c.notes[x.k] ? [{ ...c.notes[x.k], ...x }] : [])), [plan, c.notes]);
   const [note, setNote] = useState(-1); // the text being edited
+  const [scene, setScene] = useState(-1);
   const [adding, setAdding] = useState<[number, number] | null>(null);
   const api = useRef<PlayerApi | null>(null);
   const url = `/api/projects/${p.id}/clips/${c.id}`;
@@ -49,7 +51,7 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
         const x = await patch<Clip>(url, body);
         setC((old) => ({ ...x, ...pending.current, render: old.render }) as Clip);
         onChange(x);
-        if (body.start !== undefined || body.end !== undefined || body.words || body.lines || body.inserts || body.notes || body.title !== undefined || body.description !== undefined || body.overrides) refresh(); // no await: the preview may take a while, saving does not wait for it
+        if (body.start !== undefined || body.end !== undefined || body.words || body.lines || body.inserts || body.notes || body.scenes || body.title !== undefined || body.description !== undefined || body.overrides) refresh(); // no await: the preview may take a while, saving does not wait for it
         lost.current = 0;
       } catch (e) {
         if (passing(e) && lost.current < 40) { // the change is not lost: we send it when the server is back
@@ -181,9 +183,11 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
             {([["text", "Text"], ["look", "Look"], ["post", "Publish"]] as const).map(([k, t]) => <button type="button" key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{t}</button>)}
           </div>
           {tab === "text" && <Transcript c={c} now={now} onSeek={(t) => api.current?.seek(t)} onWords={(words, emoji) => edit(emoji && !r.captions.emoji ? { words, overrides: { ...c.overrides, captions: { ...c.overrides.captions, emoji: true } } } : { words })} onBounds={(start, end) => edit({ start, end }, 0)} onCover={(s, e) => setAdding([s, e])} covered={c.inserts}
-            onNote={(s, e) => { const x = noteAt(c.notes, s, e), all = [...c.notes, x].sort((a, b) => a.s - b.s); edit({ notes: all }); setNote(all.indexOf(x)); }} />}
+            onNote={(s, e) => { const x = noteAt(c.notes, s, e), all = [...c.notes, x].sort((a, b) => a.s - b.s); edit({ notes: all }); setNote(all.indexOf(x)); }}
+            onScene={(s, e) => { const x = sceneAt(s, e), all = [...c.scenes, x].sort((a, b) => a.s - b.s); edit({ scenes: all }); setScene(all.indexOf(x)); }} />}
           {tab === "text" && <Inserts c={c} now={now} onSeek={(t) => api.current?.seek(t)} onChange={(inserts) => edit({ inserts })} adding={adding} setAdding={setAdding} />}
           {tab === "text" && <Notes c={c} now={now} onSeek={(t) => api.current?.seek(t)} onChange={(notes) => edit({ notes })} open={note} setOpen={setNote} />}
+          {tab === "text" && <Scenes c={c} now={now} onSeek={(t) => api.current?.seek(t)} onChange={(scenes) => edit({ scenes })} open={scene} setOpen={setScene} />}
           {tab === "text" && plan?.translation && <Translated x={plan.translation} c={c} onSeek={(t) => api.current?.seek(t)} onLines={(lines) => edit({ lines })} onAgain={() => refresh(true)} />}
           {tab === "look" && <>
             {custom && <div className="notice own"><p>This clip has its own settings.</p>{p.clips.length > 1 && <button type="button" className="btn" onClick={share}>Use this look for all clips</button>}<button type="button" className="btn" onClick={() => edit({ overrides: {} }, 0)}>Go back to the shared look</button></div>}
@@ -216,7 +220,7 @@ function Post({ c, edit, disclosure, srt, to }: { to?: Translation; c: Clip; edi
 }
 
 /** Text that cuts video: press a word to jump there, select several to take them out. */
-function Transcript({ c, now, onSeek, onWords, onBounds, onCover, onNote, covered }: { onCover: (s: number, e: number) => void; onNote: (s: number, e: number) => void; covered: Clip["inserts"]; c: Clip; now: number; onSeek: (t: number) => void; onWords: (w: Word[], emoji?: boolean) => void; onBounds: (a: number, b: number) => void }) {
+function Transcript({ c, now, onSeek, onWords, onBounds, onCover, onNote, onScene, covered }: { onScene: (s: number, e: number) => void; onCover: (s: number, e: number) => void; onNote: (s: number, e: number) => void; covered: Clip["inserts"]; c: Clip; now: number; onSeek: (t: number) => void; onWords: (w: Word[], emoji?: boolean) => void; onBounds: (a: number, b: number) => void }) {
   const [a, setA] = useState<number | null>(null), [b, setB] = useState<number | null>(null);
   const [typing, setTyping] = useState<string | null>(null);
   const [faces, setFaces] = useState(false);
@@ -250,6 +254,7 @@ function Transcript({ c, now, onSeek, onWords, onBounds, onCover, onNote, covere
             <button type="button" className="btn" onClick={() => setFaces(true)}>{W[lo].em ? <span aria-hidden>{W[lo].em}</span> : <Icon n="smile" />}Emoji</button>
             <button type="button" className="btn" title="Cover these words with a picture or a video" onClick={() => onCover(W[lo].s, Math.min(c.end, Math.max(W[hi].e, W[lo].s + 1.5)))}><Icon n="image" />Picture</button>
             <button type="button" className="btn" title="Show your own text while these words are said" onClick={() => onNote(W[lo].s, Math.min(c.end, Math.max(W[hi].e, W[lo].s + 1.5)))}><Icon n="text" />Text</button>
+            <button type="button" className="btn" title="Choose what is seen while these words are said" onClick={() => onScene(W[lo].s, Math.min(c.end, Math.max(W[hi].e, W[lo].s + 1)))}><Icon n="frame" />Framing</button>
             {people > 0 && <select aria-label="Who says it" value={W[lo].sp} onChange={(e) => onWords(W.map((w, i) => (i >= lo && i <= hi ? { ...w, sp: Number(e.target.value) } : w)))}>
               {Array.from({ length: Math.min(9, people + 1) }, (_, i) => <option key={i} value={i}>Speaker {i + 1}</option>)}</select>}
             <button type="button" className="btn quiet" disabled={lo === 0} onClick={() => onBounds(Math.max(0, W[lo].s - 0.12), c.end)}>Start here</button>
@@ -260,8 +265,8 @@ function Transcript({ c, now, onSeek, onWords, onBounds, onCover, onNote, covere
         {W.map((w, i) => (<Fragment key={i}>
           {people > 1 && w.sp >= 0 && w.sp !== W[i - 1]?.sp && <small className="who" data-who={w.sp % 3}>Speaker {w.sp + 1}</small>}
           <span role="button" tabIndex={0} className={`${w.cut ? "cut" : ""} ${covered.some((x) => w.s < x.e && w.e > x.s) ? "covered" : ""} ${i >= lo && i <= hi ? "sel" : ""} ${now >= w.s && now < (W[i + 1]?.s ?? w.e) ? "now" : ""}`}
-            onPointerDown={(e) => { e.preventDefault(); const el = e.currentTarget as HTMLElement; el.focus({ preventScroll: true }); if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId); setTyping(null); if (e.shiftKey && a !== null) return setB(i); drag.on = true; setA(i); setB(i); onSeek(w.s); }}
-            onPointerEnter={() => drag.on && setB(i)} onDoubleClick={() => setTyping(w.t)}
+            onPointerDown={(e) => { e.preventDefault(); const el = e.currentTarget as HTMLElement; el.focus({ preventScroll: true }); if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId); setTyping(null); if (e.shiftKey && a !== null) return setB(i); drag.on = true; drag.x = e.clientX; drag.y = e.clientY; setA(i); setB(i); onSeek(w.s); }}
+            onPointerEnter={(e) => drag.on && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 5 && setB(i)} onDoubleClick={() => setTyping(w.t)}
             onKeyDown={(e) => {
               if (e.key === "Enter") { e.preventDefault(); if (i >= lo && i <= hi) setTyping(W.slice(lo, hi + 1).map((x) => x.t).join(" ")); else { setA(i); setB(i); onSeek(w.s); } }
               if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); if (some) cut(); }
@@ -272,7 +277,7 @@ function Transcript({ c, now, onSeek, onWords, onBounds, onCover, onNote, covere
     </div>
   );
 }
-const drag = { on: false };
+const drag = { on: false, x: 0, y: 0 };
 
 /** The translated sentences. A corrected one stays as it is; emptied, it goes back to the automatic translation. */
 function Translated({ x, c, onLines, onSeek, onAgain }: { x: Translation; c: Clip; onLines: (l: Clip["lines"]) => void; onSeek: (t: number) => void; onAgain: () => void }) {

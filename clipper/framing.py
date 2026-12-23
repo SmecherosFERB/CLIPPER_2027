@@ -7,6 +7,7 @@ Coordinates are normalised to 0..1; `path` is in the source frame, `dst` in the 
 from __future__ import annotations
 
 import functools
+import itertools
 import math
 import subprocess
 from pathlib import Path
@@ -15,7 +16,7 @@ import numpy as np
 
 from .config import ASSETS
 from .media import seek_opts
-from .models import Frame
+from .models import Frame, Scene
 from .safe import Watch, read_json, write_json
 
 ASPECT = {"9:16": 9 / 16, "4:5": 4 / 5, "1:1": 1.0, "16:9": 16 / 9}
@@ -253,7 +254,7 @@ def tracks(faces: list) -> list[Track]:
 
 
 def build(an: dict, fr: Frame, sw: int, sh: int, genre: str = "talk", beats: list[float] | None = None,
-          box: list[float] = (0, 0, 1, 1)) -> dict:
+          box: list[float] = (0, 0, 1, 1), scenes: list[tuple[float, float, Scene]] = ()) -> dict:
     """From analysis + settings to the final plan. Computed in the image without bars, then mapped to the full frame."""
     dur = an["duration"]
     bx, by, bw, bh = box if fr.trim_bars else (0, 0, 1, 1)
@@ -266,12 +267,19 @@ def build(an: dict, fr: Frame, sw: int, sh: int, genre: str = "talk", beats: lis
                        motion=mo[int(by * rows):max(1, round((by + bh) * rows)), int(bx * cols):max(1, round((bx + bw) * cols))].tolist())
     src_a, out_a = sw / sh, ASPECT[fr.aspect]
     spans = _spans(an["cuts"], dur)
+    marks = sorted({x for s in scenes for x in s[:2]})
+    spans = [(p, q) for a, b in spans for p, q in itertools.pairwise([a, *(x for x in marks if a + .05 < x < b - .05), b])]
     cam = _facecam(an, spans) if fr.layout in ("auto", "stack") else None
     shots = []
     for a, b in spans:
         rows = [(t, r) for t, r in an["faces"] if a - 1e-3 <= t < b - 1e-3]
         tr = tracks(rows)
-        photo = next((p for s, e, p in an.get("still", []) if abs(s - a) < .02 and abs(e - b) < .02), None)
+        mine = next((x for p, q, x in reversed(scenes) if p <= (a + b) / 2 < q), None)
+        if mine:
+            own = fr.model_copy(update=dict(layout=mine.layout, focus_x=mine.x, focus_y=mine.y, zoom=mine.zoom) if mine.layout == "manual" else dict(layout=mine.layout))
+            shots.append(dict(s=round(a, 4), e=round(b, 4), **_shot(own, tr, a, b, src_a, out_a, None, genre, an)))
+            continue
+        photo = next((p for s, e, p in an.get("still", []) if s - .02 < a and b < e + .02), None)
         if photo and fr.layout == "auto" and fr.empty == "blur" and genre not in ("gaming", "sport") and not cam:
             shots.append(dict(s=round(a, 4), e=round(b, 4), **_photo(fr, _within(photo, (bx, by, bw, bh)), a, src_a, out_a)))
             continue
@@ -385,6 +393,8 @@ def _shot(fr: Frame, tr: list[Track], a: float, b: float, src_a: float, out_a: f
         if fr.empty == "blur" and genre not in ("gaming", "sport"):
             return _fit(fr, a, src_a, out_a)
         return center(_busy_x(an, cw))
+    if mode in ("left", "right"):
+        tr = [(min if mode == "left" else max)(tr[:3], key=lambda t: t.x)]
     # do all the important people fit in the same crop?
     if mode in ("auto", "follow"):
         x0 = min(t.x - t.w * .9 for t in tr[:3])

@@ -104,6 +104,9 @@ def test_inserts_are_saved_in_order(client, project):
     assert [x["text"] for x in client.patch(u, json={"notes": [note, note | dict(text="First", s=c["start"])]}).json()["notes"]] == ["First", "Alpha"]
     assert client.patch(u, json={"notes": [note | dict(color="red")]}).status_code == 422
     client.patch(u, json={"notes": []})
+    got = client.patch(u, json={"scenes": [dict(s=c["start"], e=c["start"] + 2, layout="right")]}).json()
+    assert got["scenes"][0]["layout"] == "right" and client.get(u + "/plan").json()["shots"][0]["e"] == pytest.approx(2, abs=.02)
+    client.patch(u, json={"scenes": []})
 
 
 def test_look_of_one_clip_for_all(client, project):
