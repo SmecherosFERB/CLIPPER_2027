@@ -11,6 +11,7 @@ Paste a YouTube link or drop in a video or a podcast and get its best moments as
 - [What you can configure](#what-you-can-configure)
 - [AI (optional)](#ai-optional)
 - [YouTube asks you to sign in](#youtube-asks-you-to-sign-in)
+- [Channels and playlists](#channels-and-playlists)
 - [Troubleshooting](#troubleshooting)
 - [Network access](#network-access)
 - [Development](#development)
@@ -154,6 +155,8 @@ CLIPPER_PASSWORD=your-password ./start.sh --host 0.0.0.0
 | `CLIPPER_DATA` | where projects are kept (default `./data`) |
 | `CLIPPER_MODELS` | where the models are kept |
 | `CLIPPER_PASSWORD` | the access password |
+
+On a phone, add Clipper to the home screen. Sharing clips to other apps, receiving links from them and notifications need https, so put a reverse proxy with a certificate in front; everything else works without it.
 
 ## Development
 

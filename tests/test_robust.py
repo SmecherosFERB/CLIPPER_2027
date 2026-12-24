@@ -884,3 +884,9 @@ def test_many_trims_do_not_pile_up(client, monkeypatch):
     assert time.time() - t < 3
     client.delete(f"/api/projects/{pid}/clips/{cid}")
     _until(lambda: not jobs._later, 20)
+
+
+def test_a_full_disk_stops_ffmpeg_early_with_a_clear_message(tmp_path, monkeypatch):
+    monkeypatch.setattr(media, "free_disk", lambda p: 2**20)
+    with pytest.raises(media.MediaError, match="disk is full"):
+        media.run(["-re", "-f", "lavfi", "-i", "testsrc=d=30", "-f", "matroska", "-flush_packets", "1", tmp_path / "x.mkv"])

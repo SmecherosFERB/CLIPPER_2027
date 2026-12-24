@@ -3,7 +3,7 @@ import { del, get, post, put } from "./api";
 import { ChannelsPart } from "./channels";
 import { ACCENTS, canNotify, chime, setPrefs, usePrefs } from "./prefs";
 import type { Preset, Recipe, Settings } from "./types";
-import { Danger, Group, Icon, type NavItem, Pick, Sections, Seg, Slider, Text, Toggle, useStore } from "./ui";
+import { copyText, Danger, Group, Icon, type NavItem, Pick, Sections, Seg, Slider, Text, Toggle, useStore } from "./ui";
 
 type Id = "appearance" | "ai" | "youtube" | "channels" | "delivery" | "transcription" | "dictionary" | "performance" | "recipes" | "storage" | "shortcuts" | "versions" | "diagnostics";
 const NAV: NavItem<Id>[] = [
@@ -291,7 +291,7 @@ function ReportPart() {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   const copy = async () => {
-    try { await navigator.clipboard.writeText(t); toast("Report copied"); } catch { save(); } // without https the browser does not allow copying
+    if (await copyText(t)) toast("Report copied"); else save();
   };
   return (
     <>

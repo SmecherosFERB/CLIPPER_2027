@@ -188,6 +188,21 @@ export function Danger({ children, confirm, onConfirm, className = "btn quiet" }
   );
 }
 
+/** Copies text. Browsers offer the clipboard only over https or on localhost; at a server address on the local network the old way still works. */
+export async function copyText(text: string): Promise<boolean> {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* the old way */ }
+  const back = document.activeElement as HTMLElement | null, box = document.createElement("textarea");
+  box.value = text;
+  box.style.cssText = "position:fixed;top:0;left:0;opacity:0;font-size:16px"; // 16px: phones do not zoom in
+  (document.querySelector("dialog[open]") ?? document.body).append(box); // outside an open dialog nothing can be selected
+  box.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { /* not allowed */ }
+  box.remove();
+  back?.focus({ preventScroll: true });
+  return ok;
+}
+
 /** Phones and some computers can hand a file straight to another app (TikTok, Instagram, WhatsApp). Needs https or localhost. */
 const SHARES = (() => { try { return !!navigator.canShare?.({ files: [new File(["x"], "a.mp4", { type: "video/mp4" })] }); } catch { return false; } })();
 export function Share({ url, name, text }: { url: string; name: string; text: string }) {

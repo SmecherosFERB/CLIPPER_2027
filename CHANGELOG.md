@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.4.0
+
+**Works on its own**
+
+- Paste a link to a channel, a playlist or a podcast feed and choose the videos to cut. Follow it, and new videos are found, cut and rendered with your recipe.
+- Finished clips can be copied to a folder of yours, and a message sent to Discord, Slack, Telegram, ntfy or any webhook.
+- Old videos can be deleted automatically after a number of days.
+
+**New**
+
+- The whole transcript of a video: search it by words or by meaning, listen, and make a clip from any sentences. Download it as text or subtitles.
+- Podcasts and other sound files: the cover on a background in its colors, a sound wave and subtitles. The sound wave can be added to any clip.
+- Find an option: type a few letters, in English or Romanian, and the recipe opens at it.
+- Share a clip straight to another app, and send links from other apps to Clipper once it is installed on the phone (both need https).
+- Delete several clips at once.
+
+**Better**
+
+- Translations sound natural: a separate model for each pair of languages, with the general one for the rest.
+- A library with hundreds of videos starts at once and uses far less memory.
+
+**Fixed**
+
+- Copying the post text works when the app is opened at a plain http address, such as a server on the local network.
+- A disk that fills up during a conversion stops it early, with a clear message.
+
 ## 1.3.0
 
 **Smarter**

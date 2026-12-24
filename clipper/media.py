@@ -86,7 +86,7 @@ def run(args: list[str], cancel: threading.Event | None = None, idle: float = 30
                         size = now
                         guard.beat()
                         if free_disk(out.parent) < 100 * 2**20:  # the rest of the app needs a little room to record what happened
-                            raise MediaError(FULL)
+                            raise MediaError(FULL) from None
     finally:
         if p.poll() is None:
             p.kill()
@@ -156,7 +156,7 @@ def _read_probe(d: dict, sound: bool = False) -> dict:
             raise MediaError("Cannot determine the length of the recording.")
         return dict(width=0, height=0, fps=25.0, duration=dur, vcodec="", pix="", acodec=aud.get("codec_name", ""), has_audio=True, hdr=False)
     if not vid:
-        raise MediaError("The file contains no video picture.")
+        raise MediaError("The file contains neither picture nor sound." if sound else "The file contains no video picture.")
     w, h = int(vid["width"]), int(vid["height"])
     if w < 2 or h < 2:
         raise MediaError("The file contains no video picture.")

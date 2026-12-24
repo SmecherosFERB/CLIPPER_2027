@@ -7,7 +7,7 @@ import { noteAt, Notes } from "./notes";
 import { byHand, handAt, sceneAt, Scenes, withScene } from "./scenes";
 import { type Change, RecipeEditor } from "./recipe";
 import type { Translation, Clip, Preview, Project, Section, Word } from "./types";
-import { Dialog, Icon, reasonText, Score, Text, useStore } from "./ui";
+import { copyText, Dialog, Icon, reasonText, Score, Share, Text, useStore } from "./ui";
 
 export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: Clip; onChange: (c: Clip) => void; onProject: (p: Project) => void }) {
   const { toast } = useStore();
@@ -205,14 +205,14 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
             {custom && <div className="notice own"><p>This clip has its own settings.</p>{p.clips.length > 1 && <button type="button" className="btn" onClick={share}>Use this look for all clips</button>}<button type="button" className="btn" onClick={() => edit({ overrides: {} }, 0)}>Go back to the shared look</button></div>}
             <RecipeEditor key={custom ? "c" : "d"} r={r} set={setRecipe} skipFind initial="captions" />
           </>}
-          {tab === "post" && <Post key={tick} c={c} edit={edit} disclosure={r.brand.disclosure} to={plan?.translation ?? undefined} base={url} srt={fresh && c.words.length ? `${url}/srt` : undefined} />}
+          {tab === "post" && <Post key={tick} c={c} edit={edit} disclosure={r.brand.disclosure} to={plan?.translation ?? undefined} base={url} video={fresh ? `${url}/video?v=${state.at}` : undefined} srt={fresh && c.words.length ? `${url}/srt` : undefined} />}
         </div>
       </div>
     </div>
   );
 }
 
-function Post({ c, edit, disclosure, srt, to, base }: { base: string; to?: Translation; c: Clip; edit: (v: Partial<Clip>) => void; disclosure: string; srt?: string }) {
+function Post({ c, edit, disclosure, srt, to, base, video }: { base: string; video?: string; to?: Translation; c: Clip; edit: (v: Partial<Clip>) => void; disclosure: string; srt?: string }) {
   const { toast, boot } = useStore();
   const out = (x: string) => to?.lines.find((l) => l.text === x.trim())?.out || x; // copied in the language of the subtitles
   const [tags, setTags] = useState(c.hashtags.map((h) => `#${h}`).join(" "));
@@ -230,7 +230,7 @@ function Post({ c, edit, disclosure, srt, to, base }: { base: string; to?: Trans
       {ideas.length > 0 && <div className="ideas" role="group" aria-label="Other titles from the clip">{ideas.map((x) => <button type="button" key={x} className="btn" aria-pressed={x === c.title} onClick={() => edit({ title: x })}>{x}</button>)}</div>}
       <Text label="Description" multi={4} value={c.description} onChange={(description) => edit({ description })} placeholder="A sentence or a question for your viewers" />
       <Text label="Hashtags" multi={2} value={tags} onChange={(v) => { setTags(v); edit({ hashtags: v.split(/[\s,]+/).map((x) => x.replace(/^#+/, "")).filter(Boolean) }); }} />
-      <div><button type="button" className="btn" onClick={() => navigator.clipboard.writeText(text).then(() => toast("Text copied"), () => toast("The browser does not allow copying here.", true))}><Icon n="copy" />{to ? `Copy post text in ${boot.languages[to.to]}` : "Copy post text"}</button>
+      <div><button type="button" className="btn" onClick={() => copyText(text).then((ok) => toast(ok ? "Text copied" : "The browser does not allow copying here.", !ok))}><Icon n="copy" />{to ? `Copy post text in ${boot.languages[to.to]}` : "Copy post text"}</button>{video && <Share url={video} name={c.title} text={text} />}
         {srt && <a className="btn quiet" href={srt}><Icon n="down" />Subtitles as SRT</a>}</div>
       <div className="explain"><span className="label">Continue in another editor</span>
         <p>The cut list opens in DaVinci Resolve, Premiere Pro and Avid, together with the original video.</p>

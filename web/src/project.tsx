@@ -6,7 +6,7 @@ import { LookSide, RATIO } from "./preview";
 import { RecipeEditor } from "./recipe";
 import type { Clip, Project, Recipe } from "./types";
 import { Transcript } from "./transcript";
-import { Danger, Dialog, Icon, reasonText, Score, Share, SIGNALS, STAGE, useStore } from "./ui";
+import { Danger, Dialog, Icon, copyText, reasonText, Score, Share, SIGNALS, STAGE, useStore } from "./ui";
 
 export const topSignal = (c: Clip) => SIGNALS.filter((s) => c.parts[s.id] !== undefined).sort((a, b) => c.parts[b.id]! - c.parts[a.id]!)[0]?.id ?? "flow";
 export const mergeRecipe = (r: Recipe, c: Clip): Recipe => {
@@ -88,10 +88,10 @@ export function ProjectPage({ id, clip }: { id: string; clip?: string }) {
       {view.clips.length > 0 && (!working || view.stage === "polish") && <>
         <div className="bar">
           <h2>{view.clips.length === 1 ? "1 clip" : `${view.clips.length} clips`}</h2>
-          <div className="seg small" role="radiogroup" aria-label="Order">
+          {view.clips.length > 1 && <div className="seg small" role="radiogroup" aria-label="Order">
             <button type="button" role="radio" aria-checked={sort === "score"} onClick={() => setSort("score")}>By score</button>
             <button type="button" role="radio" aria-checked={sort === "time"} onClick={() => setSort("time")}>Chronological</button>
-          </div>
+          </div>}
           {picked.size > 0 && <button type="button" className="btn quiet" onClick={() => setPicked(new Set())}>{picked.size} selected <Icon n="close" /></button>}
           {picked.size > 0 && !working && <Danger confirm={`Delete ${picked.size === 1 ? "1 clip" : `${picked.size} clips`}?`} onConfirm={() => act(async () => { for (const c of picked) await del(`/api/projects/${id}/clips/${c}`); })}><Icon n="trash" />Delete selected</Danger>}
           <span className="grow" />
@@ -199,7 +199,7 @@ function Card({ p, c, picked, onPick, act }: { p: Project; c: Clip; picked: bool
           {r.file && !waiting && !c.dirty && <a className="btn" href={`${base}/video?download=true`} title={megabytes(r.size)}><Icon n="down" />Download</a>}
           {r.file && !waiting && !c.dirty && (r.cover || r.also?.length > 0) && <More base={base} r={r} />}
           {r.file && !waiting && !c.dirty && <Share url={`${base}/video?v=${r.at}`} name={c.title} text={text} />}
-          <button type="button" className="btn icon-only quiet" title="Copy the title, description and hashtags" aria-label="Copy post text" onClick={() => navigator.clipboard.writeText(text).then(() => toast("Text copied"), () => toast("The browser does not allow copying here.", true))}><Icon n="copy" /></button>
+          <button type="button" className="btn icon-only quiet" title="Copy the title, description and hashtags" aria-label="Copy post text" onClick={() => copyText(text).then((ok) => toast(ok ? "Text copied" : "The browser does not allow copying here.", !ok))}><Icon n="copy" /></button>
           {!waiting && <Danger className="btn icon-only quiet" confirm="Are you sure?" onConfirm={() => act(() => del(base))}><Icon n="trash" /></Danger>}
         </div>
       </div>
