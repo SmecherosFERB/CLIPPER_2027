@@ -167,6 +167,7 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
   const custom = Object.keys(c.overrides).length > 0;
   return (
     <div className="editor">
+      <h1 className="unseen">{c.title}</h1>
       <div className="head">
         <a className="btn quiet" href={`#/p/${p.id}`} title="All clips"><Icon n="grid" />All clips</a>
         {order.length > 1 && <span className="step">

@@ -370,7 +370,7 @@ function FontPick({ value, onChange }: { value: string; onChange: (v: string) =>
     <div className="assets">
       <Pick label="Font" value={value} options={boot.fonts.map((f) => ({ v: f.name, t: f.name.replace(/ (ExtraBold|Bold)$/, ""), font: f.name }))} onChange={onChange} />
       <button type="button" className="btn icon-only" aria-label="Upload a font" title="Upload a font (TTF or OTF)" onClick={() => file.current!.click()}><Icon n="up" /></button>
-      {own && <Danger className="btn icon-only quiet" confirm="Sure?" onConfirm={async () => { try { const x = await del<{ fonts: Font[] }>(`/api/fonts/${own.file}`); setBoot((b) => ({ ...b, fonts: x.fonts })); onChange("Montserrat ExtraBold"); } catch (e) { toast((e as Error).message, true); } }}><Icon n="trash" /></Danger>}
+      {own && <Danger className="btn icon-only quiet" label="Delete this font" confirm="Sure?" onConfirm={async () => { try { const x = await del<{ fonts: Font[] }>(`/api/fonts/${own.file}`); setBoot((b) => ({ ...b, fonts: x.fonts })); onChange("Montserrat ExtraBold"); } catch (e) { toast((e as Error).message, true); } }}><Icon n="trash" /></Danger>}
       <input ref={file} type="file" hidden accept=".ttf,.otf" onChange={(e) => { add(e.target.files?.[0]); e.target.value = ""; }} />
     </div>
   );

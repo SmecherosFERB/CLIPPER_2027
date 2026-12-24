@@ -200,7 +200,7 @@ function Card({ p, c, picked, onPick, act }: { p: Project; c: Clip; picked: bool
           {r.file && !waiting && !c.dirty && (r.cover || r.also?.length > 0) && <More base={base} r={r} />}
           {r.file && !waiting && !c.dirty && <Share url={`${base}/video?v=${r.at}`} name={c.title} text={text} />}
           <button type="button" className="btn icon-only quiet" title="Copy the title, description and hashtags" aria-label="Copy post text" onClick={() => copyText(text).then((ok) => toast(ok ? "Text copied" : "The browser does not allow copying here.", !ok))}><Icon n="copy" /></button>
-          {!waiting && <Danger className="btn icon-only quiet" confirm="Are you sure?" onConfirm={() => act(() => del(base))}><Icon n="trash" /></Danger>}
+          {!waiting && <Danger className="btn icon-only quiet" label="Delete clip" confirm="Are you sure?" onConfirm={() => act(() => del(base))}><Icon n="trash" /></Danger>}
         </div>
       </div>
     </article>

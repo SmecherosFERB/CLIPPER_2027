@@ -174,7 +174,7 @@ export const Group = ({ title, hint, children }: { title?: string; hint?: string
 );
 
 /** Button that needs a second press for actions that cannot be undone. */
-export function Danger({ children, confirm, onConfirm, className = "btn quiet" }: { children: ReactNode; confirm: string; onConfirm: () => void; className?: string }) {
+export function Danger({ children, confirm, onConfirm, className = "btn quiet", label }: { children: ReactNode; confirm: string; onConfirm: () => void; className?: string; label?: string }) { // label: for a button with only an icon
   const [ask, setAsk] = useState(false);
   useEffect(() => {
     if (!ask) return;
@@ -182,7 +182,7 @@ export function Danger({ children, confirm, onConfirm, className = "btn quiet" }
     return () => clearTimeout(t);
   }, [ask]);
   return (
-    <button type="button" className={`${className} ${ask ? "danger" : ""}`} onClick={() => (ask ? (setAsk(false), onConfirm()) : setAsk(true))}>
+    <button type="button" className={`${className} ${ask ? "danger" : ""}`} title={label} aria-label={ask ? undefined : label} onClick={() => (ask ? (setAsk(false), onConfirm()) : setAsk(true))}>
       {ask ? confirm : children}
     </button>
   );
