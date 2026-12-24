@@ -21,10 +21,10 @@ import uuid
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
@@ -33,7 +33,28 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 
-from . import __version__, brain, bumper, channels, config, deliver, download, effects, fonts, inserts, jobs, llm, look, media, presets, report, store, transcribe, translate
+from . import (
+    __version__,
+    brain,
+    bumper,
+    channels,
+    config,
+    deliver,
+    download,
+    effects,
+    fonts,
+    inserts,
+    jobs,
+    llm,
+    look,
+    media,
+    presets,
+    report,
+    store,
+    transcribe,
+    transcript,
+    translate,
+)
 from . import lexicon as lx
 from .annotate import EMOJI
 from .edl import edl
@@ -871,6 +892,36 @@ def share_look(pid: str, cid: str):
     return project(pid)
 
 
+def _said(pid: str):
+    store.get(pid)
+    ws = transcript.words(store.folder(pid))
+    if not ws:
+        raise HTTPException(404, "This video has no transcript: nobody speaks in it, or the analysis is not finished.")
+    return ws
+
+
+@app.get("/api/projects/{pid}/transcript")
+def read_transcript(pid: str, form: Literal["", "txt", "srt"] = ""):
+    ws = _said(pid)
+    if not form:
+        return dict(rows=transcript.rows(ws))
+    name = quote(Path(_source_name(store.get(pid))).stem)
+    return Response(getattr(transcript, {"txt": "text", "srt": "srt"}[form])(ws), media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{name}.{form}"})
+
+
+@app.get("/api/projects/{pid}/similar")
+def similar(pid: str, q: str = Query(min_length=2, max_length=200)):
+    """The sentences closest in meaning, as positions in the transcript."""
+    _said(pid)
+    try:
+        return dict(found=transcript.similar(store.folder(pid), q))
+    except brain.Unavailable:
+        raise HTTPException(400, "Search by meaning needs a model that could not be downloaded. Exact words still work.") from None
+    finally:
+        jobs.cool()  # the model leaves the memory when nobody searches any more
+
+
 class NewClip(BaseModel):
     start: float = Field(ge=0)
     end: float
@@ -936,7 +987,7 @@ def clip_titles(pid: str, cid: str):
     try:
         return [t for t in make_titles(raw, embed=brain.meaning if brain.ready()["meaning"] else None, most=5) if t != c.title.strip()][:4]
     finally:
-        jobs._cool()  # the model leaves the memory when it is no longer needed
+        jobs.cool()  # the model leaves the memory when it is no longer needed
 
 
 @app.get("/api/projects/{pid}/clips/{cid}/plan")

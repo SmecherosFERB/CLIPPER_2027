@@ -46,7 +46,7 @@ def resize(n: int) -> None:
 def _submit(pid: str, cid: str, ev: threading.Event) -> None:
     for _ in range(3):
         try:
-            _renders.submit(_render, pid, cid, ev).add_done_callback(lambda _: _cool())
+            _renders.submit(_render, pid, cid, ev).add_done_callback(lambda _: cool())
             return
         except RuntimeError:  # the queue was just changed from Settings
             time.sleep(.05)
@@ -166,7 +166,7 @@ def start(pid: str, again: bool = False) -> None:
         p.status, p.stage, p.progress, p.error, p.notes = "queued", "queued", 0, "", []
         if not again:
             p.tries = 0
-    _analysis.submit(_run, pid, ev).add_done_callback(lambda _: _cool())
+    _analysis.submit(_run, pid, ev).add_done_callback(lambda _: cool())
 
 
 def _run(pid: str, ev: threading.Event) -> None:
@@ -515,7 +515,7 @@ def _down(x: np.ndarray, n: int) -> list[float]:
 
 
 def _refine(d: Path, start: float, end: float, lang: str, notes: list[str]) -> list[list] | None:
-    _cool()
+    cool()
     try:
         return transcribe.refine(d / "audio.wav", start, end, lang, stop=lambda: _closing)
     except media.Cancelled:
@@ -584,7 +584,7 @@ def refine_later(pid: str, cid: str, start: float, end: float) -> None:
         waiting.append((start, end))
         if len(waiting) > 1:
             return  # already queued
-    _texts.submit(_do_later, pid, cid).add_done_callback(lambda _: _cool())
+    _texts.submit(_do_later, pid, cid).add_done_callback(lambda _: cool())
 
 
 def _do_later(pid: str, cid: str) -> None:
@@ -677,7 +677,7 @@ def mark_later(pid: str, cid: str) -> None:
             mark(pid, cid)
         finally:
             _marking.discard(cid)
-    _texts.submit(go).add_done_callback(lambda _: _cool())
+    _texts.submit(go).add_done_callback(lambda _: cool())
 
 
 _translating: set[str] = set()
@@ -716,7 +716,7 @@ def translate_later(pid: str, cid: str, again: bool = False) -> tuple[bool, str]
             _untranslated[cid] = str(e) if isinstance(e, media.MediaError) else "The subtitles could not be translated. The details are in Settings, Diagnostics."
         finally:
             _translating.discard(cid)
-    _texts.submit(go).add_done_callback(lambda _: _cool())
+    _texts.submit(go).add_done_callback(lambda _: cool())
     return True, ""
 
 
@@ -764,7 +764,7 @@ _going = 0
 _rest: threading.Timer | None = None
 
 
-def _cool() -> None:
+def cool() -> None:
     """After every job, return the freed memory; ten minutes after the last one, the models too (up to a few GB)."""
     global _rest
     give_back()

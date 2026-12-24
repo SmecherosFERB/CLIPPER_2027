@@ -5,6 +5,7 @@ import { Presets, useRecipeDraft } from "./home";
 import { LookSide, RATIO } from "./preview";
 import { RecipeEditor } from "./recipe";
 import type { Clip, Project, Recipe } from "./types";
+import { Transcript } from "./transcript";
 import { Danger, Dialog, Icon, reasonText, Score, SIGNALS, STAGE, useStore } from "./ui";
 
 export const topSignal = (c: Clip) => SIGNALS.filter((s) => c.parts[s.id] !== undefined).sort((a, b) => c.parts[b.id]! - c.parts[a.id]!)[0]?.id ?? "flow";
@@ -54,6 +55,7 @@ export function ProjectPage({ id, clip }: { id: string; clip?: string }) {
   if (current) return <Editor key={current.id} p={view} c={current} onProject={setP} onChange={(c) => setP((x) => x && { ...x, clips: x.clips.map((y) => (y.id === c.id ? { ...c, render: y.render } : y)) })} />;
 
   const act = async (f: () => Promise<unknown>, ok?: string) => { try { await f(); if (ok) toast(ok); await load(); } catch (e) { toast((e as Error).message, true); } };
+  const addClip = (a: number, b: number) => act(async () => { const c = await post<Clip>(`/api/projects/${id}/clips`, { start: a, end: b }); await load(); location.hash = `#/p/${id}/${c.id}`; });
   const working = view.status === "running" || view.status === "queued";
   const clips = [...view.clips].sort((a, b) => (sort === "score" ? b.score - a.score : a.start - b.start));
   const todo = view.clips.filter((c) => (c.dirty || c.render.status !== "done") && !["queued", "running"].includes(c.render.status) && (!picked.size || picked.has(c.id)));
@@ -80,7 +82,8 @@ export function ProjectPage({ id, clip }: { id: string; clip?: string }) {
       )}
       {view.status === "ready" && view.notes.map((n) => <div key={n} className="notice"><p>{n}</p></div>)}
 
-      {view.curve && s.duration > 0 && !working && <Strip p={view} onAdd={(a, b) => act(async () => { const c = await post<Clip>(`/api/projects/${id}/clips`, { start: a, end: b }); await load(); location.hash = `#/p/${id}/${c.id}`; })} />}
+      {view.curve && s.duration > 0 && !working && <Strip p={view} onAdd={addClip} />}
+      {s.duration > 0 && view.status === "ready" && <Transcript p={view} onAdd={addClip} />}
 
       {view.clips.length > 0 && (!working || view.stage === "polish") && <>
         <div className="bar">

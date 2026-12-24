@@ -26,6 +26,7 @@ Every finished stage is reused. After a restart, or when you search again with o
 | `brain.py`, `annotate.py` | the small local models: meaning, speakers, studio voice; emoji and speakers for the words of a clip |
 | `channels.py` | channels and playlists: listing, following, taking new videos |
 | `deliver.py` | file names; finished clips copied to a folder and announced with a message |
+| `transcript.py` | everything said in a video: sentences, files to download, search by meaning |
 | `marian.py` | the translation models for pairs of languages, converted on this computer |
 | `translate.py` | translated subtitles: sentences, the local model or the AI, words placed back over the speech |
 | `compose.py`, `look.py`, `effects.py`, `inserts.py` | one frame of the clip: panels, background, color, transitions and their sounds, pictures and videos on top |
