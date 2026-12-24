@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import marian
 from .config import MODELS, swap
 from .media import Cancelled
 from .safe import need_disk, tight
@@ -43,6 +44,7 @@ EXTRA = {  # large and rarely needed: only on request
         ("shared_vocabulary.json", "7eb5d0ff184c6095c7c10f9911c0aea492250abd12854f9c3d787c64b1c6397e", 2_796_509))},
     "translate/model.bin": (f"{_L}/model.bin", "c97df052a558895317312470e1ff7cb8eae5416f7ae16214a2983c6853dd3ce5", 1_249_655_149),
     "translate-small/model.bin": (f"{_S}/model.bin", "d6703dd9f920ff896e45c3d97b490761bed5944937b90bbe6a7245f5652542d4", 490_667_713),
+    **{f"opus-{n}/{f}": (f"{_HF}/Helsinki-NLP/{repo}/resolve/{rev}/{f}", *x) for n, (repo, rev, files) in marian.MODELS.items() for f, x in zip(marian.FILES, files)},
 }
 arriving: dict[str, float] = {}  # name -> how much of it was downloaded, 0-1
 _busy = threading.Lock()  # one download at a time
@@ -127,7 +129,7 @@ def session(name: str, threads: int = 4):
 
 def ready() -> dict[str, bool]:
     """Which abilities have their files on disk (for diagnostics)."""
-    return dict(translate=any((MODELS / d / "model.bin").exists() for d in ("translate", "translate-small")), meaning=all((MODELS / f).exists() for f in ("meaning.onnx", "meaning.json")), speakers=(MODELS / "speaker.onnx").exists(),
+    return dict(translate=any(True for d in ("translate", "translate-small", "opus-*/ready") for _ in MODELS.glob(f"{d}/model.bin")), meaning=all((MODELS / f).exists() for f in ("meaning.onnx", "meaning.json")), speakers=(MODELS / "speaker.onnx").exists(),
                 studio=all((MODELS / f).exists() for f in ("studio.onnx", "studio.bin")))
 
 

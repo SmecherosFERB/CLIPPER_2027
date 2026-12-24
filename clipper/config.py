@@ -57,6 +57,9 @@ class Settings(BaseModel):
     render_workers: int = Field(default_factory=_workers, ge=1, le=8)
     vocabulary: str = Field("", max_length=600)  # proper names and terms, so the transcription spells them correctly
     censor_words: str = Field("", max_length=600)  # on top of the built-in list
+    out_folder: str = Field("", max_length=500)  # finished clips are copied here
+    webhook: str = Field("", max_length=1000)  # a message goes here when clips are ready
+    keep_days: int = Field(0, ge=0, le=3650)  # videos nobody touched for this long are deleted; 0 = never
     cookies_browser: Literal["", "chrome", "firefox", "edge", "brave", "opera", "safari"] = ""
 
 

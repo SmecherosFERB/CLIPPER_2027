@@ -361,7 +361,7 @@ function CaptionsTab({ r, set }: T) {
             { v: "word", t: "One word at a time" }, { v: "reveal", t: "Words build up" }, { v: "plain", t: "No animation" }]} />
         </div>
         <Pick label="Language" value={c.translate} onChange={(v) => set("captions", { translate: v })} options={[{ v: "", t: "As spoken in the video" }, ...Object.entries(boot.languages).map(([v, t]) => ({ v, t: `Translate into ${t}` }))]}
-          hint={!c.translate ? undefined : boot.ai ? "The subtitles and the title are translated by the AI from Settings. You can correct every line in the clip editor." : "The subtitles and the title are translated on this computer, for free. The first time a 1.3 GB model is downloaded. You can correct every line in the clip editor."} />
+          hint={!c.translate ? undefined : boot.ai ? "The subtitles and the title are translated by the AI from Settings. You can correct every line in the clip editor." : "The subtitles and the title are translated on this computer, for free. The first time, the model for that language is downloaded (0.5 to 1.3 GB). You can correct every line in the clip editor."} />
         <Group title="Text">
           <div className="row-fields">
             <Slider label="Size" value={c.size} min={1.5} max={10} step={0.1} show={(v) => v.toFixed(1)} onChange={(v) => set("captions", { size: v })} />

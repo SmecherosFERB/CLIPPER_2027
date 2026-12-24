@@ -21,7 +21,8 @@ _ID = re.compile(r"^[a-f0-9]{8,32}$")
 
 
 def on_change(fn) -> None:
-    _listeners.append(fn)
+    if fn not in _listeners:
+        _listeners.append(fn)
 
 
 def _emit(kind: str, p: Project | None, pid: str) -> None:

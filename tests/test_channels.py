@@ -140,3 +140,26 @@ def test_listing_errors(monkeypatch):
     Bad.extract_info = lambda *a, **k: dict(title="x", entries=iter([None, dict(id="q")]))
     with pytest.raises(MediaError, match="No videos"):
         download.listing("https://www.youtube.com/@x/videos")
+
+
+def test_old_videos(client):
+    from clipper import config
+    p = channels.begin(vid(20)["url"], "old", Recipe())
+    later = time.time() + 8 * 86400
+    with store.edit(p.id) as q:
+        q.status = "ready"
+    assert jobs.tidy(later) == []  # off unless chosen
+    client.put("/api/settings", json=dict(values=dict(keep_days=7)))
+    try:
+        assert p.id not in jobs.tidy(time.time())
+        with store.edit(p.id) as q:
+            q.status = "running"
+        assert p.id not in jobs.tidy(later)
+        with store.edit(p.id) as q:
+            q.status = "error"
+        with pytest.MonkeyPatch.context() as m:  # only this one: other tests keep theirs
+            m.setattr(store, "all_projects", lambda: [store.get(p.id)])
+            assert jobs.tidy(later) == [p.id]
+        assert not store.folder(p.id).exists()
+    finally:
+        config.save_settings(config.Settings())

@@ -5,13 +5,13 @@ import { ACCENTS, canNotify, chime, setPrefs, usePrefs } from "./prefs";
 import type { Preset, Recipe, Settings } from "./types";
 import { Danger, Group, Icon, type NavItem, Pick, Sections, Seg, Slider, Text, Toggle, useStore } from "./ui";
 
-type Id = "appearance" | "ai" | "youtube" | "channels" | "transcription" | "dictionary" | "performance" | "recipes" | "storage" | "shortcuts" | "versions" | "diagnostics";
+type Id = "appearance" | "ai" | "youtube" | "channels" | "delivery" | "transcription" | "dictionary" | "performance" | "recipes" | "storage" | "shortcuts" | "versions" | "diagnostics";
 const NAV: NavItem<Id>[] = [
-  { id: "appearance", name: "Appearance", icon: "brush" }, { id: "ai", name: "Artificial intelligence", icon: "spark" }, { id: "youtube", name: "YouTube", icon: "tube" }, { id: "channels", name: "Channels", icon: "follow" },
+  { id: "appearance", name: "Appearance", icon: "brush" }, { id: "ai", name: "Artificial intelligence", icon: "spark" }, { id: "youtube", name: "YouTube", icon: "tube" }, { id: "channels", name: "Channels", icon: "follow" }, { id: "delivery", name: "Delivery", icon: "box" },
   { id: "transcription", name: "Transcription", icon: "mic" }, { id: "dictionary", name: "Dictionary", icon: "book" }, { id: "performance", name: "Performance", icon: "chip" },
   { id: "recipes", name: "Recipes", icon: "frame" }, { id: "storage", name: "Storage", icon: "disk" }, { id: "shortcuts", name: "Shortcuts", icon: "keys" }, { id: "versions", name: "Versions", icon: "info" }, { id: "diagnostics", name: "Diagnostics", icon: "pulse" },
 ];
-const SERVER: Id[] = ["ai", "youtube", "transcription", "dictionary", "performance"]; // these have a save button; the rest applies immediately
+const SERVER: Id[] = ["ai", "youtube", "transcription", "dictionary", "performance", "delivery"]; // these have a save button; the rest applies immediately
 const plan = ([a, b]: [string, string]) => (a === b ? a : `${a} then ${b}`);
 interface Sys { encoder: string; device: string; models: [string, string]; models_en: [string, string]; data: string; versions: Record<string, string>; threads: number; codecs: string[]; local: Record<"meaning" | "speakers" | "studio" | "translate", boolean>; local_busy: boolean }
 interface Disk { projects: { id: string; title: string; bytes: number }[]; models: number; library: number; free: number }
@@ -41,11 +41,12 @@ export function SettingsPage({ at }: { at?: string }) {
         {tab === "ai" && <><AiPart {...x} /><LocalPart sys={sys} reload={loadSys} /></>}
         {tab === "youtube" && <TubePart {...x} />}
         {tab === "channels" && <ChannelsPart />}
+        {tab === "delivery" && <DeliveryPart {...x} />}
         {tab === "transcription" && <SpeechPart {...x} />}
         {tab === "dictionary" && <WordsPart {...x} />}
         {tab === "performance" && <SpeedPart {...x} />}
         {tab === "recipes" && <PresetsPart />}
-        {tab === "storage" && <DiskPart />}
+        {tab === "storage" && <DiskPart {...x} />}
         {tab === "shortcuts" && <KeysPart />}
         {tab === "versions" && <AboutPart sys={sys} />}
         {tab === "diagnostics" && <ReportPart />}
@@ -106,7 +107,7 @@ function AiPart({ s, up, save }: Part) {
   );
 }
 
-const LOCAL = [["meaning", "Understands meaning", "Chooses clips and emoji by what is said, in over 50 languages. 135 MB."], ["speakers", "Tells voices apart", "A subtitle color for each person. 29 MB."], ["studio", "Studio voice", "Removes noise and echo. 9 MB."], ["translate", "Translates subtitles", "Into 25 languages. Only downloaded if you choose a language, 1.3 GB."]] as const;
+const LOCAL = [["meaning", "Understands meaning", "Chooses clips and emoji by what is said, in over 50 languages. 135 MB."], ["speakers", "Tells voices apart", "A subtitle color for each person. 29 MB."], ["studio", "Studio voice", "Removes noise and echo. 9 MB."], ["translate", "Translates subtitles", "Into 25 languages. Only downloaded if you choose a language, 0.5 to 1.3 GB."]] as const;
 /** The small models that run on this computer. */
 function LocalPart({ sys, reload }: { sys: Sys | null; reload: () => void }) {
   const { toast } = useStore();
@@ -205,7 +206,31 @@ function PresetsPart() {
   );
 }
 
-function DiskPart() {
+function DeliveryPart({ s, up }: Part) {
+  const { toast } = useStore();
+  const [busy, setBusy] = useState(false);
+  const test = async () => {
+    setBusy(true);
+    try { await post("/api/settings/message", { url: s.webhook }); toast("Message sent. Check that it arrived."); } catch (e) { toast((e as Error).message, true); }
+    setBusy(false);
+  };
+  return (
+    <>
+      <p className="dim">What happens to finished clips when you are not at the screen. Made for followed channels, but works for every video.</p>
+      <Group title="Copy to a folder">
+        <Text label="Folder" value={s.out_folder} placeholder="/clips" onChange={(out_folder) => up({ out_folder })}
+          hint="Every finished clip is copied here, in a folder for each video, named as set in Export. If you render a clip again, its copy is replaced. In Docker, first add the folder under volumes in the compose file." />
+      </Group>
+      <Group title="Send a message">
+        <Text label="Webhook address" value={s.webhook} placeholder="https://discord.com/api/webhooks/..." onChange={(webhook) => up({ webhook })}
+          hint="Discord, Slack, Telegram, ntfy, or any address that accepts JSON (n8n, Home Assistant). The message holds the video name and the titles of its clips. For Telegram: https://api.telegram.org/bot<token>/sendMessage?chat_id=<number>" />
+        <div className="actions"><button type="button" className="btn" disabled={!s.webhook.trim() || busy} onClick={test}><Icon n="sound" />{busy ? "Sending" : "Send a test message"}</button></div>
+      </Group>
+    </>
+  );
+}
+
+function DiskPart({ s, up }: Part) {
   const { toast } = useStore();
   const [d, setD] = useState<Disk | null>(null);
   const load = () => get<Disk>("/api/storage").then(setD).catch((e) => toast(e.message, true));
@@ -223,6 +248,10 @@ function DiskPart() {
           <Danger className="btn quiet" confirm="Delete it for good?" onConfirm={async () => { try { await del(`/api/projects/${p.id}`); await load(); } catch (e) { toast((e as Error).message, true); } }}><Icon n="trash" />Delete</Danger></li>)}</ul>
         <p className="hint">Deleting removes the source video and all its clips.</p>
       </Group>}
+      <Group title="Old videos">
+        <Pick label="Delete videos automatically" value={String(s.keep_days)} onChange={(v) => up({ keep_days: +v })} options={[...new Set([0, 3, 7, 14, 30, 90, s.keep_days])].map((n) => ({ v: String(n), t: n ? `After ${n} days without a change` : "Never" }))}
+          hint="Useful when you follow channels. The clips are deleted too, so download the ones you want to keep." />
+      </Group>
     </>
   );
 }

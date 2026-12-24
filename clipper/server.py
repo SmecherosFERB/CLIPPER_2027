@@ -33,7 +33,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 
-from . import __version__, brain, bumper, channels, config, download, effects, fonts, inserts, jobs, llm, look, media, presets, report, store, transcribe, translate
+from . import __version__, brain, bumper, channels, config, deliver, download, effects, fonts, inserts, jobs, llm, look, media, presets, report, store, transcribe, translate
 from . import lexicon as lx
 from .annotate import EMOJI
 from .edl import edl
@@ -100,6 +100,7 @@ async def lifespan(_: FastAPI):
         log.warning("temporary folder: %s", e)
     waiting = store.load_all()
     store.on_change(_broadcast)
+    store.on_change(deliver.heard)
     jobs.resume(*waiting)
     jobs.resume_previews()
     channels.watch()
@@ -319,11 +320,26 @@ def put_settings(body: SettingsIn):
         new["llm_api_key"] = ""  # one provider's key is never sent to another
     if new.get("llm_base_url") not in (None, cur["llm_base_url"]) and "llm_api_key" not in new:
         new["llm_api_key"] = ""
+    for k, check in (("out_folder", deliver.check_folder), ("webhook", deliver.check_address)):
+        if k in new:
+            new[k] = str(new[k] or "").strip()
+            if new[k] and new[k] != cur[k]:
+                check(new[k])
     s = config.Settings.model_validate(cur | new)
     config.save_settings(s)
     jobs.resize(s.render_workers)
     lx.use_extra(s.censor_words)
     return _public(s)
+
+
+class Message(BaseModel):
+    url: str = Field(max_length=1000)
+
+
+@app.post("/api/settings/message")
+def test_message(body: Message):
+    deliver.send(body.url.strip(), "Clipper can reach you here", "You get a message like this one when clips are ready.", event="test")
+    return dict(ok=True)
 
 
 @app.post("/api/settings/test")
@@ -642,13 +658,9 @@ def project(pid: str):
     return out
 
 
-def _published(p: Project, c: Clip) -> Clip:
-    return translate.posted(store.folder(p.id), c, c.recipe(p.recipe), p.source.language)
-
-
 def _post(p: Project, c: Clip) -> dict:
     """The title and the description to copy, in the language of the subtitles."""
-    c = _published(p, c)
+    c = deliver.published(p, c)
     return dict(title=c.title, description=c.description)
 
 
@@ -974,20 +986,20 @@ def clip_video(pid: str, cid: str, download: bool = False, aspect: str = ""):
     if aspect and aspect not in c.render.also:
         raise HTTPException(404, "This format has not been rendered.")
     tail = "_" + aspect.replace(":", "x") if aspect else ""
-    return _file(store.folder(pid) / "clips" / f"{cid}{tail}.mp4", file_name(p, c) + tail + ".mp4" if download else None)
+    return _file(store.folder(pid) / "clips" / f"{cid}{tail}.mp4", deliver.file_name(p, c) + tail + ".mp4" if download else None)
 
 
 @app.get("/api/projects/{pid}/clips/{cid}/cover")
 def clip_cover(pid: str, cid: str):
     p = store.get(pid)
     c = _clip(p, cid)
-    return _file(store.folder(pid) / "clips" / f"{cid}.jpg", file_name(p, c) + ".jpg")
+    return _file(store.folder(pid) / "clips" / f"{cid}.jpg", deliver.file_name(p, c) + ".jpg")
 
 
 @app.get("/api/projects/{pid}/clips/{cid}/srt")
 def clip_srt(pid: str, cid: str):
     c = _clip(store.get(pid), cid)
-    return _file(store.folder(pid) / "clips" / f"{cid}.srt", _name(c) + ".srt")
+    return _file(store.folder(pid) / "clips" / f"{cid}.srt", deliver.clip_name(c) + ".srt")
 
 
 @app.get("/api/projects/{pid}/clips/{cid}/edl")
@@ -995,35 +1007,13 @@ def clip_edl(pid: str, cid: str):
     p = store.get(pid)
     c = _clip(p, cid)
     text = edl(c.title, _source_name(p), timeline(store.folder(pid), p.source, c, c.recipe(p.recipe)).keep, c.start, c.recipe(p.recipe).cuts.speed, p.source.fps, p.source.has_audio)
-    return Response(text, media_type="text/plain; charset=utf-8", headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(_name(c))}.edl"})
+    return Response(text, media_type="text/plain; charset=utf-8", headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(deliver.clip_name(c))}.edl"})
 
 
 def _file(f: Path, name: str | None = None, cache: bool = False) -> FileResponse:
     if not f.is_file():
         raise HTTPException(404, "The file does not exist yet.")
     return FileResponse(f, filename=name, headers={"Cache-Control": "private, max-age=3600" if cache else "no-cache"})
-
-
-def _name(c: Clip) -> str:
-    t = re.sub(r"[^\w\s-]", "", c.title, flags=re.U).strip()
-    return (re.sub(r"\s+", "_", t)[:60] or f"clip_{c.id}")
-
-
-def file_name(p: Project, c: Clip, nr: int = 0) -> str:
-    """The file name, from the template in Export."""
-    c = _published(p, c)
-    def clean(t: str, most: int = 60) -> str:
-        return re.sub(r"[\s_]+", "_", re.sub(r"[^\w\s-]", "", t, flags=re.U).strip())[:most].strip("_-")
-    nr = nr or next((i for i, x in enumerate(p.clips, 1) if x.id == c.id), 1)
-    vals = {"nr": f"{nr:02d}", "title": _name(c), "score": str(c.score), "source": clean(p.source.title) or "video", "date": time.strftime("%Y-%m-%d", time.localtime(p.created))}
-    t = re.sub(r"\{(\w+)\}", lambda m: vals.get(m[1], ""), c.recipe(p.recipe).export.name)
-    return clean(t.replace("/", "_"), 120) or f"clip_{c.id}"
-
-
-def caption_text(p: Project, c: Clip) -> str:
-    r, c = c.recipe(p.recipe), _published(p, c)
-    tags = " ".join("#" + h for h in c.hashtags)
-    return "\n\n".join(x for x in (r.brand.disclosure.strip(), c.title, c.description, tags) if x)
 
 
 @app.get("/api/projects/{pid}/zip")
@@ -1043,7 +1033,7 @@ def zip_all(pid: str, ids: str = ""):
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
         for i, c in enumerate(clips, 1):
             ex = c.recipe(p.recipe).export
-            base = file_name(p, c, i)
+            base = deliver.file_name(p, c, i)
             while base in used:  # a template without {nr} can give two clips the same name
                 base = f"{base}_{i}"
             used.add(base)
@@ -1061,7 +1051,7 @@ def zip_all(pid: str, ids: str = ""):
             if ex.srt and srt.exists():
                 z.write(srt, base + ".srt")
             if ex.txt:
-                z.writestr(base + ".txt", caption_text(p, c))
+                z.writestr(base + ".txt", deliver.caption_text(p, c))
             # formulas must not run when the file is opened in Excel
             safe = ["'" + x if x.startswith(("=", "+", "-", "@")) else x for x in _post(p, c).values()]
             w.writerow([base + ".mp4", c.score, c.start, c.end, *safe, " ".join("#" + h for h in c.hashtags), p.source.url])

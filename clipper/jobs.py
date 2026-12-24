@@ -113,6 +113,26 @@ def resume(todo: list[str], renders: list[tuple[str, list[str]]]) -> None:
                 _finish(pid, "error", explain(e))
 
 
+def tidy(now: float) -> list[str]:
+    """Deletes the videos nobody touched for the number of days chosen in Settings."""
+    days = load_settings().keep_days
+    gone = []
+    for p in store.all_projects() if days else []:
+        if p.status in ("queued", "running") or any(c.render.status in ("queued", "running") for c in p.clips):
+            continue
+        try:
+            last = max(p.created, (store.folder(p.id) / "project.json").stat().st_mtime)
+        except OSError:
+            continue
+        if now - last > days * 86400:
+            log.info("deleting %s, untouched for %s days", p.id, days)
+            cancel(p.id)
+            cancel_preview(p.id)
+            store.delete(p.id)
+            gone.append(p.id)
+    return gone
+
+
 def resume_previews() -> None:
     for p in store.all_projects():
         if p.source.file and p.source.duration and not p.source.preview:

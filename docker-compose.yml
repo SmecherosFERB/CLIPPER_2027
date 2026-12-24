@@ -9,6 +9,8 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes:
       - clipper-data:/data
+      # finished clips in a folder of yours (user 1000 must be allowed to write in it): remove the # below, then write /clips in Settings, Delivery
+      # - /srv/clips:/clips
     restart: unless-stopped
     init: true
     stop_grace_period: 30s  # work in progress is recorded and continues at startup

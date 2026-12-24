@@ -176,7 +176,14 @@ def watch() -> None:
     _wake.clear()
 
     def loop():
+        tidied = 0.0
         while not _wake.wait(60):
+            if time.time() - tidied > 3600:
+                tidied = time.time()
+                try:
+                    jobs.tidy(tidied)
+                except Exception:
+                    log.exception("deleting old videos")
             for fid in due(time.time()):
                 if _wake.is_set():
                     return

@@ -86,7 +86,7 @@ export interface Follow { id: string; url: string; title: string; created: numbe
 export interface Listed { id: string; url: string; title: string; duration: number; live: boolean; picture: string; project: string }
 export interface Settings {
   llm_provider: "none" | "anthropic" | "openai"; llm_model: string; llm_api_key: string; llm_base_url: string; speech_quality: string;
-  device: string; download_height: number; encoder: string; render_workers: number; cookies_browser: string; vocabulary: string; censor_words: string; has_key: boolean;
+  device: string; download_height: number; encoder: string; render_workers: number; cookies_browser: string; vocabulary: string; censor_words: string; has_key: boolean; keep_days: number; out_folder: string; webhook: string;
   env_key: boolean; has_cookies: boolean;
 }
 export interface Boot {

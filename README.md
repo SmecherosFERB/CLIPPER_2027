@@ -83,7 +83,8 @@ All of these are free and open source, are downloaded once and never send anythi
 | MiniLM | meaning: topics, repeated ideas, emoji | 135 MB |
 | CAM++ | who is speaking | 29 MB |
 | DeepFilterNet 3 | studio voice | 9 MB |
-| M2M100 | translated subtitles; only if you choose a language | 1.3 GB, or 0.5 GB with little memory |
+| Opus-MT (Helsinki-NLP, CC-BY 4.0) | translated subtitles, for 16 languages and into English; only if you choose a language | 0.5 to 0.9 GB to download, 0.25 GB kept |
+| M2M100 | translated subtitles, for the other languages | 1.3 GB, or 0.5 GB with little memory |
 | YAMNet | laughter, applause, music | 16 MB |
 | YuNet | finding faces | included |
 
@@ -108,6 +109,12 @@ Only text is sent (the transcript and the video title), never the picture or the
 Sometimes YouTube wants confirmation that you are not a robot. In **Settings**, choose the browser you are signed in to YouTube with or upload a `cookies.txt` file. Otherwise, download the video yourself and drop it into the app.
 
 Every day, in the background, the app fetches the latest yt-dlp, because YouTube changes often. It checks the new version before using it.
+
+## Channels and playlists
+
+Paste a link to a channel or a playlist and choose the videos to cut from the list. Turn on **Follow** and Clipper looks for new videos on its own, as often as you choose, and cuts them with your recipe. You decide how many to take each time, how long they must be and which words the title must contain. A stream that is still live is taken after it ends. Followed channels are in **Settings, Channels**; in **Settings, Storage** you can have old videos deleted automatically.
+
+In **Settings, Delivery** choose a folder where finished clips are copied and an address where Clipper sends a message when they are ready (Discord, Slack, Telegram, ntfy or any webhook). In Docker, first add the folder under `volumes` in `docker-compose.yml`; the line is already there, commented out.
 
 Only use videos you have the rights or permission to use.
 

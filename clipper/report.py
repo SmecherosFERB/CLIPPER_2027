@@ -67,6 +67,7 @@ def text(versions: dict[str, str], device: str) -> str:
     s = config.load_settings().model_dump()
     s["llm_api_key"] = "saved" if s["llm_api_key"] else ""
     s["llm_base_url"] = re.sub(r"//[^/@]*@", "//", s["llm_base_url"])
+    s["webhook"] = "saved" if s["webhook"] else ""  # the address itself lets anyone write there
     m = memory()
     gb = 2**30
     lines = [f"Clipper, report from {time.strftime('%Y-%m-%d %H:%M:%S')}", "",

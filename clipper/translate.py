@@ -1,17 +1,19 @@
 """Subtitles in another language than the video.
 
 A sentence is translated once and kept on disk; its words are then spread over the time in which the original was said.
-The work is done by the AI set in Settings if there is one, otherwise by M2M100, a free model that runs on this computer.
+The work is done by the AI set in Settings if there is one, otherwise by free models that run on this computer: Opus-MT for the
+pairs of languages it is good at, M2M100 for the rest.
 """
 from __future__ import annotations
 
 import functools
 import logging
 import re
+import shutil
 import threading
 from pathlib import Path
 
-from . import brain, llm
+from . import brain, llm, marian
 from .media import Cancelled, MediaError
 from .models import Clip, Recipe
 from .safe import read_json, tight, write_json
@@ -23,6 +25,7 @@ LANGUAGES = {
     "sv": "Swedish", "da": "Danish", "no": "Norwegian", "fi": "Finnish", "et": "Estonian", "lv": "Latvian", "lt": "Lithuanian", "ca": "Catalan"}
 _OTHER = "ar az be bg bn bs el fa he hi hy ja ka kk ko mk ml mn mr ms my ne pa ru sr sw ta th tl uk ur uz vi zh cy eu ga gl is lb mt af".split()  # spoken only
 LONG = 28  # words in a sentence without punctuation, before it is cut anyway
+_END = re.compile(r"[.?!…][\"'”’)»]*$")
 _one = threading.Lock()
 
 
@@ -34,8 +37,9 @@ def target(r: Recipe, language: str) -> str:
 
 def sentences(words: list[dict]) -> list[list[dict]]:
     out, cur = [], []
-    for w in words:
-        if cur and w["sp"] != cur[-1]["sp"] and min(w["sp"], cur[-1]["sp"]) >= 0:
+    for i, w in enumerate(words):
+        if cur and w["sp"] != cur[-1]["sp"] and min(w["sp"], cur[-1]["sp"]) >= 0 and (
+                _END.search(cur[-1]["t"]) or (len({x["sp"] for x in words[i:i + 3]}) == 1 and len(words) - i > 2)):  # a word or two in the middle of a sentence is the same person
             out.append(cur)
             cur = []
         cur.append(w)
@@ -141,6 +145,71 @@ def _model(name: str):
             sentencepiece.SentencePieceProcessor(str(folder / "sentencepiece.bpe.model")))
 
 
+@functools.lru_cache(maxsize=1)
+def _expert(name: str):
+    import os
+
+    import ctranslate2
+    import sentencepiece
+    folder = brain.MODELS / f"opus-{name}"
+    try:
+        return (ctranslate2.Translator(str(folder / "ready"), device="cpu", compute_type="int8", inter_threads=1, intra_threads=min(4, os.cpu_count() or 4)),
+                sentencepiece.SentencePieceProcessor(str(folder / "source.spm")))
+    except (RuntimeError, OSError) as e:
+        shutil.rmtree(folder, ignore_errors=True)  # damaged: a new copy next time
+        raise brain.Unavailable(f"{name}: {e}") from e
+
+
+def _prepare(name: str, stop=None) -> str:
+    """Downloads the model for a pair of languages and converts it, once."""
+    folder = brain.MODELS / f"opus-{name}"
+    if not (folder / "ready" / "model.bin").exists():
+        if tight(2.2):
+            raise brain.Unavailable("not enough free memory to prepare the translation model")
+        for f in marian.FILES:
+            brain.fetch(f"opus-{name}/{f}", stop)
+        part = folder / "part"
+        shutil.rmtree(part, ignore_errors=True)
+        try:
+            with brain.turn():
+                marian.convert(folder, part)
+            shutil.rmtree(folder / "ready", ignore_errors=True)
+            part.replace(folder / "ready")
+        except (OSError, KeyError, ValueError, RuntimeError, ImportError) as e:
+            raise brain.Unavailable(f"{name}: {e}") from e
+        finally:
+            shutil.rmtree(part, ignore_errors=True)
+        for f in ("model.safetensors", "vocab.json"):
+            try:
+                (folder / f).unlink(missing_ok=True)
+            except OSError:  # Windows, while the file is still mapped: only takes up space
+                pass
+    brain.fetch(f"opus-{name}/source.spm", stop)
+    return name
+
+
+def _by_pair(texts: list[str], name: str, tag: str, stop=None) -> list[str]:
+    model, pieces = _expert(_prepare(name, stop))
+    start = [f">>{tag}<<"] if tag else []
+    return _run(texts, lambda part: model.translate_batch([[*start, *pieces.encode(x, out_type=str)[:220], "</s>"] for x in part], beam_size=6, no_repeat_ngram_size=4,
+                                                          max_decoding_length=256, disable_unk=True, num_hypotheses=6), marian.best, stop)
+
+
+def _run(texts: list[str], translate, decode, stop=None) -> list[str]:
+    """In batches of similar length, the longest first."""
+    order = sorted(range(len(texts)), key=lambda k: -len(texts[k]))
+    out = [""] * len(texts)
+    for k in range(0, len(order), 8):
+        if stop and stop():
+            raise Cancelled()
+        part = order[k:k + 8]
+        with brain.turn():
+            got = translate([texts[i] for i in part])
+        for i, x in zip(part, got):
+            out[i] = decode(x.hypotheses)
+    return out
+
+
 def _get(name: str, stop=None) -> str:
     for f in brain.EXTRA:
         if f.startswith(name + "/"):
@@ -154,40 +223,47 @@ def _pick() -> str:
 
 
 def _local(texts: list[str], language: str, to: str, stop=None) -> list[str]:
-    """M2M100, sentence by sentence. The longest go first, so that a batch holds sentences of similar length."""
+    """Sentence by sentence, with the model made for this pair of languages or, if there is none, with the general one."""
     src = (language or "en")[:2].lower()
     if src not in LANGUAGES and src not in _OTHER:
         src = "en"
+    done = None
+    if pair := marian.choose(src, to):
+        try:
+            done = _by_pair(texts, *pair, stop)
+        except (brain.Unavailable, RuntimeError, ValueError, ImportError) as e:
+            log.warning("translation with %s: %s", pair[0], e)
     try:
-        model, pieces = _model(_get(_pick(), stop))
-        order = sorted(range(len(texts)), key=lambda k: -len(texts[k]))
-        out = [""] * len(texts)
-        for k in range(0, len(order), 8):
-            if stop and stop():
-                raise Cancelled()
-            part = order[k:k + 8]
-            with brain.turn():
-                got = model.translate_batch([[f"__{src}__", *pieces.encode(texts[i], out_type=str)[:220], "</s>"] for i in part], target_prefix=[[f"__{to}__"]] * len(part),
-                                            beam_size=4, no_repeat_ngram_size=4, repetition_penalty=1.1, max_decoding_length=256)
-            for i, x in zip(part, got):
-                out[i] = tidy(texts[i], pieces.decode(x.hypotheses[0][1:]), to)
-        return out
+        if done is None:
+            model, pieces = _model(_get(_pick(), stop))
+            done = _run(texts, lambda part: model.translate_batch([[f"__{src}__", *pieces.encode(x, out_type=str)[:220], "</s>"] for x in part], target_prefix=[[f"__{to}__"]] * len(part),
+                                                                  beam_size=4, no_repeat_ngram_size=4, repetition_penalty=1.1, max_decoding_length=256),
+                        lambda x: pieces.decode(x[0][1:]), stop)
+        return [tidy(a, b, to) for a, b in zip(texts, done)]
     except brain.Unavailable as e:
         log.warning("translation: %s", e)
-        raise MediaError("The translation model could not be downloaded. Check the internet connection and the free disk space (1.3 GB), then try again.") from None
+        raise MediaError("The translation model could not be downloaded. Check the internet connection and the free disk space (2 GB), then try again.") from None
     except (RuntimeError, ValueError, ImportError) as e:
         log.warning("translation: %s", e)
         raise MediaError("The subtitles could not be translated. Try again, or turn the translation off.") from None
 
 
 _RO = str.maketrans("şţŞŢ", "șțȘȚ")  # old cedilla -> correct comma below
+_BARE = {"si": "și", "asa": "așa", "isi": "își", "iti": "îți", "imi": "îmi", "in": "în", "intre": "între", "fara": "fără", "daca": "dacă", "cand": "când", "cat": "cât"}
+
+
+def _accents(m: re.Match) -> str:
+    """The model sometimes writes Romanian as people type it, without accents. Only words that cannot mean anything else."""
+    w, low = m[0], m[0].lower()
+    new = _BARE.get(low) or (low[:-4] + "ești" if low.endswith("esti") and low != "povesti" else low)
+    return w if new == low else new.capitalize() if w[0].isupper() else new
 
 
 def tidy(source: str, text: str, to: str = "") -> str:
     """Punctuation as in the original. A result far too long means the model got stuck: better the original."""
     text = re.sub(r"\s+([,.!?;:…])", r"\1", re.sub(r"<unk>|\s+", " ", text)).strip()
     if to == "ro":
-        text = text.translate(_RO)
+        text = re.sub(r"\b[a-zA-ZăâîșțĂÂÎȘȚ]+\b", _accents, text.translate(_RO))
     if not text or len(text) > 40 + 3 * len(source):
         return source
     mark = re.search(r"[.?!…]+$", source)
@@ -201,3 +277,4 @@ def tidy(source: str, text: str, to: str = "") -> str:
 
 def release() -> None:
     _model.cache_clear()
+    _expert.cache_clear()
