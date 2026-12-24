@@ -6,7 +6,7 @@ import { LookSide, RATIO } from "./preview";
 import { RecipeEditor } from "./recipe";
 import type { Clip, Project, Recipe } from "./types";
 import { Transcript } from "./transcript";
-import { Danger, Dialog, Icon, reasonText, Score, SIGNALS, STAGE, useStore } from "./ui";
+import { Danger, Dialog, Icon, reasonText, Score, Share, SIGNALS, STAGE, useStore } from "./ui";
 
 export const topSignal = (c: Clip) => SIGNALS.filter((s) => c.parts[s.id] !== undefined).sort((a, b) => c.parts[b.id]! - c.parts[a.id]!)[0]?.id ?? "flow";
 export const mergeRecipe = (r: Recipe, c: Clip): Recipe => {
@@ -93,6 +93,7 @@ export function ProjectPage({ id, clip }: { id: string; clip?: string }) {
             <button type="button" role="radio" aria-checked={sort === "time"} onClick={() => setSort("time")}>Chronological</button>
           </div>
           {picked.size > 0 && <button type="button" className="btn quiet" onClick={() => setPicked(new Set())}>{picked.size} selected <Icon n="close" /></button>}
+          {picked.size > 0 && !working && <Danger confirm={`Delete ${picked.size === 1 ? "1 clip" : `${picked.size} clips`}?`} onConfirm={() => act(async () => { for (const c of picked) await del(`/api/projects/${id}/clips/${c}`); })}><Icon n="trash" />Delete selected</Danger>}
           <span className="grow" />
           {busy > 0 && !working && <button type="button" className="btn quiet" onClick={() => act(() => post(`/api/projects/${id}/cancel`))}><Icon n="stop" />Stop rendering</button>}
           {todo.length > 0 && !working && <button type="button" className="btn" onClick={() => act(() => post(`/api/projects/${id}/render`, { ids: todo.map((c) => c.id) }))}>Render {todo.length === 1 ? "1 clip" : `${todo.length} clips`}</button>}
@@ -197,6 +198,7 @@ function Card({ p, c, picked, onPick, act }: { p: Project; c: Clip; picked: bool
           {(c.dirty || r.status === "none" || r.status === "error") && !waiting && <button type="button" className="btn" onClick={() => act(() => post(`/api/projects/${p.id}/render`, { ids: [c.id] }))}>Render</button>}
           {r.file && !waiting && !c.dirty && <a className="btn" href={`${base}/video?download=true`} title={megabytes(r.size)}><Icon n="down" />Download</a>}
           {r.file && !waiting && !c.dirty && (r.cover || r.also?.length > 0) && <More base={base} r={r} />}
+          {r.file && !waiting && !c.dirty && <Share url={`${base}/video?v=${r.at}`} name={c.title} text={text} />}
           <button type="button" className="btn icon-only quiet" title="Copy the title, description and hashtags" aria-label="Copy post text" onClick={() => navigator.clipboard.writeText(text).then(() => toast("Text copied"), () => toast("The browser does not allow copying here.", true))}><Icon n="copy" /></button>
           {!waiting && <Danger className="btn icon-only quiet" confirm="Are you sure?" onConfirm={() => act(() => del(base))}><Icon n="trash" /></Danger>}
         </div>

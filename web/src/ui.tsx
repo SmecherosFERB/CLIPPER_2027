@@ -42,6 +42,7 @@ export function loadFont(f: Font) {
 
 type P = { [k: string]: ReactNode };
 const D: P = {
+  send: <path d="M12 15V4M8 8l4-4 4 4M7 11H5v9h14v-9h-2" />,
   follow: <><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16" /><circle cx="5.500" cy="18.500" r="1.500" fill="currentColor" /></>,
   plus: <path d="M12 5v14M5 12h14" />, gear: <><circle cx="12" cy="12" r="3.2" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M18.4 5.6l-2.2 2.2M7.8 16.2l-2.2 2.2" /></>,
   play: <path d="M8 5l11 7-11 7z" fill="currentColor" />, pause: <path d="M8 5v14M16 5v14" strokeWidth="3" />, down: <path d="M12 4v11M7 11l5 5 5-5M5 20h14" />,
@@ -185,6 +186,34 @@ export function Danger({ children, confirm, onConfirm, className = "btn quiet" }
       {ask ? confirm : children}
     </button>
   );
+}
+
+/** Phones and some computers can hand a file straight to another app (TikTok, Instagram, WhatsApp). Needs https or localhost. */
+const SHARES = (() => { try { return !!navigator.canShare?.({ files: [new File(["x"], "a.mp4", { type: "video/mp4" })] }); } catch { return false; } })();
+export function Share({ url, name, text }: { url: string; name: string; text: string }) {
+  const { toast } = useStore();
+  const [file, setFile] = useState<File | null>(null), [busy, setBusy] = useState(false);
+  useEffect(() => setFile(null), [url]);
+  if (!SHARES) return null;
+  const go = async () => {
+    setBusy(true);
+    let f = file;
+    try {
+      if (!f) {
+        const r = await fetch(url);
+        if (!r.ok) throw new Error("The clip could not be read. Render it again.");
+        f = new File([await r.blob()], `${name.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "clip"}.mp4`, { type: "video/mp4" });
+      }
+      await navigator.share({ files: [f], text });
+      setFile(null);
+    } catch (e) {
+      const why = (e as Error).name;
+      if (why === "NotAllowedError" && !file && f) { setFile(f); toast("The clip is ready to share. Press Share again."); } // a large file took longer than the browser waits after a press
+      else if (why !== "AbortError") toast((e as Error).message, true);
+    }
+    setBusy(false);
+  };
+  return <button type="button" className="btn icon-only quiet" disabled={busy} title="Share to another app" aria-label="Share to another app" onClick={go}><Icon n="send" /></button>;
 }
 
 export function Dialog({ title, onClose, children, foot }: { title: string; onClose: () => void; children: ReactNode; foot?: ReactNode }) {

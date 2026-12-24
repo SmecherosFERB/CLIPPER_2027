@@ -54,7 +54,11 @@ const TOUCH = matchMedia("(pointer: coarse), (max-width: 640px)").matches;
 export function Home() {
   const { boot, toast, projects } = useStore();
   const [r, set, setR] = useRecipeDraft(lastRecipe(boot.defaults));
-  const [links, setLinks] = useState("");
+  const [links, setLinks] = useState(() => { // a link shared from another app on the phone, once Clipper is installed there
+    const q = new URLSearchParams(location.search), got = `${q.get("url") ?? ""} ${q.get("text") ?? ""}`.match(/https?:\/\/\S+/g);
+    if (location.search) history.replaceState(null, "", location.pathname + location.hash);
+    return got ? [...new Set(got)].join("\n") : "";
+  });
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState("");
   const [over, setOver] = useState(false);

@@ -6,6 +6,7 @@
  "background_color": "#0e1f22",
  "theme_color": "#0e1f22",
  "lang": "en",
+ "share_target": { "action": "/", "method": "GET", "params": { "title": "title", "text": "text", "url": "url" } },
  "icons": [
   {
    "src": "/icon.svg",
