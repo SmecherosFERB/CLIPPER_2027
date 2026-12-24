@@ -1,12 +1,13 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { del, get, post, put } from "./api";
+import { ChannelsPart } from "./channels";
 import { ACCENTS, canNotify, chime, setPrefs, usePrefs } from "./prefs";
 import type { Preset, Recipe, Settings } from "./types";
 import { Danger, Group, Icon, type NavItem, Pick, Sections, Seg, Slider, Text, Toggle, useStore } from "./ui";
 
-type Id = "appearance" | "ai" | "youtube" | "transcription" | "dictionary" | "performance" | "recipes" | "storage" | "shortcuts" | "versions" | "diagnostics";
+type Id = "appearance" | "ai" | "youtube" | "channels" | "transcription" | "dictionary" | "performance" | "recipes" | "storage" | "shortcuts" | "versions" | "diagnostics";
 const NAV: NavItem<Id>[] = [
-  { id: "appearance", name: "Appearance", icon: "brush" }, { id: "ai", name: "Artificial intelligence", icon: "spark" }, { id: "youtube", name: "YouTube", icon: "tube" },
+  { id: "appearance", name: "Appearance", icon: "brush" }, { id: "ai", name: "Artificial intelligence", icon: "spark" }, { id: "youtube", name: "YouTube", icon: "tube" }, { id: "channels", name: "Channels", icon: "follow" },
   { id: "transcription", name: "Transcription", icon: "mic" }, { id: "dictionary", name: "Dictionary", icon: "book" }, { id: "performance", name: "Performance", icon: "chip" },
   { id: "recipes", name: "Recipes", icon: "frame" }, { id: "storage", name: "Storage", icon: "disk" }, { id: "shortcuts", name: "Shortcuts", icon: "keys" }, { id: "versions", name: "Versions", icon: "info" }, { id: "diagnostics", name: "Diagnostics", icon: "pulse" },
 ];
@@ -39,6 +40,7 @@ export function SettingsPage({ at }: { at?: string }) {
         {tab === "appearance" && <AppPart />}
         {tab === "ai" && <><AiPart {...x} /><LocalPart sys={sys} reload={loadSys} /></>}
         {tab === "youtube" && <TubePart {...x} />}
+        {tab === "channels" && <ChannelsPart />}
         {tab === "transcription" && <SpeechPart {...x} />}
         {tab === "dictionary" && <WordsPart {...x} />}
         {tab === "performance" && <SpeedPart {...x} />}

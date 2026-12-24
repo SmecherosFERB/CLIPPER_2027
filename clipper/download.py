@@ -10,8 +10,10 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -39,9 +41,38 @@ def check_url(url: str) -> str:
 # -- keeping yt-dlp up to date ------------------------------------------------
 
 _busy = threading.Lock()  # held while downloading or updating: the yt-dlp files do not change under us
+_count = threading.Lock()  # guards the number below
+_users = 0  # downloads and listings running now; the first one takes _busy, the last one gives it back
 _stale = False  # a newer version than the loaded one is on disk
 _tried = 0.0  # last attempt: without access to PyPI we do not wait on every video
 _MARK = Path(sys.prefix) / ".yt-dlp"  # next to the packages, not in the data: a new Docker image starts with its own version
+
+
+@contextmanager
+def _using(stopped):
+    """yt-dlp stays as it is on disk while this block runs. Several can run at once."""
+    global _users
+    while True:
+        with _count:
+            if _users or _busy.acquire(blocking=False):
+                _users += 1
+                break
+        if stopped():
+            raise Cancelled()
+        time.sleep(.3)
+    try:
+        yield
+    finally:
+        with _count:
+            _users -= 1
+            if not _users:
+                _busy.release()
+
+
+def _update_alone() -> bool:
+    """Updates from inside a download, unless something else is using yt-dlp right now. Whoever comes meanwhile waits."""
+    with _count:
+        return _users == 1 and _update()
 
 
 def can_update() -> bool:
@@ -127,7 +158,7 @@ def keep_fresh() -> None:
 
 def _ytdlp():
     global _stale
-    if _stale:
+    if _stale and _users < 2:  # not under another download
         for m in [m for m in sys.modules if m.split(".")[0] in ("yt_dlp", "yt_dlp_ejs")]:
             del sys.modules[m]
         importlib.invalidate_caches()
@@ -232,12 +263,9 @@ def fetch(url: str, dest: Path, progress, cancel: threading.Event) -> dict:
     """Downloads into dest/source.* and returns the useful metadata (also written to meta.json).
     Retries on its own after network trouble, and with a new yt-dlp if the site has changed."""
     need_disk(dest, 2**30, "the download")
-    while not _busy.acquire(timeout=.5):  # an update is finishing
-        if cancel.is_set():
-            raise Cancelled()
-    try:
+    with _using(cancel.is_set):
         if can_update() and _age() > 3 * 86400 and time.time() - _tried > 6 * 3600:
-            _update()
+            _update_alone()
         waits, pauses, refreshed = [3, 10, 30], [8, 25], False
         while True:
             y = _ytdlp()
@@ -257,7 +285,7 @@ def fetch(url: str, dest: Path, progress, cancel: threading.Event) -> dict:
                     continue
                 if (_outdated(low) or not known) and not refreshed and can_update():
                     refreshed = True
-                    if _age() > 3600 and _update():
+                    if _age() > 3600 and _update_alone():
                         continue
                 if "[youtube]" in low and "requested format is not available" in low and pauses:  # momentary refusal: only the images come through
                     if cancel.wait(pauses.pop(0)):
@@ -266,8 +294,49 @@ def fetch(url: str, dest: Path, progress, cancel: threading.Event) -> dict:
                 if isinstance(e, OSError) and not known:
                     raise MediaError(explain(e)) from None
                 raise MediaError(_explain(e, url)) from None
-    finally:
-        _busy.release()
+
+
+def listing(url: str, most: int = 0) -> dict:
+    """The videos of a channel or playlist, in its order, without opening each one."""
+    most = most or (500 if "list=" in url else 60)  # new videos may come at the end of a playlist, but at the start of a channel
+    waits = [2, 6]
+    with _using(lambda: False), tempfile.TemporaryDirectory() as tmp:
+        y = _ytdlp()
+        opts = _base_opts() | {"noplaylist": False, "extract_flat": "in_playlist", "playlist_items": f"1-{most}", "lazy_playlist": True}
+        if "cookiefile" in opts:  # yt-dlp writes the cookies back when it is done: not into the file a download is using
+            opts["cookiefile"] = shutil.copy(opts["cookiefile"], tmp)
+        while True:
+            try:
+                with y.YoutubeDL(opts) as d:
+                    info = d.extract_info(url, download=False) or {}
+                    rows = list(info.get("entries") or [])
+                break
+            except Exception as e:
+                log.warning("listing %s: %s: %s", url, type(e).__name__, str(e)[:400])
+                if _network(str(e).lower()) and waits:
+                    time.sleep(waits.pop(0))
+                    continue
+                low = str(e).lower()
+                if any(k in low for k in ("does not exist", "http error 404", "http error 400", "not found")):
+                    raise MediaError("There is no channel or playlist at this link, or it is private.") from None
+                raise MediaError(_explain(e, url).replace("then press Resume", "then try again").replace("press Resume", "try again")) from None
+    videos = [v for x in rows if isinstance(x, dict) and (v := _entry(x))]
+    title = re.sub(r" - (Videos|Shorts|Live|All Videos.*)$", "", str(info.get("title") or "")) or str(info.get("channel") or "") or url
+    if not videos:
+        raise MediaError("No videos were found at this link.")
+    return dict(title=title[:200], url=url, videos=videos)
+
+
+def _entry(x: dict) -> dict | None:
+    url, title = x.get("url"), x.get("title")
+    if not isinstance(url, str) or not url.startswith("http") or x.get("_type") == "playlist" or title in ("[Private video]", "[Deleted video]"):
+        return None
+    long = x.get("duration")
+    long = float(long) if isinstance(long, (int, float)) and math.isfinite(long) else 0
+    state = x.get("live_status")
+    live = state in ("is_live", "is_upcoming") or (x.get("ie_key") == "Youtube" and not long and state != "was_live" and "/shorts/" not in url)
+    pics = [t["url"] for t in x.get("thumbnails") or [] if isinstance(t, dict) and str(t.get("url")).startswith("https://")]
+    return dict(id=str(x.get("id") or url), url=url, title=str(title or "Untitled")[:300], duration=long, live=live, picture=pics[0] if pics else "")
 
 
 def _fetch(yt_dlp, url: str, dest: Path, progress, cancel: threading.Event) -> dict:

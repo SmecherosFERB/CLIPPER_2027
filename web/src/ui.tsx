@@ -42,6 +42,7 @@ export function loadFont(f: Font) {
 
 type P = { [k: string]: ReactNode };
 const D: P = {
+  follow: <><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16" /><circle cx="5.500" cy="18.500" r="1.500" fill="currentColor" /></>,
   plus: <path d="M12 5v14M5 12h14" />, gear: <><circle cx="12" cy="12" r="3.2" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M18.4 5.6l-2.2 2.2M7.8 16.2l-2.2 2.2" /></>,
   play: <path d="M8 5l11 7-11 7z" fill="currentColor" />, pause: <path d="M8 5v14M16 5v14" strokeWidth="3" />, down: <path d="M12 4v11M7 11l5 5 5-5M5 20h14" />,
   edit: <path d="M4 20l1-4L16 5l3 3L8 19zM14 7l3 3" />, trash: <path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" />, copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M15 5H6a2 2 0 0 0-2 2v9" /></>,

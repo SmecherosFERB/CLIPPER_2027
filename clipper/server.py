@@ -33,7 +33,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 
-from . import __version__, brain, bumper, config, download, effects, fonts, inserts, jobs, llm, look, media, presets, report, store, transcribe, translate
+from . import __version__, brain, bumper, channels, config, download, effects, fonts, inserts, jobs, llm, look, media, presets, report, store, transcribe, translate
 from . import lexicon as lx
 from .annotate import EMOJI
 from .edl import edl
@@ -102,9 +102,11 @@ async def lifespan(_: FastAPI):
     store.on_change(_broadcast)
     jobs.resume(*waiting)
     jobs.resume_previews()
+    channels.watch()
     lx.use_extra(config.load_settings().censor_words)
     yield
     tempfile.tempdir = before
+    channels.rest()
     jobs.shutdown()
 
 
@@ -511,6 +513,7 @@ async def _save(up: UploadFile, dst: Path, limit: int) -> None:
 class NewProjects(BaseModel):
     urls: list[str] = Field(min_length=1, max_length=50)
     recipe: Recipe = Recipe()
+    titles: dict[str, str] = {}  # known already when the videos are chosen from a channel
 
 
 @app.post("/api/projects")
@@ -518,13 +521,89 @@ def create(body: NewProjects):
     urls = list(dict.fromkeys(download.check_url(u) for u in body.urls if u.strip()))
     if not urls:
         raise HTTPException(400, "Add at least one link.")
-    out = []
-    for u in urls:
-        p = Project(source=Source(kind="url", url=u, title=u), recipe=body.recipe)
-        store.add(p)
-        jobs.start(p.id)
-        out.append(summary(p))
-    return out
+    return [summary(channels.begin(u, body.titles.get(u, "")[:300], body.recipe)) for u in urls]
+
+
+# -- channels and playlists ------------------------------------------------------
+
+
+class Links(BaseModel):
+    urls: list[str] = Field(max_length=50)
+
+
+@app.post("/api/links")
+def sort_links(body: Links):
+    """Which links are videos and which are channels or playlists to choose from."""
+    urls = list(dict.fromkeys(download.check_url(u) for u in body.urls if u.strip()))
+    lists = [x for u in urls if (x := channels.page(u))]
+    return dict(videos=[u for u in urls if not channels.page(u)], lists=list(dict.fromkeys(lists)))
+
+
+class Link(BaseModel):
+    url: str
+
+
+@app.post("/api/listing")
+def listing(body: Link):
+    url = download.check_url(body.url)
+    got = download.listing(channels.page(url) or url)
+    have = {p.source.url: p.id for p in store.all_projects()}
+    for v in got["videos"]:
+        v["project"] = have.get(v["url"], "")
+    return got | dict(follow=next((f.id for f in channels.every() if f.url == got["url"]), ""))
+
+
+class NewFollow(BaseModel):
+    url: str
+    recipe: Recipe = Recipe()
+    every: int = Field(6, ge=1, le=168)
+    most: int = Field(2, ge=1, le=10)
+    min_minutes: float = Field(3, ge=0, le=600)
+    words: str = Field("", max_length=300)
+
+
+class FollowEdit(BaseModel):
+    title: str | None = Field(None, min_length=1, max_length=200)
+    recipe: Recipe | None = None
+    every: int | None = Field(None, ge=1, le=168)
+    most: int | None = Field(None, ge=1, le=10)
+    min_minutes: float | None = Field(None, ge=0, le=600)
+    words: str | None = Field(None, max_length=300)
+    paused: bool | None = None
+
+
+def _follow(f: channels.Follow) -> dict:
+    return f.model_dump(exclude={"seen"})
+
+
+@app.get("/api/follows")
+def follows():
+    return [_follow(f) for f in channels.every()]
+
+
+@app.post("/api/follows")
+def follow(body: NewFollow):
+    return _follow(channels.add(body.url, body.recipe, every=body.every, most=body.most, min_minutes=body.min_minutes, words=body.words))
+
+
+@app.patch("/api/follows/{fid}")
+def edit_follow(fid: str, body: FollowEdit):
+    return _follow(channels.edit(fid, **{k: getattr(body, k) for k in body.model_fields_set if getattr(body, k) is not None}))
+
+
+@app.delete("/api/follows/{fid}")
+def unfollow(fid: str):
+    channels.remove(fid)
+    return follows()
+
+
+@app.post("/api/follows/{fid}/check")
+def check_follow(fid: str):
+    n = channels.check(fid)
+    return dict(new=n, follow=_follow(channels.get(fid)))
+
+
+# -- one project -----------------------------------------------------------------
 
 
 @app.post("/api/uploads")

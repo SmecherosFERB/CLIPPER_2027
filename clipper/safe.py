@@ -67,7 +67,7 @@ def need_disk(path: Path, size: int, what: str) -> None:
 
 
 def _gb(n: int) -> str:
-    return f"{n / GB:.1f} GB".replace(".", ",") if n >= GB else f"{max(0, n) // 2**20} MB"
+    return f"{n / GB:.1f} GB" if n >= GB else f"{max(0, n) // 2**20} MB"
 
 
 def _number(f: str) -> int | None:

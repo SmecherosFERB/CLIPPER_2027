@@ -1,26 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { del, post, upload } from "./api";
+import { del, get, post, upload } from "./api";
+import { Picker } from "./channels";
+import { KEY, lastRecipe } from "./draft";
 import { LookSide, Mini } from "./preview";
 import { type Change, RecipeEditor } from "./recipe";
-import type { Preset, Recipe, Summary } from "./types";
+import type { Follow, Preset, Recipe, Summary } from "./types";
 import { Danger, Icon, Toggle, useStore } from "./ui";
-
-const KEY = "clipper.recipe";
-
-/** File name placeholders from before version 1.2. */
-const NAMES: Record<string, string> = { titlu: "title", scor: "score", sursa: "source", data: "date" };
-const kind = (v: unknown) => (Array.isArray(v) ? "list" : v === null ? "null" : typeof v);
-/** Fills a saved recipe with values added between versions. */
-function merge(base: Recipe, saved: any): Recipe {
-  const out = structuredClone(base) as any;
-  for (const k of Object.keys(out)) {
-    if (saved?.[k] === undefined) continue;
-    if (kind(out[k]) !== kind(saved[k])) continue;
-    out[k] = kind(out[k]) === "object" ? { ...out[k], ...Object.fromEntries(Object.entries(saved[k]).filter(([x, v]) => kind(out[k][x]) === kind(v))) } : saved[k];
-  }
-  out.export.name = out.export.name.replace(/\{(\w+)\}/g, (_: string, k: string) => `{${NAMES[k] ?? k}}`);
-  return out;
-}
 
 export function useRecipeDraft(base: Recipe): [Recipe, Change, (r: Recipe) => void] {
   const [r, setR] = useState<Recipe>(base);
@@ -68,11 +53,14 @@ export function Presets({ r, setR }: { r: Recipe; setR: (r: Recipe) => void }) {
 const TOUCH = matchMedia("(pointer: coarse), (max-width: 640px)").matches;
 export function Home() {
   const { boot, toast, projects } = useStore();
-  const [r, set, setR] = useRecipeDraft((() => { try { return merge(boot.defaults, JSON.parse(localStorage.getItem(KEY) ?? "null")); } catch { return boot.defaults; } })());
+  const [r, set, setR] = useRecipeDraft(lastRecipe(boot.defaults));
   const [links, setLinks] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState("");
   const [over, setOver] = useState(false);
+  const [lists, setLists] = useState<string[]>([]), [follows, setFollows] = useState<Follow[]>([]);
+  const readFollows = () => { get<Follow[]>("/api/follows").then(setFollows).catch(() => {}); };
+  useEffect(readFollows, []);
   const pick = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const { range_start: _a, range_end: _b, query: _c, ...find } = r.find;
@@ -90,8 +78,11 @@ export function Home() {
     try {
       if (urls.length) {
         setBusy("Starting");
-        made.push(...(await post<Summary[]>("/api/projects", { urls, recipe: r })));
+        const sorted = await post<{ videos: string[]; lists: string[] }>("/api/links", { urls });
+        if (sorted.videos.length) made.push(...(await post<Summary[]>("/api/projects", { urls: sorted.videos, recipe: r })));
+        setLists(sorted.lists);
         setLinks("");
+        if (sorted.lists.length && !files.length) { setBusy(""); return void (made.length && toast(made.length > 1 ? `${made.length} videos queued` : "Video queued")); }
       }
       for (const f of [...files]) {
         const d = new FormData();
@@ -100,7 +91,7 @@ export function Home() {
         made.push(await upload<Summary>("/api/uploads", d, (x) => setBusy(x < 1 ? `Uploading ${Math.round(x * 100)}%` : "Checking the file")));
         setFiles((fs) => fs.filter((x) => x !== f));
       }
-      if (made.length === 1) location.hash = `#/p/${made[0].id}`;
+      if (made.length === 1 && !lists.length) location.hash = `#/p/${made[0].id}`;
       else toast(`${made.length} videos queued`);
     } catch (e) { toast((e as Error).message, true); }
     setBusy("");
@@ -117,7 +108,7 @@ export function Home() {
         onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
         onDrop={(e) => { e.preventDefault(); setOver(false); if (e.dataTransfer.files.length) add(e.dataTransfer.files); else setLinks((l) => `${l} ${e.dataTransfer.getData("text")}`.trim()); }}>
         <textarea aria-label="Links" rows={Math.min(6, Math.max(1, links.split("\n").length))} value={links} spellCheck={false}
-          placeholder={TOUCH ? "Paste a YouTube link" : "Paste a YouTube link or drop a video here"} onChange={(e) => setLinks(e.target.value)}
+          placeholder={TOUCH ? "Paste a video or channel link" : "Paste a video, channel or playlist link, or drop a video here"} onChange={(e) => setLinks(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); go(); } }} />
         <button type="button" className="btn" onClick={() => pick.current!.click()}><Icon n="up" />Choose files</button>
         <button className="btn primary" disabled={!n || !!busy}>{busy || (n > 1 ? `Cut ${n} videos` : "Cut into clips")}</button>
@@ -127,6 +118,8 @@ export function Home() {
         ))}</ul>}
       </form>
       <p className="dim under">Twitch, Kick, TikTok, Vimeo and other sites work too. For several links, put one per line. Only cut videos you are allowed to use.</p>
+      {follows.length > 0 && <p className="under follows"><Icon n="follow" /><a href="#/settings/channels">{follows.length === 1 ? `Following ${follows[0].title}` : `Following ${follows.length} channels`}</a>{follows.some((f) => f.error) && <span className="bad">could not be checked</span>}</p>}
+      {lists[0] && <Picker key={lists[0]} url={lists[0]} recipe={r} onClose={() => { setLists((x) => x.slice(1)); readFollows(); }} />}
 
       <div className="config">
         <div>
