@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from .config import TMP, swap
-from .safe import Watch, explain_exit
+from .safe import FULL, Watch, explain_exit, free_disk
 
 log = logging.getLogger("clipper")
 
@@ -85,6 +85,8 @@ def run(args: list[str], cancel: threading.Event | None = None, idle: float = 30
                     if now != size:
                         size = now
                         guard.beat()
+                        if free_disk(out.parent) < 100 * 2**20:  # the rest of the app needs a little room to record what happened
+                            raise MediaError(FULL)
     finally:
         if p.poll() is None:
             p.kill()

@@ -1,7 +1,8 @@
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useId, useRef, useState } from "react";
 import { clock, del, parseClock, upload } from "./api";
 import type { Asset, Font, Recipe, Section, Titled } from "./types";
 import { lookMatrix } from "./effects";
+import { findOptions } from "./options";
 import { Person } from "./preview";
 import { ColorField, Danger, Group, Icon, Pick, Sections, Seg, SIGNALS, Slider, Text, Toggle, loadFont, useStore } from "./ui";
 
@@ -84,6 +85,41 @@ function note(t: Tab, r: Recipe): string {
 }
 const short = (v: number) => (v >= 60 && v % 60 === 0 ? `${v / 60} min` : `${v} s`);
 
+/** Types a few letters, picks an option, and the editor opens at it. */
+function OptionFinder({ tabs, go }: { tabs: { id: Tab; name: string }[]; go: (tab: Tab, name: string) => void }) {
+  const [q, setQ] = useState(""), [at, setAt] = useState(0), id = useId();
+  const found = findOptions(q, tabs), k = Math.min(at, found.length - 1);
+  const pick = (i: number) => { const x = found[i]; if (!x) return; setQ(""); go(x.tab as Tab, x.name); };
+  return (
+    <div className="opt-find" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setQ("")}>
+      <Icon n="search" />
+      <input type="text" role="combobox" aria-expanded={q.trim() !== ""} aria-controls={id} aria-activedescendant={found[k] ? `${id}-${k}` : undefined} aria-label="Find an option" placeholder="Find an option" value={q}
+        onChange={(e) => { setQ(e.target.value); setAt(0); }} onKeyDown={(e) => {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setAt((k + (e.key === "ArrowDown" ? 1 : -1) + found.length) % Math.max(1, found.length)); }
+          else if (e.key === "Enter") { e.preventDefault(); pick(k); }
+          else if (e.key === "Escape" && q) { e.stopPropagation(); setQ(""); }
+        }} />
+      {q.trim() && <ul id={id} role="listbox" aria-label="Options">
+        {found.map((x, i) => <li key={x.tab + x.name} id={`${id}-${i}`} role="option" aria-selected={i === k} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)}>{x.name}<small>{x.of}</small></li>)}
+        {!found.length && <li className="dim" role="presentation">No option with this name</li>}
+      </ul>}
+    </div>
+  );
+}
+
+/** Brings an option into view and marks it for a moment. */
+function point(box: HTMLElement | null, name: string) {
+  const all = [...(box?.querySelectorAll<HTMLElement>(".panel .label, .panel h3, .panel label, .panel legend, .panel b") ?? [])];
+  const el = all.find((x) => x.textContent?.trim() === name) ?? all.find((x) => x.textContent?.trim().startsWith(name));
+  const whole = el?.closest<HTMLElement>(".field, .toggle, .group") ?? el;
+  if (!whole) return;
+  document.querySelectorAll(".pointed").forEach((x) => x.classList.remove("pointed"));
+  whole.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  whole.querySelector<HTMLElement>("input, select, textarea, button")?.focus({ preventScroll: true });
+  whole.classList.add("pointed");
+  setTimeout(() => whole.classList.remove("pointed"), 1800);
+}
+
 export function RecipeEditor({ r, set, skipFind, initial }: { r: Recipe; set: Change; skipFind?: boolean; initial?: Section }) {
   const { boot } = useStore();
   const tabs = skipFind ? TABS.filter((t) => t.of !== "find") : TABS;
@@ -96,7 +132,9 @@ export function RecipeEditor({ r, set, skipFind, initial }: { r: Recipe; set: Ch
     return Object.fromEntries(Object.keys(base).filter((k) => inTab(t, k) && JSON.stringify(base[k]) !== JSON.stringify(mine[k])).map((k) => [k, base[k]]));
   };
   const back = diff(now);
-  return (
+  const box = useRef<HTMLDivElement>(null);
+  return (<div className="recipe-editor" ref={box}>
+    <OptionFinder tabs={tabs} go={(t, name) => { setTab(t); setTimeout(() => point(box.current, name), 60); }} />
     <Sections label="Recipe" at={tab} go={setTab} items={tabs.map((t) => ({ id: t.id, name: t.name, icon: t.icon, note: note(t.id, r), changed: Object.keys(diff(t)).length > 0 }))}>
       <div className="panel-head"><h2>{now.name}</h2>
         {Object.keys(back).length > 0 && <button type="button" className="btn quiet" onClick={() => { set(now.of, structuredClone(back)); setRound(round + 1); }}><Icon n="undo" />Defaults</button>}</div>
@@ -115,6 +153,7 @@ export function RecipeEditor({ r, set, skipFind, initial }: { r: Recipe; set: Ch
         {tab === "export" && <ExportTab r={r} set={set} />}
       </Fragment>
     </Sections>
+  </div>
   );
 }
 type T = { r: Recipe; set: Change };

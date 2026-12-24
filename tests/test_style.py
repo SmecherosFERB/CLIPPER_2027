@@ -706,3 +706,13 @@ def test_highlighted_words(client, movie):
     text = build_ass(words, 2, 1080, 1920, Captions(animation="karaoke", accent="#FF0000"), HookTitle(enabled=False), "", Brand(), False).split("[Events]")[1]
     assert "\\2c" + red + "\\kf40}ONE{\\2c" in text and "\\kf30}TWO" in text
     assert [w["hi"] for w in translate.apply(words, {"one two": "unu doi"})] == [True, False]
+
+
+def test_every_option_that_can_be_searched_exists():
+    rows = re.findall(r'^  \["(\w+)", "([^"]+)", "([^"]*)"\]', (ROOT / "web/src/options.ts").read_text("utf-8"), re.M)
+    page = (ROOT / "web/src/recipe.tsx").read_text("utf-8")
+    tabs = set(re.findall(r'\{ id: "(\w+)", name: "[^"]+", icon', page))
+    shown = set(re.findall(r'(?:label|title|name|t)[=:] ?"([^"]+)"', page))
+    assert len(rows) > 70 and {r[0] for r in rows} == tabs and not [r[1] for r in rows if r[1] not in shown]
+    for _, name, words in rows:
+        assert words.isascii() and words == words.lower(), name  # compared without accents
