@@ -197,6 +197,11 @@ class Brand(Part):
     progress_color: str = Field("#FFD23F", pattern=r"^#[0-9a-fA-F]{6}$")
     progress_pos: Literal["top", "bottom"] = "bottom"
     progress_height: float = Field(0.6, ge=0.2, le=3)  # % of the height
+    wave: bool = False  # bars that move with the voice
+    wave_color: str = Field("#FFFFFF", pattern=r"^#[0-9a-fA-F]{6}$")
+    wave_y: float = Field(0.59, ge=0.05, le=0.95)
+    wave_width: float = Field(0.6, ge=0.2, le=1)
+    wave_height: float = Field(0.08, ge=0.02, le=0.4)
     disclosure: str = Field("", max_length=60)  # e.g. "#ad", shown for the first 10 s
 
 
@@ -348,6 +353,7 @@ class Source(BaseModel):
     height: int = 0
     fps: float = 0
     has_audio: bool = True
+    recording: bool = False  # came without a picture; we made one
     hdr: bool = False
     box: list[float] = [0, 0, 1, 1]  # the actual picture, without the black bars of the source
     language: str = ""

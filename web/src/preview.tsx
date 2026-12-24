@@ -113,9 +113,29 @@ function Caption({ r, g, end, t, W, H, move, tap }: { r: Recipe; g: Group; end: 
   );
 }
 
+const BARS = 31, TICK = 20;
+/** The sound wave. Same rule as in soundwave.py: this moment in the middle, moving outwards. */
+function Wave({ b, t, levels, W, H, tap, move }: { b: Recipe["brand"]; t: number; levels?: number[]; W: number; H: number; tap?: () => void; move?: (y: number) => void }) {
+  const step = (b.wave_width * W) / BARS, mid = (BARS - 1) / 2;
+  const level = (x: number) => {
+    if (!levels) return 0.45 + 0.3 * Math.sin(x * 0.9) + 0.25 * Math.sin(x * 0.37 + 1);
+    const p = within(x, 0, levels.length - 1), i = Math.floor(p), a = levels[i] ?? 0;
+    return (a + ((levels[i + 1] ?? a) - a) * (p - i)) / 100;
+  };
+  return (
+    <div style={{ position: "absolute", left: `${50 - b.wave_width * 50}%`, width: `${b.wave_width * 100}%`, top: `${b.wave_y * 100}%`, height: 0 }}>
+      {Array.from({ length: BARS }, (_, i) => {
+        const d = Math.abs(i - mid), h = Math.max(0.07, level(t * TICK - d * 0.8) * (1 - 0.75 * (d / (mid + 1)) ** 2)) * b.wave_height * H;
+        return <i key={i} style={{ position: "absolute", left: step * (i + 0.22), width: step * 0.56, height: h, top: -h / 2, background: b.wave_color }} />;
+      })}
+      {move && <div style={{ position: "absolute", inset: `${(-b.wave_height * H) / 2}px 0`, cursor: "grab" }} {...grip((_, y) => move(within(y, 0.05, 0.95)), tap)} />}
+    </div>
+  );
+}
+
 /** Text layers with the same proportions as the render. `t` is the time in the final clip. With `set`, everything can be dragged into place. */
-export function Overlay({ onPan, notes, onNote, r, title, groups, stickers, t, length, W, H, logo, set, tap, cards, onCard }: {
-  onPan?: (dx: number, dy: number) => void; notes?: (Note & { k: number; a: number; b: number })[]; onNote?: (k: number, x: number, y: number) => void; cards?: Shown[]; onCard?: (k: number, y: number) => void; r: Recipe; title: string; groups: Group[]; stickers: Sticker[]; t: number; length: number; W: number; H: number; logo?: string; set?: Change; tap?: () => void;
+export function Overlay({ wave, onPan, notes, onNote, r, title, groups, stickers, t, length, W, H, logo, set, tap, cards, onCard }: {
+  wave?: number[]; onPan?: (dx: number, dy: number) => void; notes?: (Note & { k: number; a: number; b: number })[]; onNote?: (k: number, x: number, y: number) => void; cards?: Shown[]; onCard?: (k: number, y: number) => void; r: Recipe; title: string; groups: Group[]; stickers: Sticker[]; t: number; length: number; W: number; H: number; logo?: string; set?: Change; tap?: () => void;
 }) {
   const u = unit(W, H), c = r.captions, b = r.brand, size = Math.min(1.7 * u);
   const gi = groups.findIndex((g, i) => t >= g.words[0].s && t < Math.min(groups[i + 1]?.words[0].s ?? length, g.words[g.words.length - 1].e + 0.35)), g = groups[gi];
@@ -135,6 +155,7 @@ export function Overlay({ onPan, notes, onNote, r, title, groups, stickers, t, l
         const p = Math.min(1, (t - s.a) / 0.24) - 1;
         return <img key={s.a} alt="" src={`/emoji/${s.file}`} style={{ position: "absolute", left: `${s.x * 100}%`, top: `${s.y * 100}%`, width: `${s.size * 100}%`, transform: `translate(-50%,-50%) scale(${1 + 2.2 * p ** 3 + 1.2 * p * p})` }} />;
       })}
+      {b.wave && (!wave || wave.length > 0) && <Wave b={b} t={t} levels={wave} W={W} H={H} tap={tap} move={set && ((y) => set("brand", { wave_y: y }))} />}
       {b.progress && <div className="progressbar" style={{ background: b.progress_color, width: `${(t / Math.max(0.1, length)) * 100}%`, height: Math.max(1, (H * b.progress_height) / 100), [b.progress_pos]: 0 }} />}
       {c.enabled && g && <Caption key={gi} r={r} g={g} end={length} t={t} W={W} H={H} tap={tap} move={set && ((y) => set("captions", g.y === null ? { y } : { y, smart: false }))} />}
       <Title x={r.hook} text={title} from={0} to={r.hook.seconds || length + 1} t={t} upper={r.hook.uppercase} W={W} H={H} tap={tap} move={set && ((y) => set("hook", { y }))} />
@@ -440,7 +461,7 @@ export function LivePlayer({ src, start, end, plan, r, set, title, logo, onTime,
       <button type="button" className={`playpad ${playing ? "on" : ""}`} onClick={toggle} aria-label={playing ? "Pause" : "Play"}>
         {!playing && <span><svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor" /></svg></span>}
       </button>
-      {w > 0 && plan && <Overlay r={r} title={title} groups={plan.groups} stickers={plan.stickers} t={out} length={plan.length} W={w} H={h} logo={logo} set={set} tap={toggle} cards={plan.inserts} onCard={onCard} notes={notes} onNote={onNote} onPan={pan} />}
+      {w > 0 && plan && <Overlay wave={plan.wave ?? []} r={r} title={title} groups={plan.groups} stickers={plan.stickers} t={out} length={plan.length} W={w} H={h} logo={logo} set={set} tap={toggle} cards={plan.inserts} onCard={onCard} notes={notes} onNote={onNote} onPan={pan} />}
       {!plan && <div className="stage-note">Working out the framing</div>}
       {bad && <div className="stage-note">The browser cannot play the source yet. A compatible copy is being prepared.</div>}
     </div>

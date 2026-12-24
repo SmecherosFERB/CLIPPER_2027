@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import brain, bumper, effects, fonts, inserts, translate
+from . import brain, bumper, effects, fonts, inserts, soundwave, translate
 from . import lexicon as lx
 from .captions import build_ass, build_srt, for_sd, ink, keyword, layout, level, shown, split, stickers
 from .compose import Compositor, planes
@@ -170,6 +170,8 @@ def sentence_beats(clip: Clip) -> list[float]:
 
 
 def plan(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, cancel=None) -> dict:
+    if src.recording and not clip.scenes:  # our own picture: always whole
+        r = r.model_copy(update=dict(frame=r.frame.model_copy(update=dict(layout="fit", inset=0, radius=0))))
     needs_faces = r.frame.layout in ("auto", "follow", "split", "stack") or any(x.layout in ("left", "right", "split") for x in clip.scenes)
     if needs_faces:
         an = cached(folder / "cache", folder / src.file, clip.start, clip.end, src.width, src.height, src.fps, cancel)
@@ -177,6 +179,10 @@ def plan(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, cancel=No
         an = dict(duration=clip.end - clip.start, cuts=[], faces=[], motion=[[0] * 16] * 9)
     return build(an, r.frame, src.width, src.height, genre, sentence_beats(clip), src.box,
                  [(x.s - clip.start, x.e - clip.start, x) for x in clip.scenes])
+
+
+def waves(folder: Path, clip: Clip, r: Recipe, tl: Timeline) -> list[int]:
+    return soundwave.levels(folder / "audio.wav", clip.start, clip.end, tl) if r.brand.wave else []
 
 
 def accents(pl: dict, tl: Timeline, clip: Clip, r: Recipe) -> None:
@@ -205,7 +211,7 @@ def preview(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str) -> dic
         words, title = translate.apply(words, table), translate.posted(folder, clip, r, src.language).title
     gs = split(words, st, W, H)
     sm = seams(pl, tl) if st.smart else []
-    return pl | dict(keep=tl.keep, length=round(tl.duration, 3), width=W, height=H, title=title, translation=tr, inserts=inserts.timeline(clip, tl), notes=[dict(k=x["k"], a=x["a"], b=x["b"]) for x in inserts.notes(clip, tl)], auto=auto_look(folder, src, clip, r),
+    return pl | dict(wave=waves(folder, clip, r, tl), keep=tl.keep, length=round(tl.duration, 3), width=W, height=H, title=title, translation=tr, inserts=inserts.timeline(clip, tl), notes=[dict(k=x["k"], a=x["a"], b=x["b"]) for x in inserts.notes(clip, tl)], auto=auto_look(folder, src, clip, r),
                      stickers=stickers(gs, tl.duration, W, H, st, sm, r.end, censor), groups=[
         dict(y=level(g[0]["s"], st, sm) if sm else None, color=ink(st, g[0]["sp"]), rows=(at := layout(texts := [shown(w["t"], st, censor) for w in g], st, W, H))[0], fit=round(at[1], 4),
              words=[dict(s=w["s"], e=w["e"], t=t, key=keyword(w["t"]), hi=w["hi"]) for w, t in zip(g, texts)]) for g in gs])
@@ -505,7 +511,7 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
             "-c:a", "aac", "-b:a", f"{r.export.audio_kbps}k", "-ar", "48000", "-t", f"{n_out / fps:.4f}", "-movflags", "+faststart", str(tmp)]
     icons = stickers(split(words, r.captions, W, H), tl.duration, W, H, r.captions, sm, r.end, r.audio.censor != "off")
     layers = [inserts.Layer(x, W, H, fps) for x in inserts.timeline(clip, tl)]
-    comp = Compositor(pl, W, H, r, beats, icons, layers)  # before the processes: if it fails, nothing stays running
+    comp = Compositor(pl | dict(wave=waves(folder, clip, r, tl)), W, H, r, beats, icons, layers)  # before the processes: if it fails, nothing stays running
     d = subprocess.Popen(dec, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
     e = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
     err: list[bytes] = []

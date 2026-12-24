@@ -78,7 +78,7 @@ function note(t: Tab, r: Recipe): string {
     case "moves": return [MOVES[c.transition], c.fade_in > 0 && "fade in", c.fade_out > 0 && "fade out"].filter(Boolean).join(", ") || "Straight cuts";
     case "cuts": return [c.remove_silence && "no pauses", c.remove_fillers && "no filler words", c.speed !== 1 && `${c.speed.toFixed(2)}×`].filter(Boolean).join(", ") || "Nothing cut";
     case "audio": return [a.normalize ? `${a.loudness} LUFS` : "original volume", a.clean > 0 && (a.cleaner === "studio" ? "studio voice" : "cleaned up"), a.music && "music", a.sfx !== "none" && "effects"].filter(Boolean).join(", ");
-    case "brand": return [b.handle.trim(), b.logo && "logo", b.intro && "intro", b.outro && "ending", b.progress && "bar", b.disclosure.trim()].filter(Boolean).join(", ") || "Nothing added";
+    case "brand": return [b.handle.trim(), b.logo && "logo", b.intro && "intro", b.outro && "ending", b.wave && "sound wave", b.progress && "bar", b.disclosure.trim()].filter(Boolean).join(", ") || "Nothing added";
     case "export": return `${CODEC[r.export.codec]}, ${r.frame.height}p${r.export.also.length ? `, ${r.export.also.length + 1} formats` : ""}`;
   }
 }
@@ -565,6 +565,11 @@ function BrandTab({ r, set }: T) {
           <Slider label="Opacity" value={b.logo_opacity} min={0.1} max={1} step={0.05} show={pct} onChange={(v) => set("brand", { logo_opacity: v })} />
         </div>
       </>}
+      <Toggle label="Sound wave" hint="Bars that move with the voice. Good for podcasts without a picture, where it turns on by itself." value={b.wave} onChange={(v) => set("brand", { wave: v })} />
+      {b.wave && <><div className="row-fields"><Slider label="Wave height" value={b.wave_height} min={0.02} max={0.4} step={0.01} show={pct} onChange={(v) => set("brand", { wave_height: v })} />
+        <Slider label="Wave width" value={b.wave_width} min={0.2} max={1} step={0.02} show={pct} onChange={(v) => set("brand", { wave_width: v })} /></div>
+        <Slider label="Wave position" value={b.wave_y} min={0.05} max={0.95} step={0.005} show={pct} onChange={(v) => set("brand", { wave_y: v })} />
+        <ColorField label="Wave color" value={b.wave_color} onChange={(v) => set("brand", { wave_color: v })} /></>}
       <Toggle label="Progress bar" value={b.progress} onChange={(v) => set("brand", { progress: v })} />
       {b.progress && <><div className="row-fields"><Seg label="Bar position" value={b.progress_pos} onChange={(v) => set("brand", { progress_pos: v })} options={[{ v: "top", t: "Top" }, { v: "bottom", t: "Bottom" }]} />
         <Slider label="Thickness" value={b.progress_height} min={0.2} max={3} step={0.1} show={(v) => `${v.toFixed(1)}%`} onChange={(v) => set("brand", { progress_height: v })} /></div>

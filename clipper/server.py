@@ -646,15 +646,15 @@ def check_follow(fid: str):
 @app.post("/api/uploads")
 async def upload(file: UploadFile = File(...), recipe: str = Form("{}")):
     ext = Path(file.filename or "").suffix.lower()
-    if ext not in VIDEO:
-        raise HTTPException(400, f"The format \"{ext or 'unknown'}\" is not supported. Use MP4, MOV, MKV or WebM.")
+    if ext not in VIDEO | MUSIC:
+        raise HTTPException(400, f"The format \"{ext or 'unknown'}\" is not supported. Use MP4, MOV, MKV or WebM, or a sound file such as MP3.")
     r = Recipe.model_validate_json(recipe)
     p = Project(source=Source(kind="file", file=f"source{ext}", title=Path(file.filename or "Video").stem[:200]), recipe=r)
     d = store.folder(p.id)
     d.mkdir(parents=True)
     try:
         await _save(file, d / f"source{ext}", 60 * 2**30)
-        await run_in_threadpool(media.probe, d / f"source{ext}")
+        await run_in_threadpool(media.probe, d / f"source{ext}", True)
     except BaseException:
         shutil.rmtree(d, ignore_errors=True)
         raise

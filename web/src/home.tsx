@@ -108,16 +108,16 @@ export function Home() {
         onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
         onDrop={(e) => { e.preventDefault(); setOver(false); if (e.dataTransfer.files.length) add(e.dataTransfer.files); else setLinks((l) => `${l} ${e.dataTransfer.getData("text")}`.trim()); }}>
         <textarea aria-label="Links" rows={Math.min(6, Math.max(1, links.split("\n").length))} value={links} spellCheck={false}
-          placeholder={TOUCH ? "Paste a video or channel link" : "Paste a video, channel or playlist link, or drop a video here"} onChange={(e) => setLinks(e.target.value)}
+          placeholder={TOUCH ? "Paste a video, channel or podcast link" : "Paste a video, channel, playlist or podcast link, or drop a file here"} onChange={(e) => setLinks(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); go(); } }} />
         <button type="button" className="btn" onClick={() => pick.current!.click()}><Icon n="up" />Choose files</button>
         <button className="btn primary" disabled={!n || !!busy}>{busy || (n > 1 ? `Cut ${n} videos` : "Cut into clips")}</button>
-        <input ref={pick} type="file" hidden multiple accept="video/*,.mkv,.ts,.mts,.flv" onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
+        <input ref={pick} type="file" hidden multiple accept="video/*,audio/*,.mkv,.ts,.mts,.flv" onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
         {files.length > 0 && <ul className="files">{files.map((f) => (
           <li key={f.name + f.size}>{f.name}<small>{(f.size / 1048576).toFixed(0)} MB</small><button type="button" className="btn icon-only quiet" aria-label={`Remove ${f.name}`} onClick={() => setFiles(files.filter((x) => x !== f))}><Icon n="close" /></button></li>
         ))}</ul>}
       </form>
-      <p className="dim under">Twitch, Kick, TikTok, Vimeo and other sites work too. For several links, put one per line. Only cut videos you are allowed to use.</p>
+      <p className="dim under">Twitch, Kick, TikTok, Vimeo and other sites work too, and so do podcasts and other sound files. For several links, put one per line. Only cut videos you are allowed to use.</p>
       {follows.length > 0 && <p className="under follows"><Icon n="follow" /><a href="#/settings/channels">{follows.length === 1 ? `Following ${follows[0].title}` : `Following ${follows.length} channels`}</a>{follows.some((f) => f.error) && <span className="bad">could not be checked</span>}</p>}
       {lists[0] && <Picker key={lists[0]} url={lists[0]} recipe={r} onClose={() => { setLists((x) => x.slice(1)); readFollows(); }} />}
 

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import annotate, brain, download, llm, media, signals, store, transcribe, translate
+from . import annotate, brain, download, llm, media, signals, soundwave, store, transcribe, translate
 from .config import load_settings
 from .finder import Cand, Finder, calibrate, make_tags, make_title
 from .models import Clip, Project, Word
@@ -251,7 +251,9 @@ def analyze(pid: str, ev: threading.Event) -> None:
     prog("prepare", 0)
     p = store.get(pid)
     src = d / p.source.file
-    info = media.probe(src)
+    info = media.probe(src, sound=True)
+    if not info["width"]:
+        src, info = _dress(pid, d, src, info, ev)
     with store.edit(pid) as q:
         for k in ("duration", "width", "height", "fps", "has_audio", "hdr"):
             setattr(q.source, k, info[k])
@@ -288,6 +290,20 @@ def analyze(pid: str, ev: threading.Event) -> None:
 
     # 3. choosing the clips
     find_clips(pid, d, info, words, lang, react, db, motion, cuts, prog, ev)
+
+
+def _dress(pid: str, d: Path, src: Path, info: dict, ev: threading.Event) -> tuple[Path, dict]:
+    """A recording without a picture gets one, and its clips a sound wave."""
+    p = store.get(pid)
+    need_disk(d, int(info["duration"] * 80000) + 50 * 2**20, "the picture for this recording")
+    dst = d / "recording.mp4"
+    soundwave.dress(src, dst, p.source.title, p.recipe.frame.aspect, info["acodec"], info["duration"], ev)
+    got = media.probe(dst)
+    with store.edit(pid) as q:
+        q.source.file, q.source.recording = dst.name, True
+        q.recipe.brand.wave = True
+    src.unlink(missing_ok=True)
+    return dst, got
 
 
 def _preview(pid: str, ev: threading.Event) -> None:

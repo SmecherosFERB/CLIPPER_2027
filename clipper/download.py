@@ -331,12 +331,13 @@ def _entry(x: dict) -> dict | None:
     url, title = x.get("url"), x.get("title")
     if not isinstance(url, str) or not url.startswith("http") or x.get("_type") == "playlist" or title in ("[Private video]", "[Deleted video]"):
         return None
+    url = url.split("#__youtubedl_smuggle")[0]
     long = x.get("duration")
     long = float(long) if isinstance(long, (int, float)) and math.isfinite(long) else 0
     state = x.get("live_status")
     live = state in ("is_live", "is_upcoming") or (x.get("ie_key") == "Youtube" and not long and state != "was_live" and "/shorts/" not in url)
     pics = [t["url"] for t in x.get("thumbnails") or [] if isinstance(t, dict) and str(t.get("url")).startswith("https://")]
-    return dict(id=str(x.get("id") or url), url=url, title=str(title or "Untitled")[:300], duration=long, live=live, picture=pics[0] if pics else "")
+    return dict(id=str(x.get("id") or url).split("#__youtubedl_smuggle")[0], url=url, title=str(title or "Untitled")[:300], duration=long, live=live, picture=pics[0] if pics else "")
 
 
 def _fetch(yt_dlp, url: str, dest: Path, progress, cancel: threading.Event) -> dict:
@@ -352,7 +353,7 @@ def _fetch(yt_dlp, url: str, dest: Path, progress, cancel: threading.Event) -> d
                 progress(min(0.99, d.get("downloaded_bytes", 0) / tot))
 
     opts = _base_opts() | {
-        "format": "bv*+ba/b",
+        "format": "bv*+ba/b/ba",
         # "res" is the short side, so a 1080x1920 Short stays at 1080p; browsers play H.264 and AAC directly
         "format_sort": [f"res:{height}", "fps", "vcodec:h264", "acodec:aac"],
         "playlist_items": "1",
@@ -376,6 +377,11 @@ def _fetch(yt_dlp, url: str, dest: Path, progress, cancel: threading.Event) -> d
             need_disk(dest, int(size * 2.1) + 2**29, "this video")  # audio and video are merged into a second file
         meta = _meta(info)
         meta["captions_file"] = _captions(y, info, dest)
+        if all(f.get("vcodec") == "none" for f in info.get("requested_formats") or [info]) and isinstance(info.get("thumbnail"), str):
+            try:  # only sound: the cover becomes the picture
+                (dest / "cover.art").write_bytes(y.urlopen(info["thumbnail"]).read(20 * 2**20))
+            except Exception as e:
+                log.info("no cover for this recording: %s", e)
         y.process_ie_result(info, download=True)
     files = [f for f in dest.glob("source.*") if f.suffix not in (".part", ".ytdl", ".json") and ".part" not in f.name]
     files = [f for f in files if f.name.count(".") == 1] or files  # separate streams left over from an interrupted attempt

@@ -42,6 +42,8 @@ def page(url: str) -> str:
     elif host == "vimeo.com":
         if (first in ("channels", "showcase", "album") and len(parts) == 2) or (first.startswith("user") and len(parts) <= 2):
             return url
+    elif first and u.scheme in ("http", "https") and (parts[-1].lower().endswith((".rss", ".xml")) or parts[-1].lower() in ("rss", "feed") or host.startswith(("feeds.", "feed.", "rss."))):
+        return url  # a podcast
     elif host == "tiktok.com" and first.startswith("@") and len(parts) == 1:
         return url
     return ""

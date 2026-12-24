@@ -66,7 +66,7 @@ export function ProjectPage({ id, clip }: { id: string; clip?: string }) {
       <div className="head">
         <div>
           <Name value={s.title || s.url} fixed={working} onChange={async (title) => { try { await patch(`/api/projects/${id}`, { title }); await load(); return true; } catch (e) { toast((e as Error).message, true); return false; } }} />
-          <p className="dim">{[s.channel, s.duration > 0 && clock(s.duration), s.height > 0 && `${s.width}×${s.height}`].filter(Boolean).join(", ")}</p>
+          <p className="dim">{[s.channel, s.duration > 0 && clock(s.duration), s.recording ? "sound only" : s.height > 0 && `${s.width}×${s.height}`].filter(Boolean).join(", ")}</p>
         </div>
         <div className="actions">
           {!working && s.duration > 0 && <button type="button" className="btn" onClick={() => setDialog("find")}><Icon n="search" />Search again</button>}

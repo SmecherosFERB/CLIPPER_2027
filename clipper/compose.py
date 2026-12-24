@@ -10,6 +10,7 @@ from .annotate import EMOJI
 from .config import LIBRARY
 from .framing import at, zoom_at
 from .models import Recipe
+from .soundwave import BARS, bars
 
 LENGTH = {"flash": .22, "zoom": .28, "shake": .32, "blur": .26, "dip": .24}  # seconds; the preview uses the same numbers
 
@@ -57,6 +58,7 @@ class Compositor:
         self.layers = list(layers)
         self.logo = self._logo(r)
         self.bar = yuv(r.brand.progress_color) if r.brand.progress else None
+        self.wave = yuv(r.brand.wave_color) if r.brand.wave and pl.get("wave") else None
         self.line = yuv(pl["divider_color"]) if pl.get("divider") else None
         self.dark = self._vignette(r.look.vignette) if r.look.vignette else None
         self.round = self._corners(max(2, int(pl.get("radius", 0) * W) // 2 * 2)) if pl.get("radius") else None
@@ -206,6 +208,8 @@ class Compositor:
         for s in self.stickers:
             if s["a"] <= out_t < s["b"]:
                 self._sticker(s, out_t - s["a"])
+        if self.wave:
+            self._wave(out_t)
         if self.bar:
             hh = max(2, round(H * self.r.brand.progress_height / 200) * 2)
             ww = int(W * done) // 2 * 2
@@ -214,6 +218,18 @@ class Compositor:
                 d = 2 if k else 1
                 o[slice(hh // d) if top else slice((H - hh) // d, None), :ww // d] = self.bar[k]
         return self.buf
+
+    def _wave(self, t: float) -> None:
+        b, W, H = self.r.brand, self.W, self.H
+        step = b.wave_width * W / BARS
+        thick = max(2, round(step * .56 / 2) * 2)
+        for i, v in enumerate(bars(self.pl["wave"], t)):
+            x = round((W * (1 - b.wave_width) / 2 + step * (i + .22)) / 2) * 2
+            half = max(1, round(v * b.wave_height * H / 4)) * 2
+            y = round(b.wave_y * H / 2) * 2
+            for k, o in enumerate(self.out):
+                d = 2 if k else 1
+                o[max(0, y - half) // d:(y + half) // d, x // d:(x + thick) // d] = self.wave[k]
 
     def _sticker(self, s: dict, dt: float) -> None:
         if s["im"] is None:

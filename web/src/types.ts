@@ -30,7 +30,7 @@ export interface Recipe {
   audio: { normalize: boolean; loudness: number; clean: number; cleaner: string; clarity: number; music: string; music_volume: number; music_start: number; duck: boolean; censor: string; sfx: string; sfx_volume: number };
   brand: {
     intro: string; outro: string; logo: string; logo_size: number; logo_pos: string; logo_x: number; logo_y: number; logo_opacity: number; handle: string; handle_y: number; progress: boolean;
-    progress_pos: string; progress_height: number; progress_color: string; disclosure: string;
+    progress_pos: string; progress_height: number; progress_color: string; disclosure: string; wave: boolean; wave_color: string; wave_y: number; wave_width: number; wave_height: number;
   };
   export: { codec: string; quality: string; audio_kbps: number; name: string; srt: boolean; txt: boolean; cover: boolean; also: string[] };
   auto_render: boolean;
@@ -55,7 +55,7 @@ export interface Project {
   id: string; created: number; status: Summary["status"]; stage: string; progress: number; error: string; notes: string[];
   source: {
     kind: "url" | "file"; url: string; file: string; preview: string; title: string; channel: string; duration: number; width: number;
-    height: number; fps: number; has_audio: boolean; language: string; heatmap: boolean; transcript: string;
+    height: number; fps: number; has_audio: boolean; language: string; heatmap: boolean; transcript: string; recording?: boolean;
   };
   recipe: Recipe; clips: Clip[]; curve: { curve: number[]; energy: number[]; heat: number[] | null } | null;
 }
@@ -63,7 +63,7 @@ export type Rect = [number, number, number, number];
 export interface Sticker { a: number; b: number; em: string; file: string; x: number; y: number; size: number }
 export interface Preview {
   duration: number; length: number; width: number; height: number; background: string; background_color: string;
-  keep: [number, number][]; zooms: [number, number, number][]; box: Rect;
+  wave?: number[]; keep: [number, number][]; zooms: [number, number, number][]; box: Rect;
   shots: { s: number; e: number; layout: string; area?: Rect; panels: { dst: Rect; path: [number, number, number, number, number][] }[] }[];
   groups: { y: number | null; color?: string; rows?: number[]; fit?: number; words: { s: number; e: number; t: string; key: boolean; hi?: boolean }[] }[];
   smooth: boolean; drift: number; divider: number; divider_color: string; beats: number[]; auto: [number, number, number, number, number]; stickers: Sticker[];

@@ -1,6 +1,6 @@
 # Clipper 2027
 
-Paste a YouTube link or drop in a video and get its best moments as vertical clips, with subtitles, a title and a description. It runs on your own computer: no subscription, no watermark, no minute limits.
+Paste a YouTube link or drop in a video or a podcast and get its best moments as vertical clips, with subtitles, a title and a description. It runs on your own computer: no subscription, no watermark, no minute limits.
 
 ![Start page: the link, the recipes and the preview](docs/screenshot.webp)
 
@@ -57,6 +57,8 @@ The app opens at <http://localhost:8027>. The first start installs the dependenc
 5. A small multilingual model compares passages by meaning, so your topics are found even when other words are used, and two clips do not tell the same thing.
 6. The start and the end are placed in a real pause in the sound. When removing pauses, the app also listens to the audio, not just the transcript, so nobody is cut off.
 
+Sound files work too. A podcast without a picture gets its cover on a background in the same colors, with a sound wave and subtitles.
+
 The 0-99 score compares moments within the same video. It is not a guarantee of views. Where nobody speaks (gaming, sports), clips are chosen by energy.
 
 ## What you can configure
@@ -68,7 +70,7 @@ The 0-99 score compares moments within the same video. It is not a guarantee of 
 - **Title and ending:** a title at the start and a closing text ("Follow for more"), each with its own style, font and entrance.
 - **Cuts and transitions:** pauses and filler words removed, speed, alternating or slow zoom; flash, zoom, shake, blur or dip where a new idea starts; fade in and out.
 - **Sound:** studio voice (removes noise, echo and hum), clearer voice, volume matched to a target (social media, podcast, TV), background music that steps back when someone speaks, sound effects at transitions, censoring with your own word list.
-- **Brand:** logo, handle, progress bar, `#ad` label, your own intro and ending on every clip.
+- **Brand:** logo, handle, a sound wave that moves with the voice, progress bar, `#ad` label, your own intro and ending on every clip.
 - **Export:** H.264, HEVC or AV1, quality, the same clip in several formats at once, a cover picture, file names, SRT subtitles and post text in the archive.
 
 Any combination can be saved as a recipe and moved to another computer as a file. After the analysis you can correct every clip: move its edges, cut video by deleting words, change the text, pick the emoji and the speaker, correct the translation, and cover any part with your own pictures and videos, add your own texts at any moment, and choose who is seen in each part (one person, both, the whole picture or a place of your choice). The whole transcript is there to search, by words or by meaning; choose any sentences and they become a new clip. Copy a clip to try a second version, join several into one video, or take its cut list (EDL) to DaVinci Resolve, Premiere Pro or Avid. The look of one clip can be applied to all of them. You see the result immediately, before rendering, including what the buttons in TikTok, Reels and Shorts would cover.
@@ -112,7 +114,7 @@ Every day, in the background, the app fetches the latest yt-dlp, because YouTube
 
 ## Channels and playlists
 
-Paste a link to a channel or a playlist and choose the videos to cut from the list. Turn on **Follow** and Clipper looks for new videos on its own, as often as you choose, and cuts them with your recipe. You decide how many to take each time, how long they must be and which words the title must contain. A stream that is still live is taken after it ends. Followed channels are in **Settings, Channels**; in **Settings, Storage** you can have old videos deleted automatically.
+Paste a link to a channel, a playlist or a podcast feed (RSS) and choose the videos to cut from the list. Turn on **Follow** and Clipper looks for new videos on its own, as often as you choose, and cuts them with your recipe. You decide how many to take each time, how long they must be and which words the title must contain. A stream that is still live is taken after it ends. Followed channels are in **Settings, Channels**; in **Settings, Storage** you can have old videos deleted automatically.
 
 In **Settings, Delivery** choose a folder where finished clips are copied and an address where Clipper sends a message when they are ready (Discord, Slack, Telegram, ntfy or any webhook). In Docker, first add the folder under `volumes` in `docker-compose.yml`; the line is already there, commented out.
 

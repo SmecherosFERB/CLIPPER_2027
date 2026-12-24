@@ -130,23 +130,29 @@ def rate(fps: float) -> str:
     return f"{f.numerator}/{f.denominator}"
 
 
-def probe(path: Path) -> dict:
+def probe(path: Path, sound: bool = False) -> dict:
+    """What the file holds. sound: a recording without a picture is fine too (width 0)."""
     r = quick(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)], 120)
     if r.returncode:
         log.info("ffprobe: %s", last_line(r.stderr))
         raise MediaError("The file cannot be read as video. It may be incomplete or damaged.")
     try:
         d = json.loads(r.stdout)
-        return _read_probe(d)
+        return _read_probe(d, sound)
     except (ValueError, KeyError, TypeError, AttributeError) as e:
         log.warning("unexpected ffprobe answer for %s: %r", path.name, e)
         raise MediaError("The file cannot be read as video. It may be incomplete or damaged.") from None
 
 
-def _read_probe(d: dict) -> dict:
+def _read_probe(d: dict, sound: bool = False) -> dict:
     vid = next((s for s in d.get("streams", []) if s.get("codec_type") == "video"
                 and not s.get("disposition", {}).get("attached_pic")), None)
     aud = next((s for s in d.get("streams", []) if s.get("codec_type") == "audio"), None)
+    if not vid and aud and sound:
+        dur = float(d.get("format", {}).get("duration") or aud.get("duration") or 0)
+        if not 0 < dur < 1e6:
+            raise MediaError("Cannot determine the length of the recording.")
+        return dict(width=0, height=0, fps=25.0, duration=dur, vcodec="", pix="", acodec=aud.get("codec_name", ""), has_audio=True, hdr=False)
     if not vid:
         raise MediaError("The file contains no video picture.")
     w, h = int(vid["width"]), int(vid["height"])
