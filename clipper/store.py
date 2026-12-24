@@ -14,7 +14,10 @@ from .safe import read_json, write_text
 
 log = logging.getLogger("clipper")
 
-_cache: dict[str, Project] = {}
+HOT = 24  # projects kept whole in memory; the rest are read from disk when someone opens them
+_cache: dict[str, Project] = {}  # whole, the least recently used first
+_brief: dict[str, Project] = {}  # every project, without the words of its clips: enough for lists
+_unsaved: set[str] = set()  # changed only in memory (progress, or a full disk)
 _lock = threading.RLock()
 _listeners: list = []
 _ID = re.compile(r"^[a-f0-9]{8,32}$")
@@ -40,6 +43,34 @@ def _write(p: Project) -> None:
     d = folder(p.id)
     d.mkdir(parents=True, exist_ok=True)
     write_text(d / "project.json", p.model_dump_json())
+
+
+def _keep(p: Project) -> None:
+    """Remembers the project. The idle ones nobody used for a while leave the memory; what they hold is on disk."""
+    _cache.pop(p.id, None)
+    _cache[p.id] = p
+    _brief[p.id] = p.model_copy(update=dict(clips=[c.model_copy(update=dict(words=[])) for c in p.clips]))
+    for pid in [*_cache][:-HOT]:
+        if pid not in _unsaved and not working(_cache[pid]):
+            del _cache[pid]
+
+
+def working(p: Project) -> bool:
+    return p.status in ("queued", "running") or any(c.render.status in ("queued", "running") for c in p.clips)
+
+
+def _whole(pid: str) -> Project:
+    if pid in _cache:
+        _cache[pid] = _cache.pop(pid)  # used now
+        return _cache[pid]
+    brief = _brief[pid]
+    data = read_json(folder(pid) / "project.json")
+    p = _valid(Project, data)
+    if not p or p.id != pid:
+        log.warning("project %s was damaged on disk while the app was running", pid)
+        p = _repair(pid, data) or brief.model_copy(deep=True)
+    _keep(p)
+    return p
 
 
 def _valid(model, v):
@@ -121,7 +152,7 @@ def load_all() -> tuple[list[str], list[tuple[str, list[str]]]]:
                     _write(p)
                 except OSError as e:
                     log.warning("cannot record the resume: %s", e)
-            _cache[p.id] = p
+            _keep(p)
             for x in (*f.parent.glob("export_*.zip"), *f.parent.glob("*.tmp"), *f.parent.glob("*.part.*"), *f.parent.glob("clips/*.part.*")):  # interrupted downloads and writes
                 x.unlink(missing_ok=True)
         for d in PROJECTS.iterdir():  # leftovers from deleted projects or interrupted uploads
@@ -131,19 +162,20 @@ def load_all() -> tuple[list[str], list[tuple[str, list[str]]]]:
 
 
 def all_projects() -> list[Project]:
+    """For lists: without the words of the clips, and only to be read. `get` gives a whole project."""
     with _lock:
-        return sorted((p.model_copy(deep=True) for p in _cache.values()), key=lambda p: -p.created)
+        return sorted(_brief.values(), key=lambda p: -p.created)
 
 
 def get(pid: str) -> Project:
     with _lock:
-        return _cache[pid].model_copy(deep=True)
+        return _whole(pid).model_copy(deep=True)
 
 
 def add(p: Project) -> None:
     with _lock:
-        _cache[p.id] = p
         _write(p)
+        _keep(p)
     _emit("project", p, p.id)
 
 
@@ -151,11 +183,14 @@ def add(p: Project) -> None:
 def edit(pid: str, save: bool = True, kind: str = "project"):
     """Atomic change. save=False for progress, so we do not write to disk at every percent."""
     with _lock:
-        p = _cache[pid].model_copy(deep=True)
+        p = _whole(pid).model_copy(deep=True)
         yield p  # if the block fails, nothing of the change is kept
         if save:
             _write(p)
-        _cache[pid] = p
+            _unsaved.discard(pid)
+        else:
+            _unsaved.add(pid)
+        _keep(p)
     _emit(kind, p, pid)
 
 
@@ -163,5 +198,7 @@ def delete(pid: str) -> None:
     d = folder(pid)
     with _lock:
         _cache.pop(pid, None)
+        _brief.pop(pid, None)
+        _unsaved.discard(pid)
     shutil.rmtree(d, ignore_errors=True)
     _emit("deleted", None, pid)

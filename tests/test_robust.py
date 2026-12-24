@@ -53,7 +53,34 @@ def put(status="ready", clips=(), **kw):
 
 def restart():
     store._cache.clear()
+    store._brief.clear()
     return store.load_all()
+
+
+def test_only_the_projects_in_use_stay_in_memory(monkeypatch):
+    monkeypatch.setattr(store, "HOT", 2)
+    words = [dict(t="hello", s=0, e=.4)]
+    ids = [put(clips=[Clip(start=0, end=5, title=f"c{i}", words=words)]) for i in range(5)]
+    try:
+        with store.edit(ids[0], save=False) as p:  # not on disk yet: must not be forgotten
+            p.progress = .5
+        for pid in ids[1:]:
+            store.get(pid)
+        assert set(store._cache) >= {ids[0], *ids[-2:]} and ids[1] not in store._cache
+        assert store.get(ids[0]).progress == .5 and store.get(ids[1]).clips[0].words[0].t == "hello"
+        brief = {p.id: p for p in store.all_projects()}
+        assert set(ids) <= set(brief) and brief[ids[1]].clips[0].title == "c1" and not brief[ids[1]].clips[0].words
+        with store.edit(ids[2]) as p:
+            p.clips[0].title = "new"
+        assert next(p for p in store.all_projects() if p.id == ids[2]).clips[0].title == "new"
+        store.get(ids[3])
+        store.get(ids[4])
+        (store.folder(ids[1]) / "project.json").write_text("{", "utf-8")  # damaged while the app runs
+        store._cache.pop(ids[1], None)
+        assert store.get(ids[1]).id == ids[1]
+    finally:
+        for pid in ids:
+            store.delete(pid)
 
 
 # -- settings and projects on disk ---------------------------------------------

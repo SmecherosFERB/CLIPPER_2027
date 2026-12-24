@@ -118,7 +118,7 @@ def tidy(now: float) -> list[str]:
     days = load_settings().keep_days
     gone = []
     for p in store.all_projects() if days else []:
-        if p.status in ("queued", "running") or any(c.render.status in ("queued", "running") for c in p.clips):
+        if store.working(p):
             continue
         try:
             last = max(p.created, (store.folder(p.id) / "project.json").stat().st_mtime)
@@ -770,7 +770,7 @@ def _cool() -> None:
     give_back()
 
     def go():
-        if any(p.status in ("queued", "running") or any(c.render.status in ("queued", "running") for c in p.clips) for p in store.all_projects()):
+        if any(store.working(p) for p in store.all_projects()):
             return  # called again when the current work ends
         transcribe.release()
         signals._yamnet.cache_clear()

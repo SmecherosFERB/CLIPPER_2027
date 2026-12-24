@@ -22,7 +22,6 @@ def main() -> None:
     ap.add_argument("--check", nargs="?", const="tot", default="", help="check the installation and exit")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
-    logging.getLogger("httpx").setLevel(logging.WARNING)  # it writes whole addresses, and some of them are secrets
     for n in ("httpx", "httpx2", "faster_whisper", "huggingface_hub"):
         logging.getLogger(n).setLevel(logging.ERROR)
     try:
