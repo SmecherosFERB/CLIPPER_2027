@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.1
+
+- **Clips no longer come out in another language.** YouTube dubs some videos automatically, and each dubbed voice has its own captions; Clipper could take the captions of a dubbed voice (often Arabic, the first in the list) and subtitle the clips in that language. Now it takes only the voice of the original.
+- Videos are transcribed as English unless you choose another language or **Detect automatically** in Algorithm, Spoken language. Older saved recipes are changed to English too. If a video clearly sounds like another language, you are told.
+- Detecting the language listens to more of the video when the first parts are unclear, and checks YouTube captions against what is actually heard.
+- Arabic, Hebrew and other text written from right to left: correct word order, the dots at the right end, one font for all letters and an even box behind the title.
+
 ## 1.4.0
 
 **Works on its own**

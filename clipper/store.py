@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .config import PROJECTS, mend
-from .models import Clip, Project, Source
+from .models import Clip, Project, Source, keep_detecting
 from .safe import read_json, write_text
 
 log = logging.getLogger("clipper")
@@ -84,7 +84,7 @@ def _repair(pid: str, data) -> Project | None:
     """Saves what it can from a project that is damaged or written by another version, instead of dropping it from the list."""
     if not isinstance(data, dict):
         data = {}
-    recipe = mend(data.get("recipe"))
+    recipe = mend(keep_detecting(data).get("recipe"))
     src = _valid(Source, data.get("source"))
     if not src:
         f = next((x for x in (PROJECTS / pid).glob("source.*") if x.suffix not in (".part", ".ytdl", ".json")), None)

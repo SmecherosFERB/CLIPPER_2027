@@ -42,9 +42,14 @@ class Find(Part):
     range_end: float = Field(0, ge=0)  # 0 = to the end
     min_score: int = Field(0, ge=0, le=99)
     spread: float = Field(0.5, ge=0, le=1)  # 0 = only the best, 1 = as varied as possible
-    language: str = Field("auto", pattern=r"^(auto|[a-z]{2,3})$")
+    language: str = Field("en", pattern=r"^(detect|[a-z]{2,3})$")  # the spoken language; "detect" = found by listening
     use_llm: bool = True
     weights: Weights = Weights()
+
+    @field_validator("language", mode="before")
+    @classmethod
+    def _language(cls, v):
+        return "en" if v == "auto" else v  # the default before 1.4.1, not a choice
 
     @model_validator(mode="after")
     def _range(self):
@@ -361,6 +366,15 @@ class Source(BaseModel):
     transcript: Literal["", "captions", "whisper", "none"] = ""
 
 
+def keep_detecting(data):
+    """A video added before 1.4.1 may be in any language, so a new search in it still finds the language by listening."""
+    r = data.get("recipe") if isinstance(data, dict) else None
+    f = r.get("find") if isinstance(r, dict) else None
+    if isinstance(f, dict) and f.get("language") == "auto":
+        return data | {"recipe": r | {"find": f | {"language": "detect"}}}
+    return data
+
+
 class Project(BaseModel):
     id: str = Field(default_factory=lambda: uuid.uuid4().hex[:10])
     created: float = Field(default_factory=time.time)
@@ -373,3 +387,8 @@ class Project(BaseModel):
     recipe: Recipe = Recipe()
     clips: list[Clip] = []
     tries: int = 0  # how many times it was resumed on its own after a sudden stop
+
+    @model_validator(mode="before")
+    @classmethod
+    def _older(cls, data):
+        return keep_detecting(data)

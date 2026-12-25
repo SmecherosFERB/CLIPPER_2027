@@ -14,6 +14,7 @@ function merge(base: Recipe, saved: any): Recipe {
     if (kind(out[k]) !== kind(saved[k])) continue;
     out[k] = kind(out[k]) === "object" ? { ...out[k], ...Object.fromEntries(Object.entries(saved[k]).filter(([x, v]) => kind(out[k][x]) === kind(v))) } : saved[k];
   }
+  if (out.find.language === "auto") out.find.language = base.find.language; // the default before 1.4.1, not a choice
   out.export.name = out.export.name.replace(/\{(\w+)\}/g, (_: string, k: string) => `{${NAMES[k] ?? k}}`);
   return out;
 }

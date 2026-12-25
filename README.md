@@ -67,6 +67,7 @@ The 0-99 score compares moments within the same video. It is not a guarantee of 
 - **Clips:** automatic or a fixed number, minimum and maximum length, preferred length, minimum score, variety, skipped intro and ending, topics to look for and to avoid, how much each signal counts.
 - **Frame:** 9:16, 4:5, 1:1, 16:9; face tracking, two speakers, camera plus game, full picture or a rounded card on a blurred, colored, gradient or picture background; black bars in the source are cropped automatically.
 - **Color:** 11 styles and automatic correction, brightness, contrast, saturation, temperature, sharpness, vignette, film grain and your own LUT (`.cube`).
+- **Spoken language:** English unless you choose another one or **Detect automatically** (in Algorithm). On videos dubbed by YouTube, only the original voice is used.
 - **Subtitles:** 17 styles, 16 fonts plus your own, 8 animations and 5 entrances, a different color for every speaker, emoji that match the words, translation into 25 languages, colors, size, position, tilt, spacing, a panel behind the text.
 - **Title and ending:** a title at the start and a closing text ("Follow for more"), each with its own style, font and entrance.
 - **Cuts and transitions:** pauses and filler words removed, speed, alternating or slow zoom; flash, zoom, shake, blur or dip where a new idea starts; fade in and out.

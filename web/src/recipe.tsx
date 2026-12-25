@@ -222,8 +222,9 @@ function AlgoTab({ r, set }: T) {
       </Group>
       <Group title="Transcription">
         <Pick label="Spoken language" value={f.language} onChange={(v) => set("find", { language: v })} options={[
-          { v: "auto", t: "Detect automatically" }, { v: "en", t: "English" }, { v: "es", t: "Spanish" }, { v: "it", t: "Italian" }, { v: "fr", t: "French" },
-          { v: "de", t: "German" }, { v: "pt", t: "Portuguese" }, { v: "ro", t: "Romanian" }, { v: "hu", t: "Hungarian" }, { v: "ru", t: "Russian" }, { v: "uk", t: "Ukrainian" }, { v: "tr", t: "Turkish" }, { v: "pl", t: "Polish" }]} />
+          { v: "en", t: "English" }, { v: "detect", t: "Detect automatically" }, { v: "es", t: "Spanish" }, { v: "it", t: "Italian" }, { v: "fr", t: "French" },
+          { v: "de", t: "German" }, { v: "pt", t: "Portuguese" }, { v: "ro", t: "Romanian" }, { v: "hu", t: "Hungarian" }, { v: "ru", t: "Russian" }, { v: "uk", t: "Ukrainian" }, { v: "tr", t: "Turkish" }, { v: "pl", t: "Polish" }, { v: "ar", t: "Arabic" }]}
+          hint={f.language === "detect" ? "Clipper listens to several parts of the video and recognizes the language." : "For videos in other languages, choose the language or Detect automatically."} />
         {boot.ai && <Toggle label="Use AI" hint="The model reads the transcript and chooses by meaning. The other signals still count." value={f.use_llm} onChange={(v) => set("find", { use_llm: v })} />}
       </Group>
     </>

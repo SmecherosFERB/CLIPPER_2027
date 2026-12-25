@@ -220,17 +220,29 @@ def _gpu_failed(e: Exception) -> bool:
     return True
 
 
-def detect(wav: Path, duration: float) -> str:
-    """The language, from three 30 s samples: the start is often music or a greeting in another language."""
+def hear(wav: Path, duration: float) -> tuple[str, float]:
+    """The language and how sure it is (0-1), from 30 s samples: the start is often music or a greeting in another language."""
     model = _get("base")
     votes: dict[str, float] = {}
-    for k in ((.2, .5, .8) if duration > 120 else (0,)):
+    n = 0
+    for k in ((.2, .5, .8, .35, .65, .1, .9) if duration > 120 else (0,)):
+        if n >= 3 and max(votes.values()) / n > .6:
+            break  # clear; otherwise (music, games, shouting) it listens to more of the video
         audio = read_wav(wav, duration * k, min(duration, duration * k + 30))
         if len(audio) < SR:
             continue
         lang, p, _ = model.detect_language(audio, vad_filter=False)
         votes[lang] = votes.get(lang, 0) + p
-    return max(votes, key=votes.get) if votes else "en"
+        n += 1
+    if not votes:
+        return "en", 0.0
+    best = max(votes, key=votes.get)
+    return best, votes[best] / n
+
+
+def detect(wav: Path, duration: float) -> str:
+    lang, sure = hear(wav, duration)
+    return lang if sure > .3 else "en"
 
 
 def _run(name: str, audio: np.ndarray, language: str):
@@ -258,7 +270,7 @@ def _full(wav: Path, duration: float, language: str, progress, cancel, part: Pat
         lang, t, words = old["lang"], old["t"], old["words"]
         log.info("transcription continues from minute %d", t // 60)
     else:
-        lang, t, words = detect(wav, duration) if language == "auto" else language, 0.0, []
+        lang, t, words = detect(wav, duration) if language == "detect" else language, 0.0, []
     name = model_names(lang)[0]
     while t < duration:
         if cancel.is_set():
@@ -316,7 +328,9 @@ def _words(seg, shift: float, lang: str) -> list[list]:
             continue
         if lang == "ro":
             t = t.translate(_RO)
-        if out and t[0] in "-'’" and len(t) > 1 and not w.word.startswith(" "):  # "n" + "-am" are a single word
+        if out and re.fullmatch(r"[.,!?;:…،؛؟]+", t):  # punctuation is not a word
+            out[-1][2] += t
+        elif out and t[0] in "-'’" and len(t) > 1 and not w.word.startswith(" "):  # "n" + "-am" are a single word
             out[-1][1], out[-1][2] = round(shift + w.end, 3), out[-1][2] + t
         else:
             out.append([round(shift + w.start, 3), round(shift + w.end, 3), t])

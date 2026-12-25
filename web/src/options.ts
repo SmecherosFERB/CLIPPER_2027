@@ -13,7 +13,7 @@ export const OPTIONS: Row[] = [
   ["algo", "Look for something specific", "topic subject find query cauta subiect"],
   ["algo", "Avoid", "exclude topic evita"],
   ["algo", "What matters when choosing", "weights hook energy value audience algorithm ponderi algoritm"],
-  ["algo", "Spoken language", "transcription limba"],
+  ["algo", "Spoken language", "transcription detect automatic english romanian limba vorbita automat engleza"],
   ["algo", "Use AI", "claude llm inteligenta artificiala"],
   ["frame", "Format", "aspect ratio vertical square landscape 9:16 1:1 16:9 4:5 patrat"],
   ["frame", "Framing", "layout crop face tracking split two speakers gaming camera incadrare fata"],

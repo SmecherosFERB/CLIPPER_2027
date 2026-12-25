@@ -39,6 +39,27 @@ def for_sd(ass: str) -> str:
     return re.sub(r"(&H[0-9A-F]{2})([0-9A-F]{6})\b", swap, ass)
 
 
+_RTL = re.compile("[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]")
+RTL_FONT = "Rubik ExtraBold"  # the only one of ours with Arabic and Hebrew letters
+
+
+def rtl(text: str) -> bool:
+    """Is it written from right to left (Arabic, Hebrew, Persian, Urdu)? Same rule in preview.tsx."""
+    return bool(_RTL.search(text))
+
+
+def suited(x, text: str):
+    """The style with a font that has the letters of the text. Letters taken from another font have other heights and break the box behind them."""
+    if not rtl(text) or x.font not in fonts.BUILTIN:
+        return x
+    return x.model_copy(update=dict(font=RTL_FONT) | (dict(spacing=0) if hasattr(x, "spacing") else {}))  # joined letters cannot be spaced
+
+
+def _turned(text: str) -> str:
+    """Every line starts with an invisible mark that says it runs from right to left, also when its first word is a Latin one."""
+    return "{\\fe-1}\u200f" + text.replace("\\N", "\\N\u200f") if rtl(text) else text
+
+
 def esc(t: str) -> str:
     return t.replace("\\", "\u29f5").replace("{", "(").replace("}", ")").replace("\n", " ")
 
@@ -54,7 +75,7 @@ def shown(word: str, st: Captions, censor: bool) -> str:
         core = re.sub(r"^\W+|\W+$", "", w)
         w = w.replace(core, core[0] + "*" * max(1, len(core) - 2) + (core[-1] if len(core) > 2 else ""))
     if not st.punctuation:
-        w = re.sub(r"[.,;:…\"“”„]+$|^[\"“”„¿¡]+", "", w)
+        w = re.sub(r"[.,;:…\"“”„،؛]+$|^[\"“”„¿¡]+", "", w)
     return w.upper() if st.uppercase else w
 
 
@@ -90,6 +111,7 @@ def keyword(w: str) -> bool:
 
 def build_ass(words: list[dict], dur: float, W: int, H: int, st: Captions, hook: HookTitle, title: str,
               brand: Brand, censor: bool, seams: list[tuple[float, float, float]] = (), end: End | None = None, notes: list[dict] = ()) -> str:
+    st, hook = suited(st, " ".join(w["t"] for w in words)), suited(hook, title)
     unit = min(H, W * 16 / 9) / 100  # sizes stay visually equal in any format
     fs = st.size * unit  # em size, in pixels
     k = unit / 19.2  # 1.0 at 1080x1920
@@ -123,13 +145,14 @@ def build_ass(words: list[dict], dur: float, W: int, H: int, st: Captions, hook:
         head.append(_title_style("Hook", hook, unit, k, mx))
         _title(add, "Hook", hook, title, 0, dur if hook.seconds == 0 else min(dur, hook.seconds), W, H, unit, k, mx, hook.uppercase)
     if end and end.enabled and end.text.strip():
+        end = suited(end, end.text)
         head.append(_title_style("End", end, unit, k, mx))
         a = max(0, dur - end.seconds)
         gs = split(words, st, W, H) if st.enabled else []
         near = [level(g[0]["s"], st, seams) for g, b in zip(gs, ends(gs, dur)) if b > a]
         _title(add, "End", end, end.text, a, dur, W, H, unit, k, mx, at=end_height(end, st, near, W, H))
     for i, x in enumerate(notes):
-        t = x["note"]
+        t = suited(x["note"], x["note"].text)
         head.append(_title_style(f"Note{i}", t, unit, k, mx))
         _title(add, f"Note{i}", t, t.text, x["a"], x["b"], W, H, unit, k, mx, cx=t.x)
     if brand.handle.strip():
@@ -149,6 +172,7 @@ def _title_style(name: str, t: HookTitle | End | Note, unit: float, k: float, mx
 
 
 def rows_of(t: HookTitle | End | Note, text: str, W: int, unit: float) -> list[str]:
+    t = suited(t, text)
     room = W * .86 - (32 * unit / 19.2 if t.style == "box" else 0)
     return balance(text, t.font, room / (t.size * unit))
 
@@ -170,7 +194,7 @@ def _title(add, style: str, t: HookTitle | End | Note, text: str, a: float, b: f
     pos = f"\\pos({x},{y})"
     go = {"none": pos, "fade": pos + "\\fad(220,160)", "pop": pos + "\\fad(0,160)\\fscx88\\fscy88\\t(0,140,\\fscx100\\fscy100)",
           "slide": f"\\move({x - W},{y},{x},{y},0,260)\\fad(0,160)"}[t.entrance]
-    add(5, a, b, style, "{\\q2" + go + "}" + "\\N".join(lines))
+    add(5, a, b, style, "{\\q2" + go + "}" + _turned("\\N".join(lines)))
 
 
 def max_chars(st: Captions, W: int, H: int) -> int:
@@ -259,7 +283,7 @@ def _caption_events(add, words, dur, W, H, st, fs, k, mx, censor, seams):
         fs = whole * fit
 
         def lay(parts, cuts=tuple(cuts)):
-            return "".join(("" if not i else "\\N" if i in cuts else " ") + x for i, x in enumerate(parts))
+            return _turned("".join(("" if not i else "\\N" if i in cuts else " ") + x for i, x in enumerate(parts)))
         fixed = f"\\an{an}\\q2" + (f"\\fs{ass_size(st.font, fs):.1f}" if fit < 1 else "") + (f"\\frz{-st.angle:.1f}" if st.angle else "")
         pos = f"{fixed}\\pos({x},{y})"
         first = pos

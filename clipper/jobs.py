@@ -347,14 +347,29 @@ def _listen(pid, p: Project, d: Path, src: Path, wav: Path, info: dict, prog, ev
         want = p.recipe.find.language
         cap = d / "captions.json"
         c = read_json(cap)
-        if _good(c) and c["words"] and want in ("auto", c["lang"]):
+        use = _good(c) and c["words"] and want in ("detect", c["lang"])
+        if use and want == "detect" and not c.get("sure"):  # captions can be of a dubbed voice, not of the one in the video
+            heard = transcribe.detect(wav, dur)
+            if use := heard == c["lang"]:
+                write_json(cap, c | {"sure": True})
+            else:
+                log.info("captions in %s for a video in %s: not used", c["lang"], heard)
+        if use:
             part("words")(1)
             return dict(lang=c["lang"], words=c["words"], kind="captions")
 
         def make():
             lang, w = transcribe.full(wav, dur, want, part("words"), ev, d / "words.part.json")
-            return dict(lang=lang, words=w, kind="whisper")
-        r = _cached(d / f"words_{want}_{st.speech_quality}{vocab}.json", make, keys={"lang", "words", "kind"})
+            other = ""
+            if want != "detect" and w and not ev.is_set():
+                try:
+                    heard, sure = transcribe.hear(wav, dur)
+                    other = heard if heard != want and sure > .8 else ""
+                except Exception as e:  # only a hint for the user
+                    log.info("the language could not be checked: %s", e)
+            return dict(lang=lang, words=w, kind="whisper", other=other)
+        name = "auto" if want == "detect" else want  # as the files were called before 1.4.1
+        r = _cached(d / f"words_{name}_{st.speech_quality}{vocab}.json", make, keys={"lang", "words", "kind"})
         if not _good(r):  # saved file, but with different content than expected
             r = make()
         part("words")(1)
@@ -426,6 +441,10 @@ def _wait_for(ev: threading.Event, fn, *args):
     return box["ok"]
 
 
+def _language(code: str) -> str:
+    return translate.LANGUAGES.get(code) or {"ar": "Arabic", "ru": "Russian", "uk": "Ukrainian", "ja": "Japanese", "ko": "Korean", "zh": "Chinese", "hi": "Hindi", "el": "Greek", "bg": "Bulgarian"}.get(code, f"like another language ({code})")
+
+
 def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, ev) -> None:
     prog("find", 0)
     p = store.get(pid)
@@ -434,6 +453,8 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
     meta = read_json(d / "meta.json", {})
     meta = meta if isinstance(meta, dict) else {}
     notes: list[str] = []
+    if other := (read_json(d / "words.json", {}) or {}).get("other"):
+        notes.append(f"This video sounds {_language(other)}, but it was transcribed as {_language(lang)}. If that is wrong, press Search again and in Algorithm set Spoken language to Detect automatically.")
     talk = sum(w[1] - w[0] for w in words) > .18 * dur
     en = signals.energy(db, react, motion, talk)
     f = Finder(words, dur, en, react, signals.heat(meta.get("heatmap") or [], dur), cuts, r.find, meta.get("chapters"),

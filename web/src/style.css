@@ -185,6 +185,7 @@ fieldset { border: 0; display: grid; gap: 10px; min-width: 0; } legend { margin-
 .overlay { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .cap { position: absolute; left: 7%; right: 7%; text-align: center; transform: translateY(-50%); text-wrap: balance; paint-order: stroke fill; }
 .cap.set { white-space: nowrap; } .cap span { position: relative; display: inline-block; white-space: pre; transform-origin: 50% 60%; } .cap span b { position: relative; isolation: isolate; font-weight: inherit; }
+.cap[dir=rtl] span { display: inline; } /* so Latin words inside the sentence keep their own order */
 .cap span i { position: absolute; }
 .cap s { position: absolute; } .cap span em { position: absolute; left: 0; top: 0; font-style: normal; white-space: pre; }
 [data-grip] { pointer-events: auto; cursor: grab; touch-action: none; user-select: none; } [data-grip]:hover { outline: 1.5px dashed rgba(255, 255, 255, .7); outline-offset: 4px; } [data-grip]:active { cursor: grabbing; } .pan { position: absolute; inset: 0; } .pan[data-grip]:hover { outline-offset: -3px; }

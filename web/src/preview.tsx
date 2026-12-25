@@ -57,8 +57,15 @@ function endHeight(r: Recipe, levels: number[], W: number, H: number) {
   return levels.reduce((y, at) => (Math.abs(y - at) >= need ? y : at - need > 0.06 ? at - need : at + need), e.y);
 }
 
-function Title({ x, at, cx = 0.5, text, from, to, t, upper, W, H, move, tap }: { x: Omit<Titled, "seconds">; at?: number; cx?: number; text: string; from: number; to: number; t: number; upper?: boolean; W: number; H: number; move?: (y: number, x: number) => void; tap?: () => void }) {
-  const { boot } = useStore(), u = unit(W, H), k = u / 19.2, fs = x.size * u;
+const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/, RTL_FONT = "Rubik ExtraBold";
+/** A font with the letters of a text written from right to left. Same rule as `suited` in captions.py. */
+function useSuited<X extends { font: string }>(x: X, text: string): X {
+  const { boot } = useStore(), change = RTL.test(text) && !boot.fonts.find((f) => f.name === x.font)?.mine;
+  return change ? { ...x, font: RTL_FONT, ...("spacing" in x ? { spacing: 0 } : {}) } : x;
+}
+
+function Title({ x: asked, at, cx = 0.5, text, from, to, t, upper, W, H, move, tap }: { x: Omit<Titled, "seconds">; at?: number; cx?: number; text: string; from: number; to: number; t: number; upper?: boolean; W: number; H: number; move?: (y: number, x: number) => void; tap?: () => void }) {
+  const x = useSuited(asked, text), { boot } = useStore(), u = unit(W, H), k = u / 19.2, fs = x.size * u;
   if (!x.enabled || !text.trim() || t < from || t >= to) return null;
   const dt = t - from, p = Math.min(1, dt / 0.14);
   const style: React.CSSProperties = {
@@ -68,15 +75,15 @@ function Title({ x, at, cx = 0.5, text, from, to, t, upper, W, H, move, tap }: {
   };
   const pad = 16 * k;
   return (
-    <div className="hooktitle" style={style} {...grip(move && ((x, y) => move(within(y, 0.03, 0.95), within(x, 0, 1))), tap)}>
+    <div className="hooktitle" dir={RTL.test(text) ? "rtl" : undefined} style={style} {...grip(move && ((x, y) => move(within(y, 0.03, 0.95), within(x, 0, 1))), tap)}>
       {x.style === "box" ? <><span style={{ background: x.box, color: "transparent", padding: `${0.18 * fs + pad}px ${pad}px` }}>{text}</span><span className="ink" style={{ padding: `0 ${pad}px` }}>{text}</span></>
         : <span style={x.style === "outline" ? { WebkitTextStroke: `${0.22 * fs}px ${x.box}`, paintOrder: "stroke fill" } : { textShadow: `${0.06 * fs}px ${0.06 * fs}px 0 rgba(0,0,0,.57)` }}>{text}</span>}
     </div>
   );
 }
 
-function Caption({ r, g, end, t, W, H, move, tap }: { r: Recipe; g: Group; end: number; t: number; W: number; H: number; move?: (y: number) => void; tap?: () => void }) {
-  const { boot } = useStore(), c = r.captions, u = unit(W, H), k = u / 19.2, fs = c.size * u * (g.fit ?? 1);
+function Caption({ r, g, end, t, W, H, move, tap, all }: { all?: string; r: Recipe; g: Group; end: number; t: number; W: number; H: number; move?: (y: number) => void; tap?: () => void }) {
+  const { boot } = useStore(), c = useSuited(r.captions, all ?? ""), u = unit(W, H), k = u / 19.2, fs = c.size * u * (g.fit ?? 1);
   const row = useRef<HTMLDivElement>(null);
   const [wide, setWide] = useState<[number, number]>([0, 0]); // the panel hugs the longest line, which CSS cannot do on its own
   const text = g.words.map((w) => w.t).join(" ");
@@ -91,7 +98,7 @@ function Caption({ r, g, end, t, W, H, move, tap }: { r: Recipe; g: Group; end: 
   const stroke = c.outline_width * k * 2, color = g.color ?? c.color, one = c.animation;
   if (t >= end) return null;
   return (
-    <div className={`cap ${g.rows ? "set" : ""}`} ref={row} {...grip(move && ((_, y) => move(within(y, 0.05, 0.95))), tap)} style={{
+    <div className={`cap ${g.rows ? "set" : ""}`} dir={RTL.test(text) ? "rtl" : undefined} ref={row} {...grip(move && ((_, y) => move(within(y, 0.05, 0.95))), tap)} style={{
       top: `${(g.y ?? c.y) * 100}%`, fontFamily: `"${c.font}"`, fontSize: fs, lineHeight: boot.fonts.find((f) => f.name === c.font)?.line ?? 1.5, color, letterSpacing: c.spacing * k, textAlign: c.align,
       textTransform: c.uppercase ? "uppercase" : "none", WebkitTextStroke: stroke ? `${stroke}px ${c.outline}` : undefined, textShadow: c.shadow ? `${c.shadow * k}px ${c.shadow * k}px 0 rgba(0,0,0,.45)` : "none",
       transform: `translateY(calc(-50% + ${slip}px)) rotate(${c.angle}deg) scale(${e === "pop" ? 0.82 + 0.18 * go(0.09) : 1})`, transformOrigin: `${c.align} center`,
@@ -157,7 +164,7 @@ export function Overlay({ wave, onPan, notes, onNote, r, title, groups, stickers
       })}
       {b.wave && (!wave || wave.length > 0) && <Wave b={b} t={t} levels={wave} W={W} H={H} tap={tap} move={set && ((y) => set("brand", { wave_y: y }))} />}
       {b.progress && <div className="progressbar" style={{ background: b.progress_color, width: `${(t / Math.max(0.1, length)) * 100}%`, height: Math.max(1, (H * b.progress_height) / 100), [b.progress_pos]: 0 }} />}
-      {c.enabled && g && <Caption key={gi} r={r} g={g} end={length} t={t} W={W} H={H} tap={tap} move={set && ((y) => set("captions", g.y === null ? { y } : { y, smart: false }))} />}
+      {c.enabled && g && <Caption key={gi} all={groups.map((x) => x.words.map((w) => w.t).join(" ")).join(" ")} r={r} g={g} end={length} t={t} W={W} H={H} tap={tap} move={set && ((y) => set("captions", g.y === null ? { y } : { y, smart: false }))} />}
       <Title x={r.hook} text={title} from={0} to={r.hook.seconds || length + 1} t={t} upper={r.hook.uppercase} W={W} H={H} tap={tap} move={set && ((y) => set("hook", { y }))} />
       <Title x={r.end} at={endHeight(r, near, W, H)} text={r.end.text} from={from} to={length + 1} t={t} W={W} H={H} tap={tap} move={set && ((y) => set("end", { y }))} />
       {notes?.map((x) => <Title key={x.k} x={{ ...x, enabled: true }} cx={x.x} text={x.text} from={x.a} to={x.b} t={t} W={W} H={H} tap={tap} move={onNote && ((y, at) => onNote(x.k, at, y))} />)}

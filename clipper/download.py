@@ -355,7 +355,8 @@ def _fetch(yt_dlp, url: str, dest: Path, progress, cancel: threading.Event) -> d
     opts = _base_opts() | {
         "format": "bv*+ba/b/ba",
         # "res" is the short side, so a 1080x1920 Short stays at 1080p; browsers play H.264 and AAC directly
-        "format_sort": [f"res:{height}", "fps", "vcodec:h264", "acodec:aac"],
+        # "lang": the original sound, not one of the dubbed ones
+        "format_sort": [f"res:{height}", "fps", "vcodec:h264", "lang", "acodec:aac"],
         "playlist_items": "1",
         "merge_output_format": "mp4/mkv",
         "outtmpl": str(dest / "source.%(ext)s"),
@@ -398,17 +399,31 @@ def _meta(i: dict) -> dict:
     text = lambda x: x if isinstance(x, str) else ""
     rows = lambda k: [x for x in i.get(k) or [] if isinstance(x, dict)] if isinstance(i.get(k), list) else []
     return dict(title=text(i.get("title")), channel=text(i.get("channel")) or text(i.get("uploader")),
-                duration=i["duration"] if num(i.get("duration")) else 0, language=text(i.get("language")).split("-")[0],
+                duration=i["duration"] if num(i.get("duration")) else 0, language=_spoken(i),
                 heatmap=sorted([h["start_time"], h["end_time"], h["value"]] for h in rows("heatmap") if all(num(h.get(k)) for k in ("start_time", "end_time", "value"))),
                 chapters=[[c["start_time"], c["end_time"] if num(c.get("end_time")) else 0, text(c.get("title"))] for c in rows("chapters") if num(c.get("start_time"))],
                 tags=[x for x in i.get("tags") or [] if isinstance(x, str)][:20] if isinstance(i.get("tags"), list) else [])
 
 
+def _spoken(info: dict) -> str:
+    """The language of the original sound, or "" if the site does not say."""
+    rows = [f for f in info.get("formats") or [] if isinstance(f, dict) and isinstance(f.get("language"), str) and f.get("acodec") != "none"]
+    best = max(rows, key=lambda f: f.get("language_preference") or -1, default=None)
+    if best and ((best.get("language_preference") or -1) > 0 or len({f["language"] for f in rows}) == 1):
+        return best["language"].split("-")[0]
+    return "" if rows else str(info.get("language") or "").split("-")[0]
+
+
 def _captions(y, info: dict, dest: Path) -> str:
-    """Automatic captions in the original language are timed per word: they replace transcribing the whole video."""
-    lang = info.get("language") or ""
+    """Automatic captions in the original language are timed per word: they replace transcribing the whole video.
+    A video dubbed by YouTube has "original" captions for every dubbed voice too (ar-orig, de-orig, en-orig...)."""
+    lang = _spoken(info)
     auto = info.get("automatic_captions") or {}
-    keys = [k for k in auto if k.endswith("-orig")] or [k for k in (lang, lang.split("-")[0]) if k and k in auto]
+    keys = [k for k in auto if k.endswith("-orig")]
+    if lang:
+        keys = [k for k in keys if k.split("-")[0] == lang] or ([] if keys else [k for k in (info.get("language"), lang) if k in auto])
+    elif len(keys) > 1:
+        return ""  # nothing says which voice is the real one: we listen to it ourselves
     for k in keys[:1]:
         fmt = next((f for f in auto[k] if f.get("ext") == "json3"), None)
         if not fmt:
@@ -419,7 +434,7 @@ def _captions(y, info: dict, dest: Path) -> str:
         except Exception:
             return ""  # optional: without captions we transcribe ourselves
         if len(words) > 20:
-            write_json(dest / "captions.json", {"lang": k.split("-")[0], "words": words})
+            write_json(dest / "captions.json", {"lang": k.split("-")[0], "words": words, "sure": bool(lang)})
             return "captions.json"
     return ""
 

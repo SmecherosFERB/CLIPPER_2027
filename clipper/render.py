@@ -17,7 +17,7 @@ import numpy as np
 
 from . import brain, bumper, effects, fonts, inserts, soundwave, translate
 from . import lexicon as lx
-from .captions import build_ass, build_srt, for_sd, ink, keyword, layout, level, shown, split, stickers
+from .captions import build_ass, build_srt, for_sd, ink, keyword, layout, level, shown, split, stickers, suited
 from .compose import Compositor, planes
 from .config import LIBRARY, load_settings, swap
 from .framing import build, cached, moments, output_size
@@ -209,6 +209,7 @@ def preview(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str) -> dic
         spoken = {translate.said(g) for g in translate.sentences(words)}
         tr = dict(to=to, lines=[dict(text=x, out=table.get(x, ""), mine=f"{to}:{x}" in clip.lines, of="title" if x == title.strip() else "" if x in spoken else "post") for x in rows], left=sum(x not in table for x in rows))
         words, title = translate.apply(words, table), translate.posted(folder, clip, r, src.language).title
+    st = suited(st, " ".join(w["t"] for w in words))
     gs = split(words, st, W, H)
     sm = seams(pl, tl) if st.smart else []
     return pl | dict(wave=waves(folder, clip, r, tl), keep=tl.keep, length=round(tl.duration, 3), width=W, height=H, title=title, translation=tr, inserts=inserts.timeline(clip, tl), notes=[dict(k=x["k"], a=x["a"], b=x["b"]) for x in inserts.notes(clip, tl)], auto=auto_look(folder, src, clip, r),
