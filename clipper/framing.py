@@ -287,12 +287,13 @@ def _mouth(gray, m):
     return cv2.resize(p, (24, 18), interpolation=cv2.INTER_AREA).astype(np.float32)
 
 
-def cached(folder: Path, src: Path, start: float, end: float, w: int, h: int, fps: float, cancel=None) -> dict:
+def cached(folder: Path, src: Path, start: float, end: float, w: int, h: int, fps: float, cancel=None, shift: float = 0) -> dict:
+    """`shift` = where the file begins in the video, if it is only a part of it."""
     folder.mkdir(exist_ok=True)
     f = folder / f"faces_{int(start * 1000)}_{int(end * 1000)}.json"
     d = read_json(f)
     if not (isinstance(d, dict) and {"duration", "cuts", "faces", "motion", "still", "cam"} <= d.keys()):
-        d = analyze(src, start, end, w, h, fps, cancel)
+        d = analyze(src, start - shift, end - shift, w, h, fps, cancel)
         write_json(f, d)
     if not d["cam"]:
         d["cam"] = _known_camera(folder, d["faces"])

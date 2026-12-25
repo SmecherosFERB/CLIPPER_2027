@@ -55,7 +55,7 @@ export interface Project {
   id: string; created: number; status: Summary["status"]; stage: string; progress: number; error: string; notes: string[];
   source: {
     kind: "url" | "file"; url: string; file: string; preview: string; title: string; channel: string; duration: number; width: number;
-    height: number; fps: number; has_audio: boolean; language: string; heatmap: boolean; transcript: string; recording?: boolean;
+    height: number; fps: number; has_audio: boolean; language: string; light: boolean; heatmap: boolean; crowd: string; transcript: string; recording?: boolean;
   };
   recipe: Recipe; clips: Clip[]; curve: { curve: number[]; energy: number[]; heat: number[] | null } | null;
 }
@@ -86,7 +86,7 @@ export interface Follow { id: string; url: string; title: string; created: numbe
 export interface Listed { id: string; url: string; title: string; duration: number; live: boolean; picture: string; project: string }
 export interface Settings {
   llm_provider: "none" | "anthropic" | "openai"; llm_model: string; llm_api_key: string; llm_base_url: string; speech_quality: string;
-  device: string; download_height: number; encoder: string; render_workers: number; cookies_browser: string; vocabulary: string; censor_words: string; has_key: boolean; keep_days: number; out_folder: string; webhook: string;
+  device: string; download_height: number; whole_streams: boolean; encoder: string; render_workers: number; cookies_browser: string; vocabulary: string; censor_words: string; has_key: boolean; keep_days: number; out_folder: string; webhook: string;
   env_key: boolean; has_cookies: boolean;
 }
 export interface Boot {

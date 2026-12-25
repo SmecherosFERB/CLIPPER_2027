@@ -129,6 +129,7 @@ function TubePart({ s, up }: Part) {
   return (
     <>
       <Seg label="Download quality" value={s.download_height} onChange={(v) => up({ download_height: v })} options={[{ v: 720, t: "720p" }, { v: 1080, t: "1080p" }, { v: 1440, t: "1440p" }, { v: 2160, t: "4K" }]} />
+      <Toggle label="Long Twitch streams entirely in full quality" hint="Normally a stream over 75 minutes comes as a small copy, to listen, choose and edit, and only the chosen moments in full quality. That is many times faster and smaller." value={s.whole_streams} onChange={(v) => up({ whole_streams: v })} />
       <Group title="If YouTube asks you to sign in" hint="Happens when it thinks you are a robot, or for age-restricted videos. Either option is enough.">
         <Pick label="Browser account" value={s.cookies_browser} onChange={(v) => up({ cookies_browser: v as Settings["cookies_browser"] })} options={[{ v: "", t: "Do not use" }, ...["chrome", "firefox", "edge", "brave", "opera", "safari"].map((x) => ({ v: x, t: x[0].toUpperCase() + x.slice(1) }))]}
           hint="Works when Clipper runs directly on your computer, not in Docker." />

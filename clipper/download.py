@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib
+import io
 import json
 import logging
 import math
@@ -17,6 +18,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
+from . import crowd
 from .config import COOKIES, load_settings
 from .media import Cancelled, MediaError
 from .safe import FULL, explain, need_disk, write_json
@@ -196,6 +198,14 @@ def _base_opts() -> dict:
     return o
 
 
+def _apart(opts: dict) -> dict:
+    """The same options for a second yt-dlp at the same time: it reads the cookies, but does not write them back."""
+    o = {k: v for k, v in opts.items() if k not in ("progress_hooks", "outtmpl", "format", "format_sort", "merge_output_format")}
+    if "cookiefile" in o:
+        o["cookiefile"] = io.StringIO(COOKIES.read_text("utf-8", "replace"))
+    return o
+
+
 def _network(low: str) -> bool:
     return any(x in low for x in ("timed out", "timeout", "name resolution", "getaddrinfo", "name or service", "connection reset", "connection refused",
                                   "connection aborted", "remote end closed", "network is unreachable", "incompleteread", "incomplete read", "bytes read",
@@ -260,9 +270,13 @@ def _explain(e: Exception, url: str = "") -> str:
 
 
 def fetch(url: str, dest: Path, progress, cancel: threading.Event) -> dict:
-    """Downloads into dest/source.* and returns the useful metadata (also written to meta.json).
-    Retries on its own after network trouble, and with a new yt-dlp if the site has changed."""
+    """Downloads into dest/source.* and returns the useful metadata (also written to meta.json)."""
     need_disk(dest, 2**30, "the download")
+    return _patiently(lambda y: _fetch(y, url, dest, progress, cancel), url, cancel)
+
+
+def _patiently(work, url: str, cancel: threading.Event):
+    """Retries on its own after network trouble, and with a new yt-dlp if the site has changed."""
     with _using(cancel.is_set):
         if can_update() and _age() > 3 * 86400 and time.time() - _tried > 6 * 3600:
             _update_alone()
@@ -270,7 +284,7 @@ def fetch(url: str, dest: Path, progress, cancel: threading.Event) -> dict:
         while True:
             y = _ytdlp()
             try:
-                return _fetch(y, url, dest, progress, cancel)
+                return work(y)
             except (Cancelled, MediaError):
                 raise
             except Exception as e:
@@ -340,6 +354,47 @@ def _entry(x: dict) -> dict | None:
     return dict(id=str(x.get("id") or url).split("#__youtubedl_smuggle")[0], url=url, title=str(title or "Untitled")[:300], duration=long, live=live, picture=pics[0] if pics else "")
 
 
+def _best(height: int) -> dict:
+    return {
+        "format": "bv*+ba/b/ba",
+        # "res" is the short side, so a 1080x1920 Short stays at 1080p; browsers play H.264 and AAC directly
+        # "lang": the original sound, not one of the dubbed ones
+        "format_sort": [f"res:{height}", "fps", "vcodec:h264", "lang", "acodec:aac"],
+        "merge_output_format": "mp4/mkv", "playlist_items": "1"}
+
+
+LONG = 75 * 60  # s; a recording longer than this comes as a small copy first
+SMALL = 360
+
+
+def _in_parts(info: dict) -> bool:
+    """Is it better to take only the chosen moments in full quality? Where the site hands out any piece of the video quickly."""
+    return (not load_settings().whole_streams and info.get("extractor_key") == "TwitchVod" and (info.get("duration") or 0) > LONG
+            and (info.get("height") or 0) > SMALL and any(0 < (f.get("height") or 0) <= SMALL for f in info.get("formats") or []))
+
+
+def fetch_part(url: str, dest: Path, start: float, end: float, cancel: threading.Event) -> Path:
+    """A piece of the video in full quality."""
+    need_disk(dest, int((end - start) * 2.5e6), "the chosen moment")
+    name = f"part_{int(start * 10)}_{int(end * 10)}"
+
+    def work(yt_dlp) -> Path:
+        def hook(_):
+            if cancel.is_set():
+                raise Cancelled()
+        for f in dest.glob(name + ".*"):
+            f.unlink(missing_ok=True)
+        opts = _base_opts() | _best(load_settings().download_height) | {
+            "outtmpl": str(dest / f"{name}.%(ext)s"), "progress_hooks": [hook], "download_ranges": yt_dlp.utils.download_range_func(None, [(start, end)])}
+        with yt_dlp.YoutubeDL(opts) as y:
+            y.extract_info(url, download=True)
+        files = [f for f in dest.glob(name + ".*") if f.suffix not in (".part", ".ytdl")]
+        if not files:
+            raise MediaError("The site did not send this part of the video.")
+        return max(files, key=lambda f: f.stat().st_size)
+    return _patiently(work, url, cancel)
+
+
 def _fetch(yt_dlp, url: str, dest: Path, progress, cancel: threading.Event) -> dict:
     height = load_settings().download_height
 
@@ -352,13 +407,7 @@ def _fetch(yt_dlp, url: str, dest: Path, progress, cancel: threading.Event) -> d
                 # the video stream is the big one; audio comes after it and must not move progress back
                 progress(min(0.99, d.get("downloaded_bytes", 0) / tot))
 
-    opts = _base_opts() | {
-        "format": "bv*+ba/b/ba",
-        # "res" is the short side, so a 1080x1920 Short stays at 1080p; browsers play H.264 and AAC directly
-        # "lang": the original sound, not one of the dubbed ones
-        "format_sort": [f"res:{height}", "fps", "vcodec:h264", "lang", "acodec:aac"],
-        "playlist_items": "1",
-        "merge_output_format": "mp4/mkv",
+    opts = _base_opts() | _best(height) | {
         "outtmpl": str(dest / "source.%(ext)s"),
         "progress_hooks": [hook],
     }
@@ -373,17 +422,28 @@ def _fetch(yt_dlp, url: str, dest: Path, progress, cancel: threading.Event) -> d
             info = entries[0]
         if info.get("is_live"):
             raise MediaError("The stream is still live. Try again after it ends.")
+        full, light, taker = info, _in_parts(info), y
+        if light:
+            taker = yt_dlp.YoutubeDL(opts | _best(SMALL))
+            info = taker.extract_info(url, download=False)
         size = sum(f.get("filesize") or f.get("filesize_approx") or 0 for f in info.get("requested_formats") or [info])
         if size:
             need_disk(dest, int(size * 2.1) + 2**29, "this video")  # audio and video are merged into a second file
+        fans = crowd.Watch(info, dest, _apart(opts), yt_dlp, cancel.is_set)
+        fans.begin()
         meta = _meta(info)
+        meta["full"] = [full["width"], full["height"], full.get("fps") or 30] if light else []
         meta["captions_file"] = _captions(y, info, dest)
         if all(f.get("vcodec") == "none" for f in info.get("requested_formats") or [info]) and isinstance(info.get("thumbnail"), str):
             try:  # only sound: the cover becomes the picture
                 (dest / "cover.art").write_bytes(y.urlopen(info["thumbnail"]).read(20 * 2**20))
             except Exception as e:
                 log.info("no cover for this recording: %s", e)
-        y.process_ie_result(info, download=True)
+        try:
+            taker.process_ie_result(info, download=True)
+        except BaseException:
+            fans.end.set()
+            raise
     files = [f for f in dest.glob("source.*") if f.suffix not in (".part", ".ytdl", ".json") and ".part" not in f.name]
     files = [f for f in files if f.name.count(".") == 1] or files  # separate streams left over from an interrupted attempt
     if not files:

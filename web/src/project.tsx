@@ -66,7 +66,7 @@ export function ProjectPage({ id, clip }: { id: string; clip?: string }) {
       <div className="head">
         <div>
           <Name value={s.title || s.url} fixed={working} onChange={async (title) => { try { await patch(`/api/projects/${id}`, { title }); await load(); return true; } catch (e) { toast((e as Error).message, true); return false; } }} />
-          <p className="dim">{[s.channel, s.duration > 0 && clock(s.duration), s.recording ? "sound only" : s.height > 0 && `${s.width}×${s.height}`].filter(Boolean).join(", ")}</p>
+          <p className="dim">{[s.channel, s.duration > 0 && clock(s.duration), s.recording ? "sound only" : s.height > 0 && `${s.width}×${s.height}${s.light ? " in the clips, a small copy here" : ""}`].filter(Boolean).join(", ")}</p>
         </div>
         <div className="actions">
           {!working && s.duration > 0 && <button type="button" className="btn" onClick={() => setDialog("find")}><Icon n="search" />Search again</button>}
@@ -159,7 +159,7 @@ function Strip({ p, onAdd }: { p: Project; onAdd: (a: number, b: number) => Prom
       <div className="strip-foot">
         <time>0:00</time>
         {sel ? <span className="s-new"><b>{clock(sel[0])} – {clock(sel[1])}</b><button type="button" className="btn primary" disabled={making || sel[1] - sel[0] < 2 || sel[1] - sel[0] > 900} onClick={async () => { setMaking(true); await onAdd(...sel); setMaking(false); setSel(null); }}><Icon n="cut" />{making ? "Transcribing" : "Make clip"}</button><button type="button" className="btn quiet" disabled={making} onClick={() => setSel(null)}>Discard</button></span>
-          : <span className="dim">{heat ? "The blue line shows what people replayed most on YouTube. " : ""}Drag across the strip to pick a part yourself.</span>}
+          : <span className="dim">{!heat ? "" : p.source.crowd === "clips" ? "The blue line shows where viewers made clips and the chat laughed. " : p.source.crowd ? "The blue line shows where the chat laughed most. " : "The blue line shows what people replayed most on YouTube. "}Drag across the strip to pick a part yourself.</span>}
         <time>{clock(dur)}</time>
       </div>
     </section>

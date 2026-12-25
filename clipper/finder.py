@@ -152,11 +152,15 @@ def _win(cum: np.ndarray, s: float, e: float) -> float:
 
 class Finder:
     def __init__(self, words: list[list], duration: float, energy: np.ndarray, react: np.ndarray | None,
-                 heat: np.ndarray | None, cuts: list[float], find: Find, chapters: list | None = None, embed=None):
+                 heat: np.ndarray | None, cuts: list[float], find: Find, chapters: list | None = None, embed=None, fans: list | None = None, loved: str = "replayed"):
         self._grams = None
         self.words, self.duration, self.find = words, duration, find
         self.energy, self.react, self.heat, self.cuts = energy, react, heat, cuts
         self.chapters = [c[0] for c in chapters or [] if c[0] > 0]
+        self.fans = sorted(x for x in fans or [] if x[1] > x[0])  # the clips made by viewers: start, end, views, title
+        self.fans_top = max((x[2] for x in self.fans), default=0)
+        self.proven = min(1.0, math.log10(1 + self.fans_top) / 3) if len(self.fans) >= 3 else 0.0  # how much their views can be trusted
+        self.loved = loved  # what makes a moment stand out in `heat`
         self.sents = sentences(words)
         spoken = sum(w[1] - w[0] for w in words)
         self.talk = spoken > 0.18 * duration and len(self.sents) >= 4
@@ -205,7 +209,30 @@ class Finder:
             c += self._peaks()
         if not c:
             c = self._fallback()
-        return c
+        return c + self._fan_windows()
+
+    def _fan_windows(self) -> list[Cand]:
+        """The most watched clips of the viewers, moved to where sentences begin and end. Their moments can be short of words or have long pauses, which the other ways avoid."""
+        import bisect
+        f, S, out, seen = self.find, self.sents, [], []
+        starts, ends = [x.s for x in S], [x.e for x in S]
+        for a, b, *_ in sorted(self.fans, key=lambda x: -x[2]):
+            if len(seen) >= 60:
+                break
+            if any(min(b, y) - max(a, x) > .5 * (b - a) for x, y in seen):
+                continue
+            seen.append((a, b))
+            i, j = bisect.bisect_right(starts, a + 1) - 1, bisect.bisect_left(ends, b - 1)
+            for s in {max(0, i - 1), max(0, i), i + 1}:
+                for e in {j - 1, j, j + 1}:
+                    if s <= e < len(S) and self.lo <= S[s].s and S[e].e <= self.hi and f.min_len <= S[e].e - S[s].s <= f.max_len and S[s].s < b and S[e].e > a:
+                        out.append(Cand(S[s].s, S[e].e, i=s, j=e))
+            if not any(min(b, c.end) - max(a, c.start) > .7 * (b - a) for c in out[-9:]):
+                long = min(f.max_len, max(f.min_len, b - a))
+                s, e = self._snap(max(self.lo, b - long), min(self.hi, max(b, self.lo + long)), (a + b) / 2)
+                if self.lo <= s and e <= self.hi and e - s >= min(f.min_len, self.hi - self.lo) - .5:
+                    out.append(Cand(s, e))
+        return out
 
     def _speech(self) -> list[Cand]:
         S, f = self.sents, self.find
@@ -312,6 +339,7 @@ class Finder:
         w = {k: base[k] * cw[k] for k in PARTS}
         if cum_h is None:
             w["audience"] = 0.0
+        w["audience"] *= 1 + 3.5 * self.proven  # people already chose: more than any guess of ours
         if not self.talk:
             w["value"] = 0.0
         total = sum(w.values()) or 1.0
@@ -384,8 +412,11 @@ class Finder:
             if cum_h is not None:
                 hh = hr[a:b]
                 p["audience"] = .5 * _win(cum_h, c.start, c.end) + .5 * (float(hh.max()) if len(hh) else 0)
+                if self.proven:
+                    p["audience"] = (1 - .6 * self.proven) * p["audience"] + .6 * self.proven * self._watched(c)
                 if p["audience"] > .85:
-                    c.reasons.insert(0, "replayed")
+                    by = len(self.clipped(c))
+                    c.reasons.insert(0, f"clipped:{by}" if by else self.loved)
             raw = sum(w[k] * p.get(k, 0) for k in PARTS) / total
             raw *= self._length_fit(dur)
             raw *= .92 + .16 * float(hold[n])  # no dead stretches in the middle
@@ -405,6 +436,21 @@ class Finder:
             c.score = raw
             c.reasons = list(dict.fromkeys(c.reasons))[:4]
         return cands
+
+    def _watched(self, c: Cand) -> float:
+        """The most watched clip of a viewer that is inside this one, against the most watched of all."""
+        most = max((x[2] for x in self._near(c) if min(x[1], c.end) - max(x[0], c.start) > .7 * min(x[1] - x[0], 40)), default=0)
+        return math.log1p(most) / math.log1p(self.fans_top)
+
+    def _near(self, c: Cand) -> list:
+        """The clips of viewers that start around this one."""
+        import bisect
+        a, b = bisect.bisect_left(self.fans, c.start - 90, key=lambda x: x[0]), bisect.bisect_right(self.fans, c.end, key=lambda x: x[0])
+        return self.fans[a:b]
+
+    def clipped(self, c: Cand) -> list:
+        """The clips made by viewers of which this one holds most, the most watched first."""
+        return sorted((x for x in self._near(c) if min(x[1], c.end) - max(x[0], c.start) > .6 * min(x[1] - x[0], c.end - c.start)), key=lambda x: -x[2])
 
     def _opening(self, start: float, seconds: float = 4.5) -> str:
         import bisect

@@ -53,6 +53,7 @@ class Settings(BaseModel):
     speech_quality: Literal["fast", "balanced", "max"] = "balanced"
     device: Literal["auto", "cpu", "cuda"] = "auto"
     download_height: int = Field(1080, ge=360, le=2160)
+    whole_streams: bool = False  # download very long streams entirely in full quality, not only the chosen moments
     encoder: Literal["auto", "x264", "nvenc", "videotoolbox", "qsv"] = "auto"
     render_workers: int = Field(default_factory=_workers, ge=1, le=8)
     vocabulary: str = Field("", max_length=600)  # proper names and terms, so the transcription spells them correctly

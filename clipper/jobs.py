@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import annotate, brain, download, llm, media, signals, soundwave, store, transcribe, translate
+from . import annotate, brain, crowd, download, llm, media, parts, signals, soundwave, store, transcribe, translate
 from .config import load_settings
 from .finder import Cand, Finder, calibrate, make_tags, make_title
 from .models import Clip, Project, Word
@@ -248,6 +248,7 @@ def analyze(pid: str, ev: threading.Event) -> None:
                 q.source.title = meta["title"] or q.source.title
             q.source.channel, q.source.language = meta["channel"], meta["language"]
             q.source.heatmap = bool(meta["heatmap"])
+            q.source.light = bool(meta["full"])
     prog("prepare", 0)
     p = store.get(pid)
     src = d / p.source.file
@@ -257,6 +258,8 @@ def analyze(pid: str, ev: threading.Event) -> None:
     with store.edit(pid) as q:
         for k in ("duration", "width", "height", "fps", "has_audio", "hdr"):
             setattr(q.source, k, info[k])
+        if q.source.light and len(full := (read_json(d / "meta.json", {}) or {}).get("full") or []) == 3:
+            q.source.width, q.source.height, q.source.fps = full  # what the clips will have
     if not (d / "poster.jpg").exists():
         try:
             media.thumbnail(src, min(info["duration"] * .15, 60), d / "poster.jpg")
@@ -457,7 +460,12 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
         notes.append(f"This video sounds {_language(other)}, but it was transcribed as {_language(lang)}. If that is wrong, press Search again and in Algorithm set Spoken language to Detect automatically.")
     talk = sum(w[1] - w[0] for w in words) > .18 * dur
     en = signals.energy(db, react, motion, talk)
-    f = Finder(words, dur, en, react, signals.heat(meta.get("heatmap") or [], dur), cuts, r.find, meta.get("chapters"),
+    fans = crowd.settle(d)
+    heat = crowd.together(signals.heat(meta.get("heatmap") or [], dur), crowd.liked(fans, dur))
+    kind = "" if heat is None else "clips" if len(fans.get("clips") or []) >= 3 else "chat" if fans.get("chat") else ""
+    with store.edit(pid) as q:
+        q.source.crowd = kind
+    f = Finder(words, dur, en, react, heat, cuts, r.find, meta.get("chapters"), fans=fans.get("clips"), loved="chat" if kind else "replayed",
                embed=functools.partial(brain.meaning, progress=lambda x: prog("find", .25 * x), stop=ev.is_set))
     cands = f.score(f.candidates())
     prog("find", .3)
@@ -528,10 +536,9 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
         if x := copy.get(n):
             c.title, c.description = x.title.strip()[:120], x.description.strip()
             c.hashtags = [h.lstrip("#").replace(" ", "") for h in x.hashtags][:10]
-        try:
-            media.thumbnail(d / p.source.file, c.start + min(1.5, (c.end - c.start) / 3), d / f"thumb_{c.id}.jpg")
-        except media.MediaError:
-            pass
+        if note := _full_quality(d, p.source, c, ev):
+            notes += [note] if note not in notes else []
+        thumb(d, p.source, c)
         if ev.is_set():
             raise media.Cancelled()
         with store.edit(pid) as q:
@@ -543,6 +550,28 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
     with store.edit(pid) as q:
         q.notes, q.status, q.stage, q.progress = notes, "ready", "ready", 1
         q.tries = 0
+
+
+def thumb(d: Path, src, c: Clip) -> None:
+    src = parts.pick(d, src, c.start, c.end)
+    try:
+        media.thumbnail(d / src.file, c.start - src.shift + min(1.5, (c.end - c.start) / 3), d / f"thumb_{c.id}.jpg")
+    except media.MediaError:
+        pass
+
+
+def _full_quality(d: Path, src, c: Clip, ev: threading.Event) -> str:
+    """Brings the clip in full quality, if the video came as a small copy. Returns what to tell the user if it cannot."""
+    try:
+        parts.bring(d, src, c.start, c.end, ev)
+    except media.Cancelled:
+        raise
+    except Exception as e:
+        log.warning("clip %s stays in low quality: %s", c.id, e)
+        if explain(e) == FULL or str(e) == FULL:
+            raise
+        return "Some clips could not be downloaded in full quality, so they use the small copy of the video. Render them again later to retry."
+    return ""
 
 
 def _down(x: np.ndarray, n: int) -> list[float]:
@@ -877,6 +906,9 @@ def _render_one(pid: str, cid: str, ev: threading.Event) -> None:
             p, c = p.model_copy(deep=True), c.model_copy(deep=True)
         last = [0.0]
 
+        if note := _full_quality(store.folder(pid), p.source, c, ev):
+            with store.edit(pid) as q:
+                q.notes += [note] if note not in q.notes else []
         r = c.recipe(p.recipe)
         more = [a for a in dict.fromkeys(r.export.also) if a != r.frame.aspect]
         part = [0]  # which of the formats is being made

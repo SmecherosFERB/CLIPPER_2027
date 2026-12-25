@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import brain, bumper, effects, fonts, inserts, soundwave, translate
+from . import brain, bumper, effects, fonts, inserts, parts, soundwave, translate
 from . import lexicon as lx
 from .captions import build_ass, build_srt, for_sd, ink, keyword, layout, level, shown, split, stickers, suited, title_height
 from .compose import Compositor, planes
@@ -145,6 +145,7 @@ class Timeline:
 
 
 def timeline(folder: Path, src: Source, clip: Clip, r: Recipe) -> Timeline:
+    src = parts.pick(folder, src, clip.start, clip.end)
     return Timeline(keep_segments(clip, r, heard(folder, clip, r)), r.cuts.speed, min(60.0, src.fps))
 
 
@@ -172,9 +173,10 @@ def sentence_beats(clip: Clip) -> list[float]:
 def plan(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, cancel=None) -> dict:
     if src.recording and not clip.scenes:  # our own picture: always whole
         r = r.model_copy(update=dict(frame=r.frame.model_copy(update=dict(layout="fit", inset=0, radius=0))))
+    src = parts.pick(folder, src, clip.start, clip.end)
     needs_faces = r.frame.layout in ("auto", "follow", "split", "stack") or any(x.layout in ("left", "right", "split") for x in clip.scenes)
     if needs_faces:
-        an = cached(folder / "cache", folder / src.file, clip.start, clip.end, src.width, src.height, src.fps, cancel)
+        an = cached(folder / "cache", folder / src.file, clip.start, clip.end, src.width, src.height, src.fps, cancel, src.shift)
     else:
         an = dict(duration=clip.end - clip.start, cuts=[], faces=[], motion=[[0] * 16] * 9)
     pl = build(an, r.frame, src.width, src.height, genre, sentence_beats(clip), src.box,
@@ -206,7 +208,8 @@ def accents(pl: dict, tl: Timeline, clip: Clip, r: Recipe) -> None:
 
 
 def auto_look(folder: Path, src: Source, clip: Clip, r: Recipe) -> tuple:
-    return measure(folder / src.file, clip.start, clip.end, src.hdr) if r.look.auto else NEUTRAL
+    src = parts.pick(folder, src, clip.start, clip.end)
+    return measure(folder / src.file, clip.start - src.shift, clip.end - src.shift, src.hdr) if r.look.auto else NEUTRAL
 
 
 def preview(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str) -> dict:
@@ -249,7 +252,7 @@ LIMIT_DB = -2.0  # headroom for the re-encoding done by platforms
 PEAK = f"alimiter=limit={10 ** (LIMIT_DB / 20):.3f}:attack=5:release=60:level=disabled"
 
 
-def studio_voice(folder: Path, source: Path, clip: Clip, r: Recipe, cancel=None) -> Path | None:
+def studio_voice(folder: Path, source: Path, clip: Clip, r: Recipe, cancel=None, shift: float = 0) -> Path | None:
     """The sound of the clip cleaned by the neural model, kept for the next render. None = use the simple filters."""
     if not r.audio.clean or r.audio.cleaner != "studio":
         return None
@@ -258,7 +261,7 @@ def studio_voice(folder: Path, source: Path, clip: Clip, r: Recipe, cancel=None)
     if out.exists():
         return out
     try:
-        raw = quick(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-ss", f"{clip.start:.3f}", "-t", f"{clip.end - clip.start + .2:.3f}", "-vn",
+        raw = quick(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-ss", f"{clip.start - shift:.3f}", "-t", f"{clip.end - clip.start + .2:.3f}", "-vn",
                      "-i", str(source), "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], 600).stdout
         x = np.frombuffer(raw[:len(raw) // 4 * 4], "<f4")
         if len(x) < 4800:
@@ -285,8 +288,8 @@ def studio_voice(folder: Path, source: Path, clip: Clip, r: Recipe, cancel=None)
         return None
 
 
-def _voice_input(source: Path, clip: Clip, voice: Path | None) -> list[str]:
-    return ["-i", str(voice)] if voice else ["-ss", f"{clip.start:.3f}", "-t", f"{clip.end - clip.start + .2:.3f}", "-vn", "-i", str(source)]
+def _voice_input(source: Path, clip: Clip, voice: Path | None, shift: float = 0) -> list[str]:
+    return ["-i", str(voice)] if voice else ["-ss", f"{clip.start - shift:.3f}", "-t", f"{clip.end - clip.start + .2:.3f}", "-vn", "-i", str(source)]
 
 
 def voice_graph(tl: Timeline, clip: Clip, r: Recipe, cleaned: bool = False) -> tuple[list[str], str]:
@@ -355,13 +358,13 @@ def audio_graph(tl: Timeline, clip: Clip, r: Recipe, has_audio: bool, music: boo
     return ";".join(g), cur
 
 
-def measure_gain(source: Path, tl: Timeline, clip: Clip, r: Recipe, voice: Path | None = None) -> float:
+def measure_gain(source: Path, tl: Timeline, clip: Clip, r: Recipe, voice: Path | None = None, shift: float = 0) -> float:
     """How much to raise or lower the voice to reach the requested level. One correction for the whole clip: no "breathing" volume."""
     g, cur = voice_graph(tl, clip, r, voice is not None)
 
     def hear(tail: str, outs: list[str]) -> bytes:
         maps = [x for o in outs for x in ("-map", f"[{o}]", "-f", "null", "-")]
-        return quick(["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-f", "lavfi", "-i", "anullsrc=d=0.1", *_voice_input(source, clip, voice), "-filter_complex",
+        return quick(["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-f", "lavfi", "-i", "anullsrc=d=0.1", *_voice_input(source, clip, voice, shift), "-filter_complex",
                                ";".join(g) + f";[{cur}]{tail}", *maps], 600).stderr
 
     out = hear("ebur128=framelog=quiet:peak=sample[o]", ["o"])
@@ -445,6 +448,7 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
            aspect: str = "") -> dict:
     """plain: second attempt after an error, with the processor encoder only. aspect: an extra copy in another format."""
     t_start = time.time()
+    src = parts.pick(folder, src, clip.start, clip.end)
     source = folder / src.file
     out_dir = folder / "clips"
     out_dir.mkdir(exist_ok=True)
@@ -496,8 +500,8 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     music = next((f for f in LIBRARY.glob(f"{r.audio.music}.*") if f.suffix != ".json"), None) if r.audio.music else None
     sfx = effects.track(r.audio.sfx, beats, tl.duration, r.audio.sfx_volume, folder / "cache" / f"{stem}.sfx.wav")
     st = load_settings()
-    voice = studio_voice(folder, source, clip, r, cancel) if src.has_audio else None
-    gain = measure_gain(source, tl, clip, r, voice) if src.has_audio and r.audio.normalize else 0
+    voice = studio_voice(folder, source, clip, r, cancel, src.shift) if src.has_audio else None
+    gain = measure_gain(source, tl, clip, r, voice, src.shift) if src.has_audio and r.audio.normalize else 0
     if cancel.is_set():
         raise Cancelled()
     graph, label = audio_graph(tl, clip, r, src.has_audio, bool(music), gain, bool(sfx), voice is not None)
@@ -508,10 +512,10 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     if not aspect:
         (out_dir / f"{clip.id}.srt").write_text(build_srt([w | dict(s=w["s"] + late, e=w["e"] + late) for w in words]), "utf-8")
     tmp = out_dir / f"{stem}.{os.getpid()}.part.mp4"
-    dec = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", *seek_opts(source), "-ss", f"{clip.start:.3f}", "-t", f"{clip.end - clip.start + .2:.3f}",
+    dec = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", *seek_opts(source), "-ss", f"{clip.start - src.shift:.3f}", "-t", f"{clip.end - clip.start + .2:.3f}",
            "-i", str(source), "-map", "0:v:0", "-an", "-vf", _decode_filter(grid, dw, dh, src.hdr) + look, "-f", "rawvideo", "-"]
     cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{W}x{H}",
-           "-r", rate(fps), "-i", "-", *_voice_input(source, clip, voice)]
+           "-r", rate(fps), "-i", "-", *_voice_input(source, clip, voice, src.shift)]
     if music:
         cmd += ["-stream_loop", "-1", *(["-ss", f"{r.audio.music_start:.2f}"] if r.audio.music_start else []), "-i", str(music)]
     if sfx:

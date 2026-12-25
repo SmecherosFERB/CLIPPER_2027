@@ -30,7 +30,7 @@ export const SIGNALS: { id: Signal; name: string; tip: string }[] = [
   { id: "flow", name: "Coherence", tip: "Starts and ends cleanly, and makes sense without the rest of the video." },
   { id: "value", name: "Value", tip: "Dense information, advice, emotion." },
   { id: "energy", name: "Energy", tip: "Laughter, applause, raised voices, movement on screen." },
-  { id: "audience", name: "Audience", tip: "The most replayed parts on YouTube. Only available for videos with enough views." },
+  { id: "audience", name: "Audience", tip: "What viewers replayed most on YouTube, clipped on Twitch or laughed at in the chat. Only for links that have it." },
 ];
 
 /** Makes a font usable in the page. */
@@ -261,12 +261,12 @@ export function Score({ score, parts, big }: { score: number; parts: Partial<Rec
 }
 
 const REASONS: Record<string, string> = {
-  ai: "Picked by AI", topic: "Matches your topic", replayed: "Among the most replayed parts", secret: "Promises something few people know", mistake: "Starts from a mistake",
+  ai: "Picked by AI", topic: "Matches your topic", replayed: "Among the most replayed parts", chat: "The chat went wild", secret: "Promises something few people know", mistake: "Starts from a mistake",
   howto: "Shows how it is done", story: "Opens like a story", contrast: "Challenges a common belief", stakes: "High stakes", extreme: "Strong claim",
   question: "Opens with a question", number: "Concrete number", dense: "Packed with information", emotion: "Emotionally charged", payoff: "Ends with a conclusion", intrigue: "Makes you want to hear the rest",
   steady: "Keeps the pace to the end", punchline: "Reaction at the end", complete: "Complete idea", reaction: "Laughter or applause", energy: "High-energy moment",
 };
-export const reasonText = (r: string[]) => r.map((x) => REASONS[x]).filter(Boolean);
+export const reasonText = (r: string[]) => r.map((x) => { const [k, n] = x.split(":"); return k === "clipped" ? (n === "1" ? "Clipped by a viewer" : `Clipped by ${n} viewers`) : REASONS[k]; }).filter(Boolean);
 
 export const STAGE: Record<string, string> = {
   queued: "Waiting", download: "Downloading the video", prepare: "Preparing the audio", listen: "Listening and watching", find: "Picking the moments", polish: "Polishing the text", ready: "Done",

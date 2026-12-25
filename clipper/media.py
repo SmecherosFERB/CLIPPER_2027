@@ -11,13 +11,14 @@ import subprocess
 import sys
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
 
 from .config import TMP, swap
-from .safe import FULL, Watch, explain_exit, free_disk
+from .safe import FULL, Watch, explain, explain_exit, free_disk
 
 log = logging.getLogger("clipper")
 
@@ -194,10 +195,69 @@ def make_preview(src: Path, dst: Path, cancel=None) -> None:
     swap(tmp, dst)
 
 
+PIECE = 20 * 60  # s; a long video gives its sound in pieces of this length, several at once
+EVEN = "aresample=async=1:first_pts=0"  # holes in a recording become silence, so that nothing after them slides
+
+
 def extract_wav(src: Path, dst: Path, cancel=None) -> None:
-    tmp = dst.with_name(f"audio.{os.getpid()}.part.wav")
-    run(["-i", src, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", tmp], cancel)
+    """The sound at the times it has in the video, 16 kHz mono."""
+    tmp = dst.with_name(f"{dst.stem}.{os.getpid()}.part.wav")
+    try:
+        long = probe(src)["duration"]
+    except MediaError:
+        long = 0
+    if long > 2 * PIECE and (os.cpu_count() or 1) > 1:
+        try:
+            _wav_in_pieces(src, tmp, long, cancel)
+            return swap(tmp, dst)
+        except MediaError as e:
+            tmp.unlink(missing_ok=True)
+            if explain(e) == FULL or str(e) == FULL:
+                raise
+            log.info("the sound of %s does not come in pieces: %s", src.name, e)
+    run(["-i", src, "-map", "0:a:0", "-vn", "-af", EVEN, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", tmp], cancel)
     swap(tmp, dst)
+
+
+def _wav_in_pieces(src: Path, dst: Path, long: float, cancel) -> None:
+    import wave
+    n = int(long // PIECE)  # the last one also has the rest
+    names = [dst.with_name(f"{dst.stem}.{k}.part.raw") for k in range(n)]
+    broken = threading.Event()
+
+    class Either:
+        def is_set(self):
+            return broken.is_set() or bool(cancel and cancel.is_set())
+
+    def one(k: int) -> None:
+        size, end = PIECE * 16000, [] if k == n - 1 else ["-t", str(PIECE)]
+        fill = "" if k == n - 1 else f",aresample=16000,apad=whole_len={size},atrim=end_sample={size}"
+        try:
+            run(["-ss", str(k * PIECE), *end, "-i", src, "-map", "0:a:0", "-vn", "-af", EVEN + fill, "-ac", "1", "-ar", "16000", "-f", "s16le", names[k]], Either())
+        except BaseException:
+            broken.set()
+            raise
+        if k < n - 1 and names[k].stat().st_size != 2 * size:
+            raise MediaError("a piece of the sound has another length")
+    try:
+        with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as ex:
+            jobs = [ex.submit(one, k) for k in range(n)]
+        if cancel and cancel.is_set():
+            raise Cancelled()
+        if errors := sorted((e for j in jobs if (e := j.exception())), key=lambda e: isinstance(e, Cancelled)):
+            raise errors[0]  # the others only stopped because of it
+        with wave.open(str(dst), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            for f in names:
+                with f.open("rb") as x:
+                    while b := x.read(1 << 22):
+                        w.writeframesraw(b)
+                f.unlink()
+    finally:
+        for f in names:
+            f.unlink(missing_ok=True)
 
 
 def wav_ok(path: Path) -> bool:

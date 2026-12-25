@@ -141,7 +141,7 @@ def _openai(system: str, user: str, schema: type[BaseModel], s: Settings) -> Bas
 PICK_SYSTEM = """You pick the moments of a long video that work best as standalone short clips (TikTok, Reels, Shorts).
 
 The transcript is a list of numbered sentences: `[id] mm:ss text`. Tags in curly braces are measured signals: \
-{replayed} = viewers rewatch this part the most, {laugh} = laughter, applause or shouting, {peak} = unusually energetic delivery.
+{replayed} = viewers rewatched or clipped this part the most, {laugh} = laughter, applause or shouting, {peak} = unusually energetic delivery.
 
 A good clip:
 - opens on a line that stops the scroll: a bold claim, a question, a surprising number, a conflict, a result. Not a greeting or a leftover from the previous thought.

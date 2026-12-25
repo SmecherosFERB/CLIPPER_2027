@@ -379,7 +379,10 @@ class Source(BaseModel):
     hdr: bool = False
     box: list[float] = [0, 0, 1, 1]  # the actual picture, without the black bars of the source
     language: str = ""
+    light: bool = False  # the file is a small copy of a very long video; the clips come in full quality, as in parts.py
+    shift: float = Field(0, exclude=True)  # where the file begins in the whole video (only for a part, never saved)
     heatmap: bool = False
+    crowd: Literal["", "clips", "chat"] = ""  # what is known from the viewers of a stream: the clips they made, or only what they wrote
     transcript: Literal["", "captions", "whisper", "none"] = ""
 
 

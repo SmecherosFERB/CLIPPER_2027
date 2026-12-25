@@ -938,10 +938,7 @@ def add_clip(pid: str, body: NewClip):
     raw = [[w.s, w.e, w.t] for w in words]
     c = Clip(start=a, end=b, words=words, refined=refined, manual=True, title=make_title(raw),
              hashtags=make_tags(raw, jobs.genre_of(p)) if raw else [])
-    try:
-        media.thumbnail(store.folder(pid) / p.source.file, a + min(1.5, (b - a) / 3), store.folder(pid) / f"thumb_{c.id}.jpg")
-    except media.MediaError:
-        pass
+    jobs.thumb(store.folder(pid), p.source, c)
     with store.edit(pid) as q:
         q.clips.append(c)
     if words and not refined:

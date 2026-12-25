@@ -64,7 +64,7 @@ def test_camera_and_screen_do_not_repeat():
 def test_whole_screen_next_to_the_camera():
     s = framing.build(analysis(), Frame(screen="whole"), 1920, 1080)["shots"][0]
     assert s["open"] and s["panels"][1]["path"][0][1:] == [0, 0, 1, 1]
-    x, y, w, h = s["panels"][1]["dst"]
+    _, y, w, h = s["panels"][1]["dst"]
     assert abs(w * 9 / 16 / h - 16 / 9) < .01 and y >= .36 and y + h <= 1
 
 
