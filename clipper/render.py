@@ -65,6 +65,7 @@ def keep_segments(clip: Clip, r: Recipe, speech=()) -> list[tuple[float, float]]
             n = words[i + 1][0] if i + 1 < len(words) else dur
             drop.append((max(p, s - .03), min(n, e + .04)))
     if r.cuts.remove_silence and words:
+        still: list[tuple[float, float]] = []
         pad = min(r.cuts.breath, r.cuts.max_pause / 2)
         marks = [0.0] + [x for s, e, _, _ in words for x in (s, e)] + [dur]
         for k in range(0, len(marks), 2):
@@ -84,7 +85,11 @@ def keep_segments(clip: Clip, r: Recipe, speech=()) -> list[tuple[float, float]]
                     if b - a < 1.7:  # probably laughter or applause kept on purpose
                         continue
                 if b2 - a2 > .08:
-                    drop.append((a2, b2))
+                    still.append((a2, b2))
+        # viewers clipped it although hardly anybody speaks: what they liked is in the silence, such as a long wait for an answer
+        seen = any(x.startswith("clipped:") for x in clip.reasons) and "remove_silence" not in clip.overrides.get("cuts", {})
+        if not (seen and sum(b - a for a, b in still) > .4 * dur):
+            drop += still
     drop.sort()
     keep, t = [], 0.0
     for a, b in drop:

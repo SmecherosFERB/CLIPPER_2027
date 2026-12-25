@@ -719,7 +719,9 @@ def make_titles(words: list[list], limit: int = 9, embed=None, most: int = 4) ->
     if not texts:
         return []
     def rate(x):
-        return hook_score(x)[0] + (.1 if 4 <= len(x.split()) <= 12 else 0) + (.12 if whole.search(x) else 0)
+        ws = [w.lower().strip(",.?!") for w in x.split()]
+        stutter = len(ws) - 1 - len(set(zip(ws, ws[1:])))  # "I didn't, I didn't": the same two words again
+        return hook_score(x)[0] - .25 * min(2, stutter) + (.1 if 4 <= len(x.split()) <= 12 else 0) + (.12 if whole.search(x) else 0)
     best = [rate(x) for x in texts]
     if embed and len(texts) > 1:
         try:

@@ -91,3 +91,16 @@ def test_names_given_by_viewers(tmp_path):
                                                                 [100, 120, 1, "The stream"], [200, 220, 1, "The stream"], [300, 320, 99, "somewhere else"]])))
     assert crowd.names(tmp_path, 8, 32) == ["Window massacre", "Look at that"]
     assert crowd.names(tmp_path / "none", 8, 32) == []
+
+
+def test_silence_that_viewers_liked_stays():
+    from clipper.models import Clip, Recipe, Word
+    from clipper.render import keep_segments
+    words = [Word(s=0, e=.5, t="Hello?"), Word(s=20, e=20.5, t="Hi."), Word(s=21, e=30, t="So.")]
+    clip = Clip(start=0, end=30, words=words, reasons=["clipped:22"])
+    long = lambda c: sum(b - a for a, b in keep_segments(c, c.recipe(Recipe())))
+    assert long(clip) == 30
+    assert long(clip.model_copy(update=dict(reasons=["question"]))) < 12  # nobody else chose it
+    assert long(clip.model_copy(update=dict(overrides=dict(cuts=dict(remove_silence=True))))) < 12  # asked for by hand
+    short = clip.model_copy(update=dict(words=[Word(s=k, e=k + .9, t="word") for k in (*range(20), *range(23, 30))]))
+    assert 26 < long(short) < 29  # an ordinary pause goes away as before

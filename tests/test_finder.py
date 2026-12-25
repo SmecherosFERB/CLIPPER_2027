@@ -257,3 +257,9 @@ def test_forgotten_full_stops():
     words = [[k * .3, k * .3 + .25, w] for k, w in enumerate(text)]
     starts = [s.text.split()[0] for s in sentences(words + [[60, 61, "End."]])]
     assert "What" in starts and "Then" in starts and "The" not in starts and "Monday" not in starts
+
+
+def test_title_without_stutter():
+    said = "Bag I didn't I didn't I want that bag right there. The money was never in the safe at all."
+    words = [[k * .3, k * .3 + .25, w] for k, w in enumerate(said.split())]
+    assert make_title(words).startswith("The money was never")

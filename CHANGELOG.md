@@ -12,6 +12,7 @@
 
 **New**
 
+- A moment that viewers clipped keeps its long silences when they are most of it, such as waiting for somebody to answer the phone.
 - The title moves up or down where it would cover a face or the subtitles.
 - Credit the channel: `{channel}` in the handle or in the closing text becomes the name of the channel. A text of your own can be added at the end of every post, with `{channel}`, `{video}` and `{link}`.
 
