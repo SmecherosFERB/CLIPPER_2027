@@ -295,21 +295,66 @@ def cached(folder: Path, src: Path, start: float, end: float, w: int, h: int, fp
     if not (isinstance(d, dict) and {"duration", "cuts", "faces", "motion", "still", "cam"} <= d.keys()):
         d = analyze(src, start - shift, end - shift, w, h, fps, cancel)
         write_json(f, d)
-    if not d["cam"]:
-        d["cam"] = _known_camera(folder, d["faces"])
+    others = [c for o in sorted(folder.glob("faces_*.json")) if o != f and isinstance(x := read_json(o), dict) and (c := x.get("cam"))]
+    if d["cam"]:
+        d["cam"] = _agreed(d["cam"], others)
+    else:
+        d["cam"] = _known_camera(others, d["faces"])
+        if others and not d["cam"]:
+            if len(others) != d.get("asked"):  # another camera was found in the meantime
+                write_json(f, d | dict(asked=len(others), seen=_still_there(src, start - shift, end - shift, w, h, others)))
+                d = read_json(f)
+            d["cam"] = d.get("seen")
     return d
 
 
-def _known_camera(folder: Path, faces: list) -> dict | None:
+def _same(a: list, b: list, by: float = .012) -> bool:
+    return all(abs(p - q) < by for p, q in zip(a, b))
+
+
+def _agreed(cam: dict, others: list[dict]) -> dict:
+    """The camera of a streamer stays in its place: if most other clips found it a little larger or smaller around the same face, they are right."""
+    votes = [sum(_same(c["box"], o["box"]) for o in others) for c in others]
+    if not votes or (n := max(votes)) < 2 or n <= sum(_same(cam["box"], o["box"]) for o in others) + 1:
+        return cam
+    x, y, w, h = box = others[votes.index(n)]["box"]
+    a, b, c, d = cam["box"]
+    both = max(0, min(a + c, x + w) - max(a, x)) * max(0, min(b + d, y + h) - max(b, y))
+    fits = x < cam["face"][0] < x + w and y < cam["face"][1] < y + h
+    return cam | dict(box=box) if fits and both > .8 * min(c * d, w * h) else cam
+
+
+def _still_there(src: Path, start: float, end: float, w: int, h: int, others: list[dict]) -> dict | None:
+    """A camera known from other clips whose border is seen here too, although the person in it stood up or turned away."""
+    dw = min(DET_W, w) // 2 * 2
+    dh = int(round(dw * h / w / 2) * 2)
+    e = Edges(dw, dh)
+    for k in range(6):
+        p = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", *seek_opts(src), "-ss", f"{start + (k + .5) * (end - start) / 6:.3f}", "-i", str(src), "-map", "0:v:0", "-an",
+                            "-frames:v", "1", "-vf", f"scale={dw}:{dh}:flags=bilinear,format=bgr24", "-f", "rawvideo", "-"], capture_output=True, timeout=60)
+        if len(p.stdout) == dw * dh * 3:
+            e.add(np.frombuffer(p.stdout, np.uint8).reshape(dh, dw, 3))
+    if e.n < 4:
+        return None
+    sure = {k: sum(v) / len(v) for k, c in enumerate(others) if len(v := _held(e, c["box"])) >= 2 and min(v) > .2}
+    best = max(sure, key=sure.get, default=None)
+    return dict(box=others[best]["box"], face=others[best]["face"], held=0) if best is not None and sure[best] > .5 else None
+
+
+def _held(e: Edges, box: list) -> list[float]:
+    """How much of each side of a rectangle can be seen, of the time and of the length. Not for the sides on the edge of the frame."""
+    x0, y0, x1, y1 = round(box[0] * e.w), round(box[1] * e.h), round((box[0] + box[2]) * e.w), round((box[1] + box[3]) * e.h)
+    cols, rows = e.x[y0:y1].mean(0) / e.n, e.y[:, x0:x1].mean(1) / e.n
+    return [float(m[c - 2:c + 1].max()) for m, c, n in ((cols, x0, e.w), (cols, x1, e.w), (rows, y0, e.h), (rows, y1, e.h)) if 2 < c < n - 2]
+
+
+def _known_camera(others: list[dict], faces: list) -> dict | None:
     """The border cannot be seen in this clip (a dark game, say), but the camera was found in another part of the video and somebody is there now too."""
-    for f in sorted(folder.glob("faces_*.json")):
-        d = read_json(f)
-        cam = d.get("cam") if isinstance(d, dict) else None
-        if cam:
-            (x, y, w, h), size = cam["box"], cam["face"][3]
-            mine = [o for _, row in faces for o in row if x < o["x"] < x + w and y < o["y"] < y + h and .6 < o["h"] / size < 1.6]
-            if len(mine) >= max(3, .1 * len(faces)):
-                return dict(box=cam["box"], face=[round(float(np.median([o[k] for o in mine])), 4) for k in "xywh"], held=0)
+    for cam in others:
+        (x, y, w, h), size = cam["box"], cam["face"][3]
+        mine = [o for _, row in faces for o in row if x < o["x"] < x + w and y < o["y"] < y + h and .6 < o["h"] / size < 1.6]
+        if len(mine) >= max(3, .1 * len(faces)):
+            return dict(box=cam["box"], face=[round(float(np.median([o[k] for o in mine])), 4) for k in "xywh"], held=0)
     return None
 
 
@@ -568,7 +613,7 @@ def _shot(fr: Frame, tr: list[Track], a: float, b: float, src_a: float, out_a: f
         return center()
     if mode == "fit" or (mode == "auto" and src_a / out_a < 1.02 and src_a / out_a > .98):
         return _fit(fr, a, src_a, out_a)
-    if cam and (mode == "stack" or genre == "gaming" or cam[1] or cam[0][3] < .2):
+    if cam and (mode == "stack" or genre in ("gaming", "stream") or cam[1] or cam[0][3] < .2):
         return _stack(fr, cam, tr, a, b, src_a, out_a, an)
     if mode == "stack":
         if tr:

@@ -330,6 +330,8 @@ def _words(seg, shift: float, lang: str) -> list[list]:
             t = t.translate(_RO)
         if out and re.fullmatch(r"[.,!?;:…،؛؟]+", t):  # punctuation is not a word
             out[-1][2] += t
+        elif out and re.match(r"[.,:]\d", t) and out[-1][2][-1:].isdigit():  # "4" + ".9"
+            out[-1][1:] = [max(out[-1][1], round(shift + w.end, 3)), out[-1][2] + t]
         elif out and t[0] in "-'’" and len(t) > 1 and not w.word.startswith(" "):  # "n" + "-am" are a single word
             out[-1][1], out[-1][2] = round(shift + w.end, 3), out[-1][2] + t
         else:

@@ -39,6 +39,7 @@ from . import (
     bumper,
     channels,
     config,
+    crowd,
     deliver,
     download,
     effects,
@@ -977,12 +978,13 @@ def del_clip(pid: str, cid: str):
 
 @app.get("/api/projects/{pid}/clips/{cid}/titles")
 def clip_titles(pid: str, cid: str):
-    """Other titles for the clip, from what is said in it."""
+    """Other titles for the clip: what viewers of the stream called it, then from what is said in it."""
     from .finder import make_titles
     c = _clip(store.get(pid), cid)
     raw = [[w.s, w.e, w.t] for w in c.words if not w.cut]
     try:
-        return [t for t in make_titles(raw, embed=brain.meaning if brain.ready()["meaning"] else None, most=5) if t != c.title.strip()][:4]
+        ours = make_titles(raw, embed=brain.meaning if brain.ready()["meaning"] else None, most=5)
+        return [t for t in dict.fromkeys(crowd.names(store.folder(pid), c.start, c.end) + ours) if t != c.title.strip()][:5]
     finally:
         jobs.cool()  # the model leaves the memory when it is no longer needed
 

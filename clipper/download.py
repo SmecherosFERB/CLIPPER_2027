@@ -458,7 +458,7 @@ def _meta(i: dict) -> dict:
     num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
     text = lambda x: x if isinstance(x, str) else ""
     rows = lambda k: [x for x in i.get(k) or [] if isinstance(x, dict)] if isinstance(i.get(k), list) else []
-    return dict(title=text(i.get("title")), channel=text(i.get("channel")) or text(i.get("uploader")),
+    return dict(live=bool(i.get("was_live")) or i.get("live_status") == "was_live", title=text(i.get("title")), channel=text(i.get("channel")) or text(i.get("uploader")),
                 duration=i["duration"] if num(i.get("duration")) else 0, language=_spoken(i),
                 heatmap=sorted([h["start_time"], h["end_time"], h["value"]] for h in rows("heatmap") if all(num(h.get(k)) for k in ("start_time", "end_time", "value"))),
                 chapters=[[c["start_time"], c["end_time"] if num(c.get("end_time")) else 0, text(c.get("title"))] for c in rows("chapters") if num(c.get("start_time"))],

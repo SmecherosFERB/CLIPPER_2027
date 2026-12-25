@@ -75,11 +75,38 @@ def test_marked_by_hand_wins():
     assert Frame(cam_box=(.5, .5, .01, .3)).cam_box is None and Frame(cam_box=(.9, .9, .5, .5)).cam_box == pytest.approx((.9, .9, .1, .1))
 
 
-def test_known_camera_helps_where_its_border_is_not_seen(tmp_path):
-    framing.write_json(tmp_path / "faces_0_1.json", analysis())
-    _, faces = stream()
-    assert framing._known_camera(tmp_path, faces)["box"] == pytest.approx(BOX, abs=.012)
-    assert framing._known_camera(tmp_path, [[t, []] for t, _ in faces]) is None
+def test_known_camera_helps_where_its_border_is_not_seen():
+    a = analysis()
+    assert framing._known_camera([a["cam"]], a["faces"])["box"] == pytest.approx(BOX, abs=.012)
+    assert framing._known_camera([a["cam"]], [[t, []] for t, _ in a["faces"]]) is None
+
+
+def test_clips_agree_about_the_camera():
+    good, face = analysis()["cam"], [.11, .74, .04, .1]
+    small = dict(box=[0, .68, .225, .28], face=face, held=.9)
+    assert framing._agreed(small, [good, good, good])["box"] == good["box"]
+    assert framing._agreed(small, [good]) == small  # one against one
+    assert framing._agreed(good, [small]) == good
+    other = dict(box=[.7, .1, .25, .3], face=[.8, .2, .04, .1], held=.9)
+    assert framing._agreed(other, [good] * 4) == other  # it was moved to another corner
+
+
+def test_camera_without_a_face_is_still_there(tmp_path, monkeypatch):
+    import cv2
+    e, _ = stream()
+    good = analysis()["cam"]
+    assert len(framing._held(e, good["box"])) == 3 and min(framing._held(e, good["box"])) > .8  # the left side is on the edge of the frame
+    away, _ = stream(camera=False)
+    assert np.mean(framing._held(away, good["box"])) < .4
+    v = cv2.VideoWriter(str(tmp_path / "v.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 10, (640, 360))
+    room = np.full((144, 144, 3), (40, 160, 200), np.uint8)
+    for k in range(60):
+        f = np.full((360, 640, 3), (k * 4 % 90, 30, 20), np.uint8)
+        f[202:346, :144] = room
+        v.write(f)
+    v.release()
+    assert framing._still_there(tmp_path / "v.mp4", 0, 6, 640, 360, [good])["box"] == good["box"]
+    assert framing._still_there(tmp_path / "v.mp4", 0, 6, 640, 360, [good | dict(box=[.7, .1, .25, .3])]) is None
 
 
 def test_person_found_in_pieces_is_followed():

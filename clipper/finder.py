@@ -30,6 +30,7 @@ GENRES = {  # base weights per content type
     "talk": dict(hook=.30, flow=.22, value=.22, energy=.14, audience=.22),
     "tutorial": dict(hook=.24, flow=.26, value=.34, energy=.06, audience=.20),
     "comedy": dict(hook=.18, flow=.18, value=.06, energy=.40, audience=.28),
+    "stream": dict(hook=.15, flow=.17, value=.08, energy=.30, audience=.60),  # people already reacted live: measured against their clips
     "story": dict(hook=.28, flow=.32, value=.16, energy=.16, audience=.20),
     "gaming": dict(hook=.10, flow=.08, value=.04, energy=.52, audience=.36),
     "sport": dict(hook=.06, flow=.06, value=.02, energy=.58, audience=.38),
@@ -61,6 +62,15 @@ class Cand:
     mean: np.ndarray | None = None  # the direction of its meaning
 
 
+def _fresh(words: list[list], k: int) -> bool:
+    """A sentence begins at word k although nothing ends the one before: "in his pocket What are you doing"."""
+    if not 0 < k < len(words) - 1:
+        return False
+    w, last, after = words[k][2], words[k - 1][2], words[k + 1][2]
+    return (w[:1].isupper() and not w[1:2].isupper() and last[-1:].isalnum() and w.lower().replace("’", "'").strip(",") in lx.FRESH
+            and (not after[:1].isupper() or after.split("'")[0] == "I") and not last[:1].isupper())  # not in a name: "The Last of Us"
+
+
 def sentences(words: list[list]) -> list[Sentence]:
     if not words:
         return []
@@ -82,7 +92,7 @@ def sentences(words: list[list]) -> list[Sentence]:
     for i, w in enumerate(words):
         nxt = words[i + 1][0] if i + 1 < len(words) else math.inf
         stop = w[2].rstrip("\"'”’)")[-1:] in (".", "?", "!", "…") and not re.fullmatch(r"(?:\w\.)+|\d+\.|(?:mr|dr|ms|mrs|st|nr|dl|dna)\.", w[2], re.I)
-        if stop or nxt - w[1] >= gap_end:
+        if stop or nxt - w[1] >= gap_end or _fresh(words, i + 1):
             emit(a, i + 1, True)
             a = i + 1
     if a < len(words):
@@ -152,7 +162,7 @@ def _win(cum: np.ndarray, s: float, e: float) -> float:
 
 class Finder:
     def __init__(self, words: list[list], duration: float, energy: np.ndarray, react: np.ndarray | None,
-                 heat: np.ndarray | None, cuts: list[float], find: Find, chapters: list | None = None, embed=None, fans: list | None = None, loved: str = "replayed"):
+                 heat: np.ndarray | None, cuts: list[float], find: Find, chapters: list | None = None, embed=None, fans: list | None = None, loved: str = "replayed", live: bool = False):
         self._grams = None
         self.words, self.duration, self.find = words, duration, find
         self.energy, self.react, self.heat, self.cuts = energy, react, heat, cuts
@@ -164,7 +174,7 @@ class Finder:
         self.sents = sentences(words)
         spoken = sum(w[1] - w[0] for w in words)
         self.talk = spoken > 0.18 * duration and len(self.sents) >= 4
-        self.genre = find.genre if find.genre != "auto" else ("talk" if self.talk else "gaming")
+        self.genre = find.genre if find.genre != "auto" else ("gaming" if not self.talk else "stream" if live else "talk")
         self.lo = max(0.0, find.range_start)
         self.hi = min(duration, find.range_end) if find.range_end > find.range_start else duration
         lo, hi = max(self.lo, find.skip_start), min(self.hi, duration - find.skip_end)
@@ -412,9 +422,11 @@ class Finder:
             if cum_h is not None:
                 hh = hr[a:b]
                 p["audience"] = .5 * _win(cum_h, c.start, c.end) + .5 * (float(hh.max()) if len(hh) else 0)
+                seen = 0.0
                 if self.proven:
-                    p["audience"] = (1 - .6 * self.proven) * p["audience"] + .6 * self.proven * self._watched(c)
-                if p["audience"] > .85:
+                    seen = self._watched(c)
+                    p["audience"] = (1 - .6 * self.proven) * p["audience"] + .6 * self.proven * seen
+                if p["audience"] > .85 or seen > .6:
                     by = len(self.clipped(c))
                     c.reasons.insert(0, f"clipped:{by}" if by else self.loved)
             raw = sum(w[k] * p.get(k, 0) for k in PARTS) / total
@@ -752,5 +764,5 @@ def make_tags(words: list[list], genre: str) -> list[str]:
     c = Counter(lx.tokens(" ".join(w[2] for w in words)))
     top = [t for t, _ in sorted(c.items(), key=lambda x: (-x[1] * min(len(x[0]), 9), x[0])) if len(t) > 3][:5]
     base = {"gaming": ["gaming", "gameplay"], "sport": ["sport", "highlights"], "comedy": ["funny", "comedy"],
-            "tutorial": ["howto", "tips"], "story": ["storytime"], "talk": ["podcast"]}.get(genre, [])
+            "tutorial": ["howto", "tips"], "stream": ["streamer", "livestream"], "story": ["storytime"], "talk": ["podcast"]}.get(genre, [])
     return list(dict.fromkeys(top + base + ["fyp", "viral"]))[:9]

@@ -56,6 +56,10 @@ there here than then because out up down over into more most some any other only
 aici acolo bine deci adică adica trebuie poate fac face făcut facut spune zis avea avem aveți
 el la los las un una unos y o pero si de del en con por para que es son era ser fue no sí me te se nos lo le su sus mi tu como más muy ya todo esta este eso esa porque cuando
 donde quien hay está están tiene tengo así bien ahora""".split())
+# Words that have a capital letter only at the start of a sentence: the transcription often forgets the full stop before them
+FRESH = set("""okay ok yo yeah yep nah you your he she it they we what why how who when where which that this there these those so but and because if like now no not wait oh ooh hey wow bro dude man
+let let's it's that's he's she's you're they're we're there's what's who's don't didn't can't maybe look listen thank thanks can do does did would could should is are was were have has the my all just
+then also well alright actually imagine""".split())
 # reclame și rugăminți pentru public: utile în videoul lung, plictisitoare într-un clip
 PROMO = re.compile(r"\b(?:(?:please |hit |smash |don'?t forget to )?(?:like and )?subscrib\w*|hit the bell|link (?:is )?in (?:the |my )?(?:description|bio)|"
                    r"(?:this (?:video|episode)(?: is|'s)|today'?s) (?:brought|sponsor\w*)|sponsored by|promo code|use (?:my )?code|check out (?:our|my) (?:website|channel|patreon)|"

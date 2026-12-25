@@ -24,7 +24,7 @@ class Weights(Part):
     audience: float = Field(1.0, ge=0, le=2)
 
 
-Genre = Literal["auto", "talk", "tutorial", "comedy", "gaming", "sport", "story"]
+Genre = Literal["auto", "talk", "tutorial", "comedy", "gaming", "sport", "story", "stream"]
 
 
 class Find(Part):

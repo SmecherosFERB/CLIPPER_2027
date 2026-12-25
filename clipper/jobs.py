@@ -459,13 +459,14 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
     if other := (read_json(d / "words.json", {}) or {}).get("other"):
         notes.append(f"This video sounds {_language(other)}, but it was transcribed as {_language(lang)}. If that is wrong, press Search again and in Algorithm set Spoken language to Detect automatically.")
     talk = sum(w[1] - w[0] for w in words) > .18 * dur
-    en = signals.energy(db, react, motion, talk)
+    live = r.find.genre == "stream" or (r.find.genre == "auto" and bool(meta.get("live")))
+    en = signals.excite(db, react) if live and talk else signals.energy(db, react, motion, talk)
     fans = crowd.settle(d)
     heat = crowd.together(signals.heat(meta.get("heatmap") or [], dur), crowd.liked(fans, dur))
     kind = "" if heat is None else "clips" if len(fans.get("clips") or []) >= 3 else "chat" if fans.get("chat") else ""
     with store.edit(pid) as q:
         q.source.crowd = kind
-    f = Finder(words, dur, en, react, heat, cuts, r.find, meta.get("chapters"), fans=fans.get("clips"), loved="chat" if kind else "replayed",
+    f = Finder(words, dur, en, react, heat, cuts, r.find, meta.get("chapters"), fans=fans.get("clips"), loved="chat" if kind else "replayed", live=live,
                embed=functools.partial(brain.meaning, progress=lambda x: prog("find", .25 * x), stop=ev.is_set))
     cands = f.score(f.candidates())
     prog("find", .3)

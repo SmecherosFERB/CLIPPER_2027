@@ -38,11 +38,11 @@ def test_clips_and_chat_of_a_recording(monkeypatch):
     site, kept = Twitch(mute=(15, 300)), []
     crowd.twitch(site, "1", 1200, lambda: False, lambda d: kept.append(json.loads(json.dumps(d))))
     got = kept[-1]
-    assert [c[:3] for c in got["clips"]] == [[610, 640, 900], [615, 643, 3], [100, 120, 0]] and got["clips"][1][3] == ""
+    assert [c[:3] for c in got["clips"]] == [[580, 610, 900], [587, 615, 3], [80, 100, 0]] and got["clips"][1][3] == ""
     assert len(got["chat"]) == 80  # moments that were not answered are asked for again
     assert kept[0]["clips"] and not kept[0]["chat"]  # what is known is kept at once
     y = crowd.liked(got, 1200)
-    assert abs(int(np.argmax(y)) * HOP - 625) < 20 and y.min() >= 0 and y.max() <= 1
+    assert abs(int(np.argmax(y)) * HOP - 600) < 20 and y.min() >= 0 and y.max() <= 1
 
 
 def test_silent_site_does_not_hold_us(monkeypatch):
@@ -84,3 +84,10 @@ def test_second_yt_dlp_does_not_touch_the_cookies(tmp_path, monkeypatch):
     monkeypatch.setattr(download, "COOKIES", f)
     o = download._apart({"cookiefile": str(f), "progress_hooks": [1], "quiet": True, "format": "x"})
     assert o["cookiefile"].read().startswith("# Netscape") and o["quiet"] and not {"progress_hooks", "format"} & o.keys()
+
+
+def test_names_given_by_viewers(tmp_path):
+    (tmp_path / "crowd.json").write_text(json.dumps(dict(clips=[[10, 30, 500, "window massacre"], [11, 31, 9000, "gg"], [12, 30, 40, "Look at https://x.y that #jump"], [12, 30, 30, "The stream"],
+                                                                [100, 120, 1, "The stream"], [200, 220, 1, "The stream"], [300, 320, 99, "somewhere else"]])))
+    assert crowd.names(tmp_path, 8, 32) == ["Window massacre", "Look at that"]
+    assert crowd.names(tmp_path / "none", 8, 32) == []

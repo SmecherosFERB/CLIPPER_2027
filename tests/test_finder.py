@@ -230,3 +230,30 @@ def test_more_titles_to_choose_from():
     got = make_titles(words)
     assert 2 <= len(got) <= 4 and len(set(got)) == len(got) and got[0] == "Why do most people never save money?" and "Um" not in got
     assert make_title(words) == got[0] and make_titles([]) == []
+
+
+def test_what_viewers_clipped_comes_first():
+    f = finder(different(16), count_mode="fixed", count=2)
+    s = f.sents[24]
+    fans = [[s.s + .4, s.s + 9, 5000, "the moment"], [40, 50, 2, ""], [60, 70, 1, ""]]
+    g = finder(different(16), count_mode="fixed", count=2, heat=lambda n: np.linspace(0, 1, n, dtype=np.float32))
+    g = Finder(g.words, g.duration, g.energy, None, g.heat, [], g.find, fans=fans)
+    best = run(g)[0]
+    assert best.start <= s.s + .5 and best.end >= s.s + 8 and any(r.startswith("clipped:") for r in best.reasons)
+    assert overlap(best, run(f)[0]) < 1 and g.proven == 1
+
+
+def test_moment_of_viewers_without_words_is_kept():
+    words, dur = speak(different(8))
+    words = [w for w in words if not 60 < w[0] < 95]  # a long silent stretch, where something was seen
+    n = int(np.ceil(dur / HOP))
+    fans = [[66, 90, 9000, "that jump"], [5, 15, 3, ""], [20, 30, 2, ""]]
+    f = Finder(words, dur, np.full(n, .5, np.float32), None, np.full(n, .5, np.float32), [], Find(min_len=10, max_len=30, count_mode="fixed", count=2), fans=fans)
+    assert any(min(c.end, 90) - max(c.start, 66) > 20 for c in run(f))
+
+
+def test_forgotten_full_stops():
+    text = "it was in his pocket What are you doing there I play The Last of Us and Then we go home on Monday He is late".split()
+    words = [[k * .3, k * .3 + .25, w] for k, w in enumerate(text)]
+    starts = [s.text.split()[0] for s in sentences(words + [[60, 61, "End."]])]
+    assert "What" in starts and "Then" in starts and "The" not in starts and "Monday" not in starts

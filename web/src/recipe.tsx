@@ -62,7 +62,7 @@ export const COLORS: { name: string; v: LookV }[] = [
 const sameLook = (a: LookV, b: Recipe["look"]) => (Object.keys(a) as (keyof typeof NATURAL)[]).every((k) => Math.abs(a[k]! - b[k]) < 1e-6);
 
 const LAYOUTS: Record<string, string> = { auto: "automatic", follow: "follows the speaker", split: "two speakers", stack: "camera and screen", fit: "full picture", center: "centered", manual: "set by hand" };
-const GENRE: Record<string, string> = { auto: "Detect automatically", talk: "Podcast, interview", tutorial: "Tutorial, educational", story: "Stories, vlog", comedy: "Comedy", gaming: "Gaming, stream", sport: "Sports" };
+const GENRE: Record<string, string> = { auto: "Detect automatically", talk: "Podcast, interview", tutorial: "Tutorial, educational", story: "Stories, vlog", comedy: "Comedy", gaming: "Gaming, little talk", stream: "Live stream", sport: "Sports" };
 const MOVES: Record<string, string> = { none: "", flash: "Flash", zoom: "Zoom in", shake: "Shake", blur: "Blur", dip: "Dip to black" };
 const CODEC: Record<string, string> = { h264: "H.264", hevc: "HEVC", av1: "AV1" };
 

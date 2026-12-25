@@ -12,6 +12,7 @@ import math
 import re
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -24,6 +25,7 @@ log = logging.getLogger("clipper")
 LAUGH = re.compile(r"(?<!\w)(?:l+o+l+(?:o+l+|s|z|w)*|l+u+l+w?|lmf?a+o+\w*|rofl|kekw?|kek\w*|omega\w*|\w*lul|\w*kekw?|icant|jaja\w*|(?:ha){2,}\w*|(?:he){2,}\w*|(?:ah){2,}\w*|x+d+|kkk+|mdr+|ptdr|rs(?:rs)+"
                    r"|po+g+(?:s|u|gers|gies|champ\w*)?|\w*pog|wtf+|omf?g+|holy|no way|wha+t{2,}|huh+|a?y+o{2,}|clip(?: it| that)?|w{3,}|5{3,}|^what(?=\W*$))(?!\w)|[😂🤣💀😭😹🔥]|[wｗ草]{3,}|[ㅋㅎ]{2,}|ха(?:ха)+|хд", re.I)
 SAMPLES, EVERY, TOGETHER = 700, 15, 30  # at most this many looks at the chat, this far apart at least (s), asked for in groups of so many
+LATE = 13.0  # s from the moment itself to the messages about it: measured on nine streams, against the clips made by their viewers
 PAUSE = 3.4  # s between groups: what Twitch accepts before it answers with nothing
 
 
@@ -37,12 +39,16 @@ def _chat_rows(edges) -> list[tuple[float, str]]:
     return out
 
 
+def _loud(rows: list[tuple[float, str]]) -> float:
+    return sum(max(bool(LAUGH.search(t)), .5 * (t.isupper() and len(t.strip()) > 2)) for _, t in rows) / len(rows)
+
+
 def look(rows: list[tuple[float, str]]) -> list[float] | None:
-    """One look at the chat: when, how many messages per second, how many of them laugh."""
+    """One look at the chat: when, how many messages per second, which part of them laugh or shout."""
     if len(rows) < 3:
         return None
     a, b = rows[0][0], rows[-1][0]
-    return [round((a + b) / 2, 1), round(len(rows) / max(1, b - a + 1), 2), round(sum(bool(LAUGH.search(t)) for _, t in rows) / len(rows), 3)]
+    return [round((a + b) / 2, 1), round(len(rows) / max(1, b - a + 1), 2), round(_loud(rows), 3)]
 
 
 def _query(vid: str, what: str, which: str, fields: str) -> dict:
@@ -60,8 +66,8 @@ def twitch(ask, vid: str, duration: float, stop, save) -> None:
         for x in rows:
             n = x.get("node") or {}
             s, d = n.get("videoOffsetSeconds"), n.get("durationSeconds")
-            if isinstance(s, (int, float)) and isinstance(d, (int, float)) and 0 <= s < duration:
-                got["clips"].append([s, round(min(duration, s + d), 1), int(n.get("viewCount") or 0), str(n.get("title") or "")[:120]])
+            if isinstance(s, (int, float)) and isinstance(d, (int, float)) and 0 < s <= duration:  # the offset is where the clip ends: compared by sound with the recording
+                got["clips"].append([round(max(0, s - d), 1), s, int(n.get("viewCount") or 0), str(n.get("title") or "")[:120]])
         after = rows[-1].get("cursor") if rows else ""
         if stop() or not after or not (page.get("pageInfo") or {}).get("hasNextPage"):
             break
@@ -106,7 +112,7 @@ def youtube_chat(f: Path) -> list[list[float]]:
             j += 1
         seen = rows[k:j]
         if len(seen) >= 3:
-            out.append([round(rows[k][0] + EVERY / 2, 1), round(len(seen) / EVERY, 2), round(sum(bool(LAUGH.search(t)) for _, t in seen) / len(seen), 3)])
+            out.append([round(rows[k][0] + EVERY / 2, 1), round(len(seen) / EVERY, 2), round(_loud(seen), 3)])
         k = j
     return out
 
@@ -187,6 +193,19 @@ class Watch(threading.Thread):
         self.join(5)
 
 
+def names(folder: Path, start: float, end: float, most: int = 2) -> list[str]:
+    """What viewers called this moment, if they gave it a real name."""
+    d = read_json(folder / "crowd.json", {})
+    clips = d.get("clips") or [] if isinstance(d, dict) else []
+    same = Counter(x[3] for x in clips)  # a clip without a name of its own has the name of the stream
+    out: list[str] = []
+    for s, e, _, title in sorted(clips, key=lambda x: -x[2]):
+        t = " ".join(re.sub(r"https?://\S+|[#@]\S+", "", title).split())
+        if min(e, end) - max(s, start) > .6 * min(e - s, end - start) and same[title] < 3 and 2 <= len(t.split()) <= 14 and t.lower() not in (x.lower() for x in out):
+            out.append(t[:1].upper() + t[1:])
+    return out[:most]
+
+
 def together(a: np.ndarray | None, b: np.ndarray | None) -> np.ndarray | None:
     """What people replayed and what they did live, as one."""
     if a is None or b is None:
@@ -210,8 +229,8 @@ def liked(d: dict, duration: float) -> np.ndarray | None:
     said = None
     if len(chat) >= 12 and chat[-1][0] - chat[0][0] > .5 * duration:
         c = np.array(chat, np.float32)
-        rank = lambda v: np.argsort(np.argsort(v, kind="stable"), kind="stable") / max(1, len(v) - 1)
-        said = np.interp(t, c[:, 0], .75 * rank(c[:, 2]) + .25 * rank(c[:, 1])).astype(np.float32)
+        y = np.convolve(np.pad(c[:, 1] * (.1 + c[:, 2]), 1, mode="edge"), [.25, .5, .25], "valid")
+        said = np.interp(t + LATE, c[:, 0], np.argsort(np.argsort(y, kind="stable"), kind="stable") / max(1, len(y) - 1)).astype(np.float32)
     if made is None or said is None:
         return made if said is None else said
     return .65 * made + .35 * said

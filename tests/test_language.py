@@ -145,3 +145,7 @@ def test_punctuation_alone_is_not_a_word():
     class Seg:
         words = [W(0, " أعني"), W(.3, " ،"), W(.6, " لأن"), W(.9, " &")]
     assert [w[2] for w in transcribe._words(Seg, 0, "ar")] == ["أعني،", "لأن", "&"]
+def test_a_number_is_one_word():
+    from types import SimpleNamespace as N
+    seg = N(words=[N(start=k, end=k + .5, word=w) for k, w in enumerate([" reviews", " 4", " .9", " at", " 10", ":30", " costs", " .5"])])
+    assert [w[2] for w in transcribe._words(seg, 0, "en")] == ["reviews", "4.9", "at", "10:30", "costs", ".5"]
