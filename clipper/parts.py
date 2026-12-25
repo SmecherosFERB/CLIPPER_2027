@@ -2,6 +2,7 @@
 in full quality, each as its own file. A ten-hour stream takes a few GB instead of thirty or more, and most of the waiting disappears."""
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 from pathlib import Path
@@ -57,6 +58,54 @@ def bring(folder: Path, src: Source, start: float, end: float, stop: threading.E
             if row["start"] <= s and e <= row["end"]:
                 x.unlink(missing_ok=True)
         return True
+
+
+class Ahead:
+    """Brings the stretches one after another in the background, while the first ones are already being worked on."""
+
+    def __init__(self, folder: Path, src: Source, ranges: list[tuple[float, float]], stop: threading.Event):
+        self._stop, self._over = stop, False
+        self._t = threading.Thread(target=self._go, args=(folder, src, ranges), name="parts", daemon=True)
+        if src.light:
+            self._t.start()
+
+    def is_set(self) -> bool:
+        return self._over or self._stop.is_set()
+
+    def wait(self, seconds: float) -> bool:
+        return self._stop.wait(seconds) or self._over
+
+    def _go(self, folder, src, ranges) -> None:
+        for a, b in ranges:
+            if self.is_set():
+                return
+            try:
+                bring(folder, src, a, b, self)
+            except Exception as e:  # it is tried again when the clip needs it, and the reason is told then
+                log.info("ahead of time: %s", e)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self._over = True
+        if self._t.is_alive():
+            self._t.join(10)
+
+
+def prune(folder: Path, clips: list[tuple[float, float]]) -> None:
+    """Deletes what no clip uses any more: about 100 MB each."""
+    with _guard:
+        lock = _locks.setdefault(folder.name, threading.Lock())
+    with lock:
+        rows = _rows(folder)
+        keep = [x for x in rows if any(x["start"] <= a + .02 and b <= x["end"] + .02 for a, b in clips)]
+        if len(keep) < len(rows):
+            write_json(folder / "parts.json", keep)
+            for x in rows:
+                if x not in keep:
+                    with contextlib.suppress(OSError):  # Windows does not delete a file in use
+                        (folder / x["file"]).unlink(missing_ok=True)
 
 
 def _where(f: Path, whole: Path, guess: float, stop) -> float:

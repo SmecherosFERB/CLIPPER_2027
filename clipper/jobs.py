@@ -459,13 +459,13 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
     if other := (read_json(d / "words.json", {}) or {}).get("other"):
         notes.append(f"This video sounds {_language(other)}, but it was transcribed as {_language(lang)}. If that is wrong, press Search again and in Algorithm set Spoken language to Detect automatically.")
     talk = sum(w[1] - w[0] for w in words) > .18 * dur
-    live = r.find.genre == "stream" or (r.find.genre == "auto" and bool(meta.get("live")))
-    en = signals.excite(db, react) if live and talk else signals.energy(db, react, motion, talk)
     fans = crowd.settle(d)
     heat = crowd.together(signals.heat(meta.get("heatmap") or [], dur), crowd.liked(fans, dur))
     kind = "" if heat is None else "clips" if len(fans.get("clips") or []) >= 3 else "chat" if fans.get("chat") else ""
+    live = r.find.genre == "stream" or (r.find.genre == "auto" and (bool(meta.get("live")) or bool(kind)))
+    en = signals.excite(db, react) if live and talk else signals.energy(db, react, motion, talk)
     with store.edit(pid) as q:
-        q.source.crowd = kind
+        q.source.crowd, q.source.live = kind, live
     f = Finder(words, dur, en, react, heat, cuts, r.find, meta.get("chapters"), fans=fans.get("clips"), loved="chat" if kind else "replayed", live=live,
                embed=functools.partial(brain.meaning, progress=lambda x: prog("find", .25 * x), stop=ev.is_set))
     cands = f.score(f.candidates())
@@ -528,24 +528,26 @@ def find_clips(pid, d: Path, info, words, lang, react, db, motion, cuts, prog, e
     except Exception as e:
         log.warning("speaker recognition: not available: %s", e)
     exact = store.get(pid).source.transcript == "whisper" and len(set(transcribe.model_names(lang))) == 1
-    for n, cand in enumerate(chosen):
-        if ev.is_set():
-            raise media.Cancelled()
-        prog("polish", n / len(chosen))
-        c = _clip(f, cand, d, lang, words, exact, notes)
-        annotate.annotate(d, c.words, ev.is_set)
-        if x := copy.get(n):
-            c.title, c.description = x.title.strip()[:120], x.description.strip()
-            c.hashtags = [h.lstrip("#").replace(" ", "") for h in x.hashtags][:10]
-        if note := _full_quality(d, p.source, c, ev):
-            notes += [note] if note not in notes else []
-        thumb(d, p.source, c)
-        if ev.is_set():
-            raise media.Cancelled()
-        with store.edit(pid) as q:
-            q.clips.append(c)
-        if r.auto_render:
-            queue_render(pid, [c.id])
+    with parts.Ahead(d, p.source, [(c.start, c.end) for c in chosen], ev):
+        for n, cand in enumerate(chosen):
+            if ev.is_set():
+                raise media.Cancelled()
+            prog("polish", n / len(chosen))
+            c = _clip(f, cand, d, lang, words, exact, notes)
+            annotate.annotate(d, c.words, ev.is_set)
+            if x := copy.get(n):
+                c.title, c.description = x.title.strip()[:120], x.description.strip()
+                c.hashtags = [h.lstrip("#").replace(" ", "") for h in x.hashtags][:10]
+            if note := _full_quality(d, p.source, c, ev):
+                notes += [note] if note not in notes else []
+            thumb(d, p.source, c)
+            if ev.is_set():
+                raise media.Cancelled()
+            with store.edit(pid) as q:
+                q.clips.append(c)
+            if r.auto_render:
+                queue_render(pid, [c.id])
+    parts.prune(d, [(c.start, c.end) for c in store.get(pid).clips])
     if transcribe.lowered:
         notes.append("There was not enough free memory for the chosen transcription model, so a smaller one was used. Subtitles may contain more mistakes.")
     with store.edit(pid) as q:
@@ -606,8 +608,11 @@ def _clip(f: Finder, c: Cand, d: Path, lang: str, words, exact: bool, notes) -> 
             s, e = round(max(0, min(s, w[0][0] - .1)), 3), round(min(f.duration, max(e, w[-1][1] + .15)), 3)
     s, e = f.settle(d / "audio.wav", s, e, w)
     ai = bool(c.ai)
+    title = make_title(w, embed=brain.meaning if f.vec is not None else None)
+    if len(title.split()) < 2:  # hardly a word is said: what viewers called it is better than nothing
+        title = next(iter(crowd.names(d, s, e, 1)), title)
     return Clip(start=s, end=e, score=int(c.score), parts={k: calibrate(v) for k, v in c.parts.items()}, reasons=c.reasons,
-                title=make_title(w, embed=brain.meaning if f.vec is not None else None), hashtags=make_tags(w, f.genre) if w else [],
+                title=title, hashtags=make_tags(w, f.genre) if w or title else [],
                 words=[Word(s=a, e=b, t=t) for a, b, t in w], refined=refined, ai=ai)
 
 
@@ -792,7 +797,7 @@ def translate_later(pid: str, cid: str, again: bool = False) -> tuple[bool, str]
 
 def genre_of(p: Project) -> str:
     g = p.recipe.find.genre
-    return g if g != "auto" else ("talk" if p.source.transcript in ("captions", "whisper") else "gaming")
+    return g if g != "auto" else "gaming" if p.source.transcript not in ("captions", "whisper") else "stream" if p.source.live else "talk"
 
 
 def queue_render(pid: str, ids: list[str]) -> None:

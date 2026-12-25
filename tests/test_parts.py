@@ -111,3 +111,22 @@ def test_sound_in_pieces_is_the_same(tmp_path, stream, monkeypatch):
     with pytest.raises(media.Cancelled):
         media.extract_wav(stream["small"], tmp_path / "c.wav", stop)
     assert not (tmp_path / "c.wav").exists()
+
+
+def test_parts_come_ahead_and_leave_when_unused(project):
+    d, src, asked = project
+    with parts.Ahead(d, src, [(50, 55), (130, 135)], threading.Event()) as x:
+        x._t.join(60)
+    assert len(asked) == 2 and not parts.pick(d, src, 130, 135).light
+    assert not parts.bring(d, src, 50, 55, threading.Event())
+    assert x.wait(0)  # a download that waits to try again stops when nobody needs it
+    parts.prune(d, [(52, 60)])
+    left = read_json(d / "parts.json")
+    assert len(left) == 1 and sorted(f.name for f in d.glob("part_*")) == [left[0]["file"]]
+    stop = threading.Event()
+    stop.set()
+    with parts.Ahead(d, src, [(130, 135)], stop) as x:
+        x._t.join(10)
+    assert len(asked) == 2
+    with parts.Ahead(d, src.model_copy(update=dict(light=False)), [(130, 135)], threading.Event()) as x:
+        assert not x._t.is_alive()  # an ordinary video has nothing to bring

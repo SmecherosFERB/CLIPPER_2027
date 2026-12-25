@@ -49,6 +49,7 @@ from . import (
     llm,
     look,
     media,
+    parts,
     presets,
     report,
     store,
@@ -973,6 +974,7 @@ def del_clip(pid: str, cid: str):
         p.clips.remove(c)
     d = store.folder(pid)
     jobs.drop_files(d, cid)
+    parts.prune(d, [(c.start, c.end) for c in store.get(pid).clips])
     return dict(ok=True)
 
 
