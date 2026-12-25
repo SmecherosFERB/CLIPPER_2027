@@ -232,6 +232,7 @@ class Export(Part):
     quality: Literal["small", "balanced", "high"] = "balanced"
     audio_kbps: Literal[128, 160, 192, 256] = 160
     name: str = Field("{nr}_{title}", max_length=80)  # file names: {nr} {title} {score} {source} {date}
+    footer: str = Field("", max_length=500)  # at the end of every description; may name the {channel}, the {video} and the {link}
     srt: bool = True  # in the ZIP archive
     txt: bool = True
     cover: bool = True  # the best frame with the title, as a picture
@@ -385,6 +386,20 @@ class Source(BaseModel):
     live: bool = False  # a recorded live stream
     crowd: Literal["", "clips", "chat"] = ""  # what is known from the viewers of a stream: the clips they made, or only what they wrote
     transcript: Literal["", "captions", "whisper", "none"] = ""
+
+
+def fill(text: str, src: Source) -> str:
+    """{channel}, {video} and {link} in a text; a line that names something unknown is left out: a file from the disk has no channel."""
+    known = dict(channel=src.channel.strip(), video=src.title.strip(), link=src.url)
+    rows = [t for t in text.split("\n") if all(known[k] for k in re.findall(r"\{(channel|video|link)\}", t))]
+    return "\n".join(re.sub(r"\{(channel|video|link)\}", lambda m: known[m[1]], t) for t in rows)
+
+
+def credited(r: Recipe, src: Source) -> Recipe:
+    """The recipe with the texts on the video filled in."""
+    if "{" not in r.brand.handle + r.end.text:
+        return r
+    return r.model_copy(update=dict(brand=r.brand.model_copy(update=dict(handle=fill(r.brand.handle, src))), end=r.end.model_copy(update=dict(text=fill(r.end.text, src)))))
 
 
 def keep_detecting(data):

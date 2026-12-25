@@ -3,6 +3,7 @@ import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -136,3 +137,23 @@ def test_settings_are_checked(tmp_path):
         finally:
             config.save_settings(config.Settings())
     time.sleep(0)
+
+
+def test_credit_to_the_channel():
+    from clipper import render
+    from clipper.captions import build_ass
+    from clipper.models import Recipe, Source, credited, fill
+    src = Source(kind="url", url="https://www.twitch.tv/videos/1", title="A long night", channel="nasa")
+    assert fill("From {channel}: {video}\n{link}\n{other}", src) == "From nasa: A long night\nhttps://www.twitch.tv/videos/1\n{other}"
+    file = Source(kind="file", title="mine.mp4")
+    assert fill("Credit: {channel}\nThanks", file) == "Thanks"  # nobody to credit
+    r = Recipe.model_validate(dict(brand=dict(handle="Credit: {channel}"), end=dict(enabled=True, text="Follow {channel}")))
+    done = credited(r, src)
+    assert (done.brand.handle, done.end.text) == ("Credit: nasa", "Follow nasa") and r.brand.handle == "Credit: {channel}"
+    assert credited(r, file).brand.handle == "" and credited(Recipe(), src) == Recipe()
+    text = build_ass([], 5, 1080, 1920, done.captions, done.hook, "", done.brand, False, end=done.end)
+    assert "Credit: nasa" in text and "Follow nasa" in text and render.credited is credited
+    p = Project(source=src, recipe=Recipe.model_validate(dict(export=dict(footer="{channel}\n{link}"))), clips=[Clip(start=0, end=5, title="T", description="D", hashtags=["a"])])
+    assert deliver.caption_text(p, p.clips[0]) == "T\n\nD\n\nnasa\nhttps://www.twitch.tv/videos/1\n\n#a"
+    page = (Path(__file__).parents[1] / "web/src/credit.ts").read_text("utf-8")
+    assert "channel|video|link" in page and "r.brand.disclosure.trim(), title, description, fill(r.export.footer, src).trim(), tags.trim()" in page  # the same rule and order

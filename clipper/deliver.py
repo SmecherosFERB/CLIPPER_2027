@@ -14,7 +14,7 @@ from urllib.parse import parse_qsl, urlparse
 from . import store, translate
 from .config import load_settings, swap
 from .media import MediaError
-from .models import Clip, Project
+from .models import Clip, Project, fill
 from .safe import explain, need_disk, read_json, write_json, write_text
 
 log = logging.getLogger("clipper")
@@ -51,7 +51,7 @@ def file_name(p: Project, c: Clip, nr: int = 0) -> str:
 def caption_text(p: Project, c: Clip) -> str:
     r, c = c.recipe(p.recipe), published(p, c)
     tags = " ".join("#" + h for h in c.hashtags)
-    return "\n\n".join(x for x in (r.brand.disclosure.strip(), c.title, c.description, tags) if x)
+    return "\n\n".join(x for x in (r.brand.disclosure.strip(), c.title, c.description, fill(r.export.footer, p.source).strip(), tags) if x)
 
 
 # -- the folder ------------------------------------------------------------------

@@ -25,7 +25,8 @@ function RulesForm({ v, set }: { v: Rules; set: (x: Partial<Rules>) => void }) {
 /** Choosing videos from a channel or playlist. */
 export function Picker({ url, recipe, onClose }: { url: string; recipe: Recipe; onClose: () => void }) {
   const { toast } = useStore();
-  const [d, setD] = useState<{ title: string; url: string; videos: Listed[]; follow: string } | null>(null);
+  const [d, setD] = useState<{ title: string; url: string; videos: Listed[]; follow: string; shelves: { name: string; url: string }[] } | null>(null);
+  const [shelf, setShelf] = useState("");  // the address of the part of the channel being read
   const [fail, setFail] = useState("");
   const [on, setOn] = useState<Set<string>>(new Set());
   const [q, setQ] = useState(""), [busy, setBusy] = useState(false);
@@ -33,6 +34,13 @@ export function Picker({ url, recipe, onClose }: { url: string; recipe: Recipe; 
   const [rules, setRules] = useState<Rules>({ every: 6, most: 2, min_minutes: 3, words: "" });
   const load = () => { setFail(""); post<NonNullable<typeof d>>("/api/listing", { url }).then(setD).catch((e) => setFail(e.message)); };
   useEffect(load, [url]);
+  const turn = async (to: string) => {
+    setShelf(to); setOn(new Set()); setFail("");
+    const viewers = to.includes("/clips?");
+    setRules((r) => ({ ...r, min_minutes: viewers || to.endsWith("/shorts") ? 0 : 3, every: viewers ? 24 : 6, most: viewers ? 5 : 2 }));
+    try { const r = await post<NonNullable<typeof d>>("/api/listing", { url: to, shelf: true }); setD((x) => ({ ...r, title: r.title || x?.title || "" })); } catch (e) { toast((e as Error).message, true); }
+    setShelf("");
+  };
   const shown = useMemo(() => d?.videos.filter((v) => plain(v.title).includes(plain(q.trim()))) ?? [], [d, q]);
   const free = shown.filter((v) => !v.live && !v.project);
   const all = free.length > 0 && free.every((v) => on.has(v.url));
@@ -59,6 +67,7 @@ export function Picker({ url, recipe, onClose }: { url: string; recipe: Recipe; 
       {fail ? <div className="solo-in"><p>{fail}</p><button type="button" className="btn" onClick={load}><Icon n="redo" />Try again</button></div>
         : !d ? <p className="dim">Reading the list of videos</p>
         : <div className="picker">
+          {d.shelves.length > 0 && <Pick label="Show" value={shelf || d.url} onChange={turn} options={d.shelves.map((x) => ({ v: x.url, t: x.name }))} />}
           <div className="follow-box">
             {d.follow ? <p className="dim">You follow this one: new videos are cut on their own. <a href="#/settings/channels">Change</a></p> : <>
               <Toggle label="Follow: cut new videos automatically" hint="Clipper looks for new ones while it is running and cuts them with the recipe you have now." value={follow} onChange={setFollow} />
@@ -68,13 +77,13 @@ export function Picker({ url, recipe, onClose }: { url: string; recipe: Recipe; 
             <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && e.preventDefault()} placeholder="Search in titles" aria-label="Search in titles" />
             <button type="button" className="btn" disabled={!free.length} onClick={() => flip(free.map((v) => v.url), !all)}>{all ? "Select none" : `Select ${q ? "these" : "all"} ${free.length}`}</button>
           </div>
-          <ul className="listed">{shown.map((v) => (
+          <ul className="listed" aria-busy={!!shelf}>{shown.map((v) => (
             <li key={v.id}><label className={v.live || v.project ? "off" : ""}>
               <input type="checkbox" checked={on.has(v.url)} disabled={v.live || !!v.project} onChange={(e) => flip([v.url], e.target.checked)} />
               <span className="poster">{v.picture && <img src={v.picture} alt="" loading="lazy" referrerPolicy="no-referrer" onError={(e) => e.currentTarget.remove()} />}{v.duration > 0 && <time>{clock(v.duration)}</time>}</span>
-              <span className="t">{v.title}{v.live && <small>Live or not started yet</small>}{v.project && <small>Already added</small>}</span>
+              <span className="t">{v.title}{v.views > 0 && v.url.includes("twitch.tv") && <small>{`${v.views.toLocaleString("en")} ${v.views === 1 ? "view" : "views"}`}</small>}{v.live && <small>Live or not started yet</small>}{v.project && <small>Already added</small>}</span>
             </label></li>))}</ul>
-          {!shown.length && <p className="dim">No title matches “{q}”.</p>}
+          {!shown.length && <p className="dim">{shelf ? "Reading the list of videos" : q ? `No title matches “${q}”.` : "Nothing here at the moment."}</p>}
         </div>}
     </Dialog>
   );

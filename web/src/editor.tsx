@@ -6,7 +6,8 @@ import { Inserts } from "./inserts";
 import { noteAt, Notes } from "./notes";
 import { byHand, handAt, sceneAt, Scenes, withScene } from "./scenes";
 import { type Change, RecipeEditor } from "./recipe";
-import type { Translation, Clip, Preview, Project, Section, Word } from "./types";
+import { credited, postText } from "./credit";
+import type { Translation, Clip, Preview, Project, Section, Word, Recipe } from "./types";
 import { copyText, Dialog, Icon, reasonText, Score, Share, Text, useStore } from "./ui";
 
 export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: Clip; onChange: (c: Clip) => void; onProject: (p: Project) => void }) {
@@ -187,7 +188,7 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
         <div className={`monitor a${r.frame.aspect.replace(":", "")}`}>
           <LivePlayer src={`/api/projects/${p.id}/source${p.source.preview ? "?p=1" : ""}`} start={c.start} end={c.end} plan={shown} onCard={(k, y) => edit({ inserts: c.inserts.map((x, i) => (i === k ? { ...x, y } : x)) })} hand={handAt(c, r, now)}
             onHand={(x, y) => { const h = handAt(c, r, now); if (h) { if (h.i < 0) setRecipe("frame", { focus_x: x, focus_y: y }); else edit({ scenes: c.scenes.map((n, i) => (i === h.i ? { ...n, x, y } : n)) }); } }}
-            notes={notes} onNote={(k, x, y) => edit({ notes: c.notes.map((n, i) => (i === k ? { ...n, x, y } : n)) })} r={r} set={setRecipe} title={plan?.translation ? plan.title : c.title} api={api}
+            notes={notes} onNote={(k, x, y) => edit({ notes: c.notes.map((n, i) => (i === k ? { ...n, x, y } : n)) })} r={credited(r, p.source)} set={setRecipe} title={plan?.translation ? plan.title : c.title} api={api}
             logo={r.brand.logo ? `/api/library/${r.brand.logo}` : undefined} onTime={(t) => setNow(t)} />
           <GuideButton r={r} />
           <Trim p={p} c={c} now={now} onSeek={(t) => api.current?.seek(t)} onTrim={(start, end) => edit({ start, end }, 150)} length={plan?.length} />
@@ -207,14 +208,14 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
             {custom && <div className="notice own"><p>This clip has its own settings.</p>{p.clips.length > 1 && <button type="button" className="btn" onClick={share}>Use this look for all clips</button>}<button type="button" className="btn" onClick={() => { edit({ overrides: {} }, 0); setAgain(again + 1); }}>Go back to the shared look</button></div>}
             <RecipeEditor again={again} r={r} set={setRecipe} skipFind initial="captions" film={{ src: `/api/projects/${p.id}/source`, t: now }} />
           </>}
-          {tab === "post" && <Post key={tick} c={c} edit={edit} disclosure={r.brand.disclosure} to={plan?.translation ?? undefined} base={url} video={fresh ? `${url}/video?v=${state.at}` : undefined} srt={fresh && c.words.length ? `${url}/srt` : undefined} />}
+          {tab === "post" && <Post key={tick} c={c} edit={edit} r={r} src={p.source} to={plan?.translation ?? undefined} base={url} video={fresh ? `${url}/video?v=${state.at}` : undefined} srt={fresh && c.words.length ? `${url}/srt` : undefined} />}
         </div>
       </div>
     </div>
   );
 }
 
-function Post({ c, edit, disclosure, srt, to, base, video }: { base: string; video?: string; to?: Translation; c: Clip; edit: (v: Partial<Clip>) => void; disclosure: string; srt?: string }) {
+function Post({ c, edit, r, src, srt, to, base, video }: { base: string; video?: string; to?: Translation; c: Clip; edit: (v: Partial<Clip>) => void; r: Recipe; src: Project["source"]; srt?: string }) {
   const { toast, boot } = useStore();
   const out = (x: string) => to?.lines.find((l) => l.text === x.trim())?.out || x; // copied in the language of the subtitles
   const [tags, setTags] = useState(c.hashtags.map((h) => `#${h}`).join(" "));
@@ -225,7 +226,7 @@ function Post({ c, edit, disclosure, srt, to, base, video }: { base: string; vid
     return () => { on = false; };
   }, [base]);
   const why = reasonText(c.reasons);
-  const text = [disclosure, out(c.title), c.description.split("\n").map(out).join("\n"), tags.trim()].filter(Boolean).join("\n\n");
+  const text = postText(r, src, out(c.title), c.description.split("\n").map(out).join("\n"), tags);
   return (
     <div className="panel">
       <Text label="Title" value={c.title} onChange={(title) => edit({ title })} hint="Also shown on the video during the first seconds." />

@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.5.0
+
+**Streams**
+
+- **Moments chosen by the viewers.** For past Twitch streams, Clipper reads which moments viewers clipped themselves, how many watched those clips, and where the chat laughed or exploded. The card of a clip tells you, for example "Clipped by 41 viewers", and the names viewers gave are offered as titles.
+- Streams have their own content type, tuned against thousands of clips made by viewers. It also helps when there is no chat to read.
+- **Long Twitch streams start much faster.** A stream over 75 minutes comes as a small copy, enough to listen and choose, and only the chosen moments are downloaded in full quality. A four-hour stream takes about 2 GB instead of 13. You can turn this off in Settings.
+- The streamer's camera is found by its exact border, shown at the top without anything around it, and the screen below no longer repeats it. You can mark the camera by hand and choose where it goes.
+- **Top clips of a Twitch channel:** paste the link of a channel and choose from the most watched clips of the day, week or month, or follow them. YouTube channels also show past streams and Shorts.
+
+**New**
+
+- The title moves up or down where it would cover a face or the subtitles.
+- Credit the channel: `{channel}` in the handle or in the closing text becomes the name of the channel. A text of your own can be added at the end of every post, with `{channel}`, `{video}` and `{link}`.
+
+**Better**
+
+- The sound of long videos is prepared two to four times faster.
+- Sentences are split correctly where the transcription forgot the full stop, so titles no longer join two sentences.
+- Numbers such as 4.9 and 10:30 stay in one piece in the subtitles.
+
 ## 1.4.1
 
 - **Clips no longer come out in another language.** YouTube dubs some videos automatically, and each dubbed voice has its own captions; Clipper could take the captions of a dubbed voice (often Arabic, the first in the list) and subtitle the clips in that language. Now it takes only the voice of the original.

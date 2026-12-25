@@ -310,7 +310,7 @@ def _patiently(work, url: str, cancel: threading.Event):
                 raise MediaError(_explain(e, url)) from None
 
 
-def listing(url: str, most: int = 0) -> dict:
+def listing(url: str, most: int = 0, empty: bool = False) -> dict:
     """The videos of a channel or playlist, in its order, without opening each one."""
     most = most or (500 if "list=" in url else 60)  # new videos may come at the end of a playlist, but at the start of a channel
     waits = [2, 6]
@@ -335,8 +335,9 @@ def listing(url: str, most: int = 0) -> dict:
                     raise MediaError("There is no channel or playlist at this link, or it is private.") from None
                 raise MediaError(_explain(e, url).replace("then press Resume", "then try again").replace("press Resume", "try again")) from None
     videos = [v for x in rows if isinstance(x, dict) and (v := _entry(x))]
-    title = re.sub(r" - (Videos|Shorts|Live|All Videos.*)$", "", str(info.get("title") or "")) or str(info.get("channel") or "") or url
-    if not videos:
+    title = re.sub(r" - Clips Top (\w+)$", lambda m: ": top clips" + {"24H": " today", "7D": " this week", "30D": " this month"}.get(m[1], ""), str(info.get("title") or ""))
+    title = re.sub(r" - (Videos|Shorts|Live|All Videos.*)$", "", title) or str(info.get("channel") or "") or url
+    if not videos and not empty:
         raise MediaError("No videos were found at this link.")
     return dict(title=title[:200], url=url, videos=videos)
 
@@ -351,7 +352,7 @@ def _entry(x: dict) -> dict | None:
     state = x.get("live_status")
     live = state in ("is_live", "is_upcoming") or (x.get("ie_key") == "Youtube" and not long and state != "was_live" and "/shorts/" not in url)
     pics = [t["url"] for t in x.get("thumbnails") or [] if isinstance(t, dict) and str(t.get("url")).startswith("https://")]
-    return dict(id=str(x.get("id") or url).split("#__youtubedl_smuggle")[0], url=url, title=str(title or "Untitled")[:300], duration=long, live=live, picture=pics[0] if pics else "")
+    return dict(id=str(x.get("id") or url).split("#__youtubedl_smuggle")[0], url=url, title=str(title or "Untitled")[:300], duration=long, live=live, picture=pics[0] if pics else "", views=v if isinstance(v := x.get("view_count"), int) else 0)
 
 
 def _best(height: int) -> dict:
@@ -458,7 +459,7 @@ def _meta(i: dict) -> dict:
     num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
     text = lambda x: x if isinstance(x, str) else ""
     rows = lambda k: [x for x in i.get(k) or [] if isinstance(x, dict)] if isinstance(i.get(k), list) else []
-    return dict(live=bool(i.get("was_live")) or i.get("live_status") == "was_live", title=text(i.get("title")), channel=text(i.get("channel")) or text(i.get("uploader")),
+    return dict(live=bool(i.get("was_live")) or i.get("live_status") == "was_live" or str(i.get("extractor_key")).startswith(("Twitch", "Kick")), title=text(i.get("title")), channel=text(i.get("channel")) or text(i.get("uploader")),
                 duration=i["duration"] if num(i.get("duration")) else 0, language=_spoken(i),
                 heatmap=sorted([h["start_time"], h["end_time"], h["value"]] for h in rows("heatmap") if all(num(h.get(k)) for k in ("start_time", "end_time", "value"))),
                 chapters=[[c["start_time"], c["end_time"] if num(c.get("end_time")) else 0, text(c.get("title"))] for c in rows("chapters") if num(c.get("start_time"))],

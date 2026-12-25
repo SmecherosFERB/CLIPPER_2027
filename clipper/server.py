@@ -582,14 +582,25 @@ class Link(BaseModel):
     url: str
 
 
+class Shelf(Link):
+    shelf: bool = False  # chosen from those of a channel already shown
+
+
 @app.post("/api/listing")
-def listing(body: Link):
+def listing(body: Shelf):
     url = download.check_url(body.url)
-    got = download.listing(channels.page(url) or url)
+    where = channels.page(url) or url
+    try:
+        got = download.listing(where, empty=body.shelf)
+    except media.MediaError as e:
+        if not (body.shelf and channels.shelves(where)):
+            raise
+        log.info("nothing to show at %s: %s", where, e)  # a channel without shorts: its other shelves can still be opened
+        got = dict(title="", url=where, videos=[])
     have = {p.source.url: p.id for p in store.all_projects()}
     for v in got["videos"]:
         v["project"] = have.get(v["url"], "")
-    return got | dict(follow=next((f.id for f in channels.every() if f.url == got["url"]), ""))
+    return got | dict(shelves=channels.shelves(where), follow=next((f.id for f in channels.every() if f.url == got["url"]), ""))
 
 
 class NewFollow(BaseModel):
@@ -737,6 +748,9 @@ def set_recipe(pid: str, recipe: Recipe):
         old = p.recipe.model_dump()
         p.recipe = recipe
         new = recipe.model_dump()
+        for x in (old["export"], new["export"]):  # nothing of these is inside the video
+            for k in ("footer", "name", "srt", "txt"):
+                x.pop(k)
         if any(old[k] != new[k] for k in old if k not in ("find", "auto_render")):
             for c in p.clips:
                 c.dirty = c.render.status in ("done", "running", "queued")
@@ -982,11 +996,13 @@ def del_clip(pid: str, cid: str):
 def clip_titles(pid: str, cid: str):
     """Other titles for the clip: what viewers of the stream called it, then from what is said in it."""
     from .finder import make_titles
-    c = _clip(store.get(pid), cid)
+    p = store.get(pid)
+    c = _clip(p, cid)
     raw = [[w.s, w.e, w.t] for w in c.words if not w.cut]
     try:
         ours = make_titles(raw, embed=brain.meaning if brain.ready()["meaning"] else None, most=5)
-        return [t for t in dict.fromkeys(crowd.names(store.folder(pid), c.start, c.end) + ours) if t != c.title.strip()][:5]
+        named = crowd.names(store.folder(pid), c.start, c.end) or ([p.source.title.strip()] if "/clip" in p.source.url else [])
+        return [t for t in dict.fromkeys(named + ours) if t != c.title.strip()][:5]
     finally:
         jobs.cool()  # the model leaves the memory when it is no longer needed
 

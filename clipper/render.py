@@ -23,7 +23,7 @@ from .config import LIBRARY, load_settings, swap
 from .framing import build, cached, heads, moments, output_size
 from .look import NEUTRAL, BadLut, hdr_to_sdr, look_filter, lut_file, lut_filter, measure
 from .media import Cancelled, MediaError, draws_sd_colors, encoder_args, filter_path, last_line, probe, quick, rate, seek_opts
-from .models import Clip, HookTitle, Recipe, Source
+from .models import Clip, HookTitle, Recipe, Source, credited
 from .safe import Watch, explain_exit, need_disk
 from .signals import voice
 
@@ -214,6 +214,7 @@ def auto_look(folder: Path, src: Source, clip: Clip, r: Recipe) -> tuple:
 
 def preview(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str) -> dict:
     """Everything the browser needs to show the clip exactly as it will be rendered, without rendering it."""
+    r = credited(r, src)
     pl = plan(folder, src, clip, r, genre)
     tl = timeline(folder, src, clip, r)
     accents(pl, tl, clip, r)
@@ -448,6 +449,7 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
            aspect: str = "") -> dict:
     """plain: second attempt after an error, with the processor encoder only. aspect: an extra copy in another format."""
     t_start = time.time()
+    r = credited(r, src)
     src = parts.pick(folder, src, clip.start, clip.end)
     source = folder / src.file
     out_dir = folder / "clips"

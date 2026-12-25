@@ -4,6 +4,7 @@ import { Editor } from "./editor";
 import { Presets, useRecipeDraft } from "./home";
 import { LookSide, RATIO } from "./preview";
 import { RecipeEditor } from "./recipe";
+import { postText } from "./credit";
 import type { Clip, Project, Recipe } from "./types";
 import { Transcript } from "./transcript";
 import { Danger, Dialog, Icon, copyText, reasonText, Score, Share, SIGNALS, STAGE, useStore } from "./ui";
@@ -174,7 +175,7 @@ function Card({ p, c, picked, onPick, act }: { p: Project; c: Clip; picked: bool
   const aspect = RATIO[mergeRecipe(p.recipe, c).frame.aspect];
   const codec = mergeRecipe(p.recipe, c).export.codec;
   const why = reasonText(c.reasons);
-  const text = [mergeRecipe(p.recipe, c).brand.disclosure, c.post?.title ?? c.title, c.post?.description ?? c.description, c.hashtags.map((h) => `#${h}`).join(" ")].filter(Boolean).join("\n\n");
+  const text = postText(mergeRecipe(p.recipe, c), p.source, c.post?.title ?? c.title, c.post?.description ?? c.description, c.hashtags.map((h) => `#${h}`).join(" "));
   const waiting = r.status === "queued" || r.status === "running";
   return (
     <article className={`card ${picked ? "picked" : ""}`}>

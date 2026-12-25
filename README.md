@@ -51,12 +51,14 @@ The app opens at <http://localhost:8027>. The first start installs the dependenc
 | Coherence | whether it starts and ends cleanly and keeps its pace |
 | Value | concrete information, emotion, words that are rare in the rest of the video |
 | Energy | voice, laughter, applause, movement |
-| Audience | the most replayed parts on YouTube, when the link has them |
+| Audience | the most replayed parts on YouTube; on Twitch, the clips made by viewers and the reactions in the chat |
 
 3. Clips with dead stretches in the middle, ads or calls to subscribe lose points.
 4. The scores are combined according to the content type and your weights. Then moments are picked that do not overlap or repeat the same topic.
 5. A small multilingual model compares passages by meaning, so your topics are found even when other words are used, and two clips do not tell the same thing.
 6. The start and the end are placed in a real pause in the sound. When removing pauses, the app also listens to the audio, not just the transcript, so nobody is cut off.
+
+**Streams.** Twitch streams over 75 minutes come as a small copy, and the chosen moments are then downloaded in full quality (**Settings** has a switch for the whole stream in full quality). The streamer's camera is placed at the top and the screen below it. For streams from a file, choose **Live stream** as the content type.
 
 Sound files work too. A podcast without a picture gets its cover on a background in the same colors, with a sound wave and subtitles.
 
@@ -116,7 +118,7 @@ Every day, in the background, the app fetches the latest yt-dlp, because YouTube
 
 ## Channels and playlists
 
-Paste a link to a channel, a playlist or a podcast feed (RSS) and choose the videos to cut from the list. Turn on **Follow** and Clipper looks for new videos on its own, as often as you choose, and cuts them with your recipe. You decide how many to take each time, how long they must be and which words the title must contain. A stream that is still live is taken after it ends. Followed channels are in **Settings, Channels**; in **Settings, Storage** you can have old videos deleted automatically.
+Paste a link to a channel, a playlist or a podcast feed (RSS) and choose the videos to cut from the list. For Twitch channels you can also pick from the most watched clips of the day, week or month; for YouTube channels, from past streams and Shorts. Turn on **Follow** and Clipper looks for new videos on its own, as often as you choose, and cuts them with your recipe. You decide how many to take each time, how long they must be and which words the title must contain. A stream that is still live is taken after it ends. Followed channels are in **Settings, Channels**; in **Settings, Storage** you can have old videos deleted automatically.
 
 In **Settings, Delivery** choose a folder where finished clips are copied and an address where Clipper sends a message when they are ready (Discord, Slack, Telegram, ntfy or any webhook). In Docker, first add the folder under `volumes` in `docker-compose.yml`; the line is already there, commented out.
 
@@ -128,7 +130,7 @@ The app repairs what it can and says plainly what it cannot:
 
 - **Stopped while working** (power cut, update, restart): it continues where it left off. If the same video keeps bringing it down, it stops retrying and tells you.
 - **Low memory:** it needs about 1 GB free; 4 GB is recommended. Below that it uses a smaller transcription model and works on one thing at a time. If even that does not fit, you get a message, not a crash.
-- **Full disk:** you are warned in advance, and the app still starts so you can delete videos in **Settings, Storage**. A one-hour video needs about 3 GB.
+- **Full disk:** you are warned in advance, and the app still starts so you can delete videos in **Settings, Storage**. A one-hour video needs about 3 GB; a four-hour Twitch stream about 2 GB, because only the chosen moments come in full quality.
 - **Damaged files:** damaged projects, models and settings are recovered or downloaded again.
 
 For anything else, **Settings, Diagnostics** shows a report you can copy, without passwords or keys. To check the whole installation:

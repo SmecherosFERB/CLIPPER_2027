@@ -23,6 +23,18 @@ _wake = threading.Event()
 SEEN = 3000  # videos remembered for one channel
 
 
+RANGES = {"24hr": "Top clips today", "7d": "Top clips this week", "30d": "Top clips this month", "all": "Top clips of all time"}
+
+
+def shelves(where: str) -> list[dict]:
+    """What else the same channel has, for an address made by `page`: streams and shorts next to videos, or the clips made by viewers."""
+    if m := re.fullmatch(r"(https://www\.youtube\.com/(?!playlist).+)/(videos|streams|shorts)", where):
+        return [dict(name=n, url=f"{m[1]}/{t}") for t, n in (("videos", "Videos"), ("streams", "Past streams"), ("shorts", "Shorts"))]
+    if m := re.fullmatch(r"https://www\.twitch\.tv/([^/]+)/(?:videos|clips\?.*)", where):
+        return [dict(name="Past streams", url=f"https://www.twitch.tv/{m[1]}/videos"), *(dict(name=n, url=f"https://www.twitch.tv/{m[1]}/clips?filter=clips&range={k}") for k, n in RANGES.items())]
+    return []
+
+
 def page(url: str) -> str:
     """The address that lists the videos, if the link leads to a channel or a playlist; empty for a single video."""
     u = urlparse(url)
@@ -37,6 +49,9 @@ def page(url: str) -> str:
             tab = parts[n] if len(parts) > n and parts[n] in ("videos", "streams", "shorts") else "videos"
             return f"https://www.youtube.com/{'/'.join(parts[:n])}/{tab}"
     elif host == "twitch.tv":
+        if (len(parts) == 2 and parts[1] == "clips") or (len(parts) == 1 and parse_qs(u.query).get("filter") == ["clips"]):
+            when = (parse_qs(u.query).get("range") or [""])[0]
+            return f"https://www.twitch.tv/{first}/clips?filter=clips&range={when if when in RANGES else '7d'}"
         if first not in ("", "videos", "directory", "clip", "collections") and (len(parts) == 1 or parts[1] in ("videos", "about", "schedule")):
             return f"https://www.twitch.tv/{first}/videos"
     elif host == "vimeo.com":
@@ -115,7 +130,7 @@ def add(url: str, recipe: Recipe, **v) -> Follow:
     where = page(download.check_url(url)) or url
     if any(f.url == where for f in every()):
         raise MediaError("You already follow this channel. See Settings, Channels.")
-    got = download.listing(where)
+    got = download.listing(where, empty=bool(shelves(where)))
     f = Follow(url=where, title=got["title"], recipe=recipe, checked=time.time(), seen=[x["id"] for x in got["videos"] if not x["live"]][:SEEN], **v)
     with _lock:
         _save([*_load(), f])
@@ -145,7 +160,7 @@ def check(fid: str) -> int:
     with _checking:  # the button and the timer at the same moment must not take a video twice
         f = get(fid)
         try:
-            got = download.listing(f.url)
+            got = download.listing(f.url, empty="/clips?" in f.url)  # nobody made a clip today: not an error
         except MediaError as e:
             edit(fid, checked=time.time(), error=str(e))
             raise

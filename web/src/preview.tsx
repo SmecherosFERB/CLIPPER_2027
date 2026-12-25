@@ -2,6 +2,7 @@ import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "r
 import { setPrefs, usePrefs } from "./prefs";
 import { backdrop, fxAt, type GradeValues, lookMatrix, STILL, useLut, vignette, zoomAt } from "./effects";
 import { boxOf, Inserted } from "./inserts";
+import { credited, EXAMPLE } from "./credit";
 import type { Change } from "./recipe";
 import type { Note, Preview, Recipe, Shown, Sticker, Titled } from "./types";
 import { Icon, useStore } from "./ui";
@@ -302,7 +303,7 @@ export function StylePreview({ r, set, poster, logo }: { r: Recipe; set?: Change
       </div>
       {(split || stack) && f.divider > 0 && <div className="divider" style={{ top: `${seam * 100}%`, height: Math.max(1, f.divider * h), background: f.divider_color }} />}
       <Film r={r} veil={veil} />
-      {w > 0 && <Overlay r={r} title="The mistake everyone makes at the start" groups={shown} stickers={demoStickers(r, shown, length, w, h, boot.fonts.find((x) => x.name === r.captions.font)?.wide ?? 0.6)}
+      {w > 0 && <Overlay r={credited(r, EXAMPLE)} title="The mistake everyone makes at the start" groups={shown} stickers={demoStickers(r, shown, length, w, h, boot.fonts.find((x) => x.name === r.captions.font)?.wide ?? 0.6)}
         t={t} length={length} W={w} H={h} logo={logo} set={set} />}
       {guides && f.aspect === "9:16" && <Guide />}
     </div>

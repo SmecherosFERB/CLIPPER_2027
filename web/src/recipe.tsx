@@ -306,6 +306,8 @@ function ExportTab({ r, set }: T) {
         <Text label="File names" value={x.name} onChange={(v) => set("export", { name: v.slice(0, 80) })} placeholder="{nr}_{title}"
           hint={`Example: ${x.name.replace(/\{(\w+)\}/g, (_, k) => sample[k] ?? "").trim().replace(/\s+/g, "_") || "clip"}.mp4`} />
         <div className="chips">{NAMES.map(([k, t]) => <button type="button" key={k} className="chip small" onClick={() => set("export", { name: `${x.name}${x.name && !/[_\-\s]$/.test(x.name) ? "_" : ""}${k}`.slice(0, 80) })}><Icon n="plus" />{t}</button>)}</div>
+        <Text label="At the end of every post" multi={3} value={x.footer} onChange={(v) => set("export", { footer: v.slice(0, 500) })} placeholder={"Original: {channel}\n{link}"}
+          hint="Added under every description you copy or download. {channel}, {video} and {link} are filled in for you." />
         <Toggle label="Add subtitles to the archive" hint="An SRT file next to every clip, for YouTube and video editors." value={x.srt} onChange={(v) => set("export", { srt: v })} />
         <Toggle label="Add the post text to the archive" hint="Title, description and hashtags, ready to copy." value={x.txt} onChange={(v) => set("export", { txt: v })} />
       </Group>
@@ -604,7 +606,8 @@ function BrandTab({ r, set }: T) {
   const b = r.brand;
   return (
     <>
-      <Text label="Your handle on the video" value={b.handle} placeholder="@your_name" onChange={(v) => set("brand", { handle: v })} />
+      <Text label="Your handle on the video" value={b.handle} placeholder="@your_name" onChange={(v) => set("brand", { handle: v.slice(0, 60) })} hint="{channel} becomes the name of the channel the video comes from." />
+      {!b.handle.includes("{channel}") && <div className="chips"><button type="button" className="chip small" onClick={() => set("brand", { handle: "Credit: {channel}" })}><Icon n="plus" />Credit the channel</button></div>}
       {b.handle.trim() && <Slider label="Handle height on screen" value={b.handle_y} min={0.03} max={0.97} step={0.005} show={pct} onChange={(v) => set("brand", { handle_y: v })} />}
       <AssetPick kind="image" value={b.logo} onChange={(v) => set("brand", { logo: v })} />
       {b.logo && <>

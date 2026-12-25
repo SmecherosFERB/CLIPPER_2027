@@ -32,7 +32,7 @@ export interface Recipe {
     intro: string; outro: string; logo: string; logo_size: number; logo_pos: string; logo_x: number; logo_y: number; logo_opacity: number; handle: string; handle_y: number; progress: boolean;
     progress_pos: string; progress_height: number; progress_color: string; disclosure: string; wave: boolean; wave_color: string; wave_y: number; wave_width: number; wave_height: number;
   };
-  export: { codec: string; quality: string; audio_kbps: number; name: string; srt: boolean; txt: boolean; cover: boolean; also: string[] };
+  export: { codec: string; quality: string; audio_kbps: number; name: string; footer: string; srt: boolean; txt: boolean; cover: boolean; also: string[] };
   auto_render: boolean;
 }
 export type Section = Exclude<keyof Recipe, "auto_render">;
@@ -83,7 +83,7 @@ export interface Asset { id: string; name: string; kind: "music" | "image" | "lu
 export interface Font { name: string; file: string; line: number; wide: number; mine: boolean }
 /** A channel or playlist whose new videos are cut on their own. */
 export interface Follow { id: string; url: string; title: string; created: number; recipe: Recipe; every: number; most: number; min_minutes: number; words: string; paused: boolean; checked: number; error: string; made: number }
-export interface Listed { id: string; url: string; title: string; duration: number; live: boolean; picture: string; project: string }
+export interface Listed { id: string; url: string; title: string; duration: number; live: boolean; picture: string; views: number; project: string }
 export interface Settings {
   llm_provider: "none" | "anthropic" | "openai"; llm_model: string; llm_api_key: string; llm_base_url: string; speech_quality: string;
   device: string; download_height: number; whole_streams: boolean; encoder: string; render_workers: number; cookies_browser: string; vocabulary: string; censor_words: string; has_key: boolean; keep_days: number; out_folder: string; webhook: string;

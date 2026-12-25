@@ -18,11 +18,20 @@ from clipper.server import app
     ("https://www.youtube.com/playlist?list=PL1&si=x", "https://www.youtube.com/playlist?list=PL1"), ("https://www.youtube.com/playlist", ""), ("https://www.youtube.com/channel", ""),
     ("https://www.youtube.com/watch?v=abc&list=PL1", ""), ("https://youtu.be/abc?list=PL1", ""), ("https://www.youtube.com/shorts/abc", ""), ("https://www.youtube.com/live/abc", ""), ("https://www.youtube.com/", ""),
     ("https://www.twitch.tv/nasa", "https://www.twitch.tv/nasa/videos"), ("https://www.twitch.tv/nasa/videos?filter=all", "https://www.twitch.tv/nasa/videos"),
+    ("https://www.twitch.tv/nasa/clips", "https://www.twitch.tv/nasa/clips?filter=clips&range=7d"), ("https://twitch.tv/nasa/clips?filter=clips&range=30d&x=1", "https://www.twitch.tv/nasa/clips?filter=clips&range=30d"),
     ("https://www.twitch.tv/videos/123", ""), ("https://www.twitch.tv/nasa/clip/Abc", ""), ("https://vimeo.com/123", ""), ("https://vimeo.com/channels/staffpicks", "https://vimeo.com/channels/staffpicks"),
     ("https://vimeo.com/channels/staffpicks/123", ""), ("https://www.tiktok.com/@a", "https://www.tiktok.com/@a"), ("https://www.tiktok.com/@a/video/1", ""), ("https://example.com/@a", "")])
 def test_which_links_are_lists(url, page):
     assert channels.page(url) == page
     assert not page or channels.page(page) == page
+
+
+def test_shelves_of_a_channel():
+    a = channels.shelves(channels.page("https://www.youtube.com/@TED"))
+    assert [x["name"] for x in a] == ["Videos", "Past streams", "Shorts"] and a[1]["url"] == "https://www.youtube.com/@TED/streams"
+    b = channels.shelves("https://www.twitch.tv/nasa/videos")
+    assert len(b) == 5 and all(channels.page(x["url"]) == x["url"] and channels.shelves(x["url"]) == b for x in b)
+    assert channels.shelves("https://www.youtube.com/playlist?list=PL1") == channels.shelves("https://vimeo.com/channels/x") == []
 
 
 def test_entries():
@@ -33,7 +42,7 @@ def test_entries():
     assert not e(yt | dict(url="https://www.youtube.com/shorts/a"))["live"] and not e(dict(id=1, url="https://vimeo.com/1"))["live"]
     assert e(yt | dict(title="[Private video]")) is None and e(dict(id="x")) is None and e(yt | dict(_type="playlist")) is None
     assert e(yt | dict(duration=float("nan"), thumbnails=[None, dict(url="javascript:x"), dict(url="https://p/1.jpg")])) == dict(
-        id="a", url=yt["url"], title="T", duration=0, live=True, picture="https://p/1.jpg")
+        id="a", url=yt["url"], title="T", duration=0, live=True, picture="https://p/1.jpg", views=0)
 
 
 def vid(n, **v):
@@ -44,7 +53,7 @@ def vid(n, **v):
 def client(monkeypatch):
     shown, started = [vid(1), vid(2)], []
 
-    def listing(url, most=0):
+    def listing(url, most=0, empty=False):
         if not shown:
             raise MediaError("Cannot reach the site")
         return dict(title="Chan", url=url, videos=[dict(v) for v in shown])
