@@ -138,6 +138,15 @@ function Strip({ p, onAdd }: { p: Project; onAdd: (a: number, b: number) => Prom
   const drag = useRef<number | null>(null);
   const dur = p.source.duration, { curve, heat } = p.curve!;
   const line = (v: number[], h: number) => v.map((y, i) => `${((i + 0.5) / v.length) * 1000},${100 - y * h}`).join(" L");
+  const [wide, setWide] = useState(0);
+  useEffect(() => {
+    const o = new ResizeObserver(([x]) => setWide(x!.contentRect.width));
+    o.observe(box.current!);
+    return () => o.disconnect();
+  }, []);
+  // in a long video the numbers of neighbors would be written over each other: the best one stays
+  const at = (c: Clip) => ((c.start + c.end) / 2 / dur) * wide, told: Clip[] = [];
+  for (const c of [...p.clips].sort((a, b) => b.score - a.score)) if (c.score > 0 && told.every((x) => Math.abs(at(x) - at(c)) > 26)) told.push(c);
   const area = `M0,100 L${line(curve, 88)} L1000,100Z`;
   const time = (e: React.PointerEvent) => { const b = box.current!.getBoundingClientRect(); return Math.min(dur, Math.max(0, ((e.clientX - b.left) / b.width) * dur)); };
   return (
@@ -153,7 +162,7 @@ function Strip({ p, onAdd }: { p: Project; onAdd: (a: number, b: number) => Prom
         </svg>
         {heat && <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden className="s-line"><path d={`M${line(heat, 88)}`} className="s-heat" vectorEffect="non-scaling-stroke" /></svg>}
         {p.clips.map((c) => <a key={c.id} href={`#/p/${p.id}/${c.id}`} className="s-clip" style={{ left: `${(c.start / dur) * 100}%`, width: `${((c.end - c.start) / dur) * 100}%` }}
-          aria-label={`${c.title || "Clip"}, score ${c.score}, from ${clock(c.start)}`} title={`${c.title}\n${clock(c.start)} – ${clock(c.end)}`}>{c.score > 0 && <b>{c.score}</b>}</a>)}
+          aria-label={`${c.title || "Clip"}, score ${c.score}, from ${clock(c.start)}`} title={`${c.title}\n${clock(c.start)} – ${clock(c.end)}`}>{told.includes(c) && <b>{c.score}</b>}</a>)}
         {hover !== null && <span className="s-hover" style={{ left: `${(hover / dur) * 100}%` }}><time>{clock(hover)}</time></span>}
         {sel && <span className="s-sel" style={{ left: `${(sel[0] / dur) * 100}%`, width: `${((sel[1] - sel[0]) / dur) * 100}%` }} />}
       </div>

@@ -294,7 +294,7 @@ dialog footer { display: flex; justify-content: space-between; align-items: cent
 }
 @media (max-width: 640px) {
   .config, .dialog-body .config { grid-template-columns: minmax(0, 1fr); } .look-side, .dialog-body .look-side { position: static; order: -1; width: 150px; justify-self: center; } .look-side.a169 { width: 100%; }
-  .drop .btn { flex: 1; } .panel { padding: 18px 16px; } .dialog-body { padding: 0 14px 18px; } .strip-foot { flex-wrap: wrap; } .clips { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 12px; } dialog footer { flex-wrap: wrap; }
+  .drop .btn { flex: 1; } .panel { padding: 18px 16px; } .dialog-body { padding: 0 14px 18px; } .strip-foot { flex-wrap: wrap; } .strip-foot > span { order: 1; flex-basis: 100%; justify-content: center; flex-wrap: wrap; } .clips { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 12px; } dialog footer { flex-wrap: wrap; }
   .bar .grow { display: none; }
 }
 @media (max-width: 460px) { .clips { grid-template-columns: minmax(0, 1fr); } }

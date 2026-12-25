@@ -172,3 +172,17 @@ def test_old_videos(client):
         assert not store.folder(p.id).exists()
     finally:
         config.save_settings(config.Settings())
+
+
+def test_only_the_top_clips_are_followed(client):
+    url = "https://www.twitch.tv/nasa/clips?filter=clips&range=24hr"
+    clips = [vid(n, views=v) for n, v in enumerate([900, 500, 300, 2, 2, 2, 1, 1])]
+    assert [v["views"] for v in channels._top(url, clips, 5)] == [900, 500, 300]
+    assert channels._top("https://www.twitch.tv/nasa/videos", clips, 5) == clips and channels._top(url, [], 5) == []
+    assert len(channels._top(url, [vid(n, views=1) for n in range(60)], 2)) == 10
+    client.shown[:] = clips
+    f = channels.add(url, Recipe(), min_minutes=0, most=5)
+    client.shown[3:] = client.shown[:2:-1]  # the same ones that nobody watched, in another order
+    assert channels.check(f.id) == 0
+    client.shown[4]["views"] = 700  # one of them climbed
+    assert channels.check(f.id) == 1

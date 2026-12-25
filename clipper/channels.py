@@ -131,10 +131,20 @@ def add(url: str, recipe: Recipe, **v) -> Follow:
     if any(f.url == where for f in every()):
         raise MediaError("You already follow this channel. See Settings, Channels.")
     got = download.listing(where, empty=bool(shelves(where)))
-    f = Follow(url=where, title=got["title"], recipe=recipe, checked=time.time(), seen=[x["id"] for x in got["videos"] if not x["live"]][:SEEN], **v)
+    f = Follow(url=where, title=got["title"], recipe=recipe, checked=time.time(), **v)
+    f.seen = [x["id"] for x in _top(where, got["videos"], f.most) if not x["live"]][:SEEN]
     with _lock:
         _save([*_load(), f])
     return f
+
+
+def _top(url: str, videos: list[dict], most: int) -> list[dict]:
+    """Of the clips made by viewers, only those at the top: further down are hundreds that nobody watched, in another order every time.
+    One that is left out is not forgotten, because it may still climb."""
+    if "/clips?" not in url or not videos:
+        return videos
+    best = max(v.get("views", 0) for v in videos)
+    return [v for v in videos if v.get("views", 0) >= best / 4][:max(10, 2 * most)]
 
 
 def wanted(f: Follow, videos: list[dict]) -> tuple[list[dict], list[str]]:
@@ -164,7 +174,7 @@ def check(fid: str) -> int:
         except MediaError as e:
             edit(fid, checked=time.time(), error=str(e))
             raise
-        take, done = wanted(f, got["videos"])
+        take, done = wanted(f, _top(f.url, got["videos"], f.most))
         have = {p.source.url for p in store.all_projects()}
         take = [v for v in take if v["url"] not in have]
         # written before starting: after a power cut a video may be missed, never cut twice
