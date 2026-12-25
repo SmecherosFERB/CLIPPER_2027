@@ -164,6 +164,7 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
   const hop = (d: number) => `#/p/${p.id}/${order[(at + d + order.length) % order.length].id}`;
   keys.current.hop = hop;
   const fresh = state.status === "done" && !initial.dirty && !saving;
+  const [again, setAgain] = useState(0);
   const custom = Object.keys(c.overrides).length > 0;
   return (
     <div className="editor">
@@ -203,8 +204,8 @@ export function Editor({ p, c: initial, onChange, onProject }: { p: Project; c: 
           {tab === "text" && <Scenes c={c} now={now} onSeek={(t) => api.current?.seek(t)} onChange={(scenes) => edit({ scenes })} open={scene} setOpen={setScene} />}
           {tab === "text" && plan?.translation && <Translated x={plan.translation} c={c} onSeek={(t) => api.current?.seek(t)} onLines={(lines) => edit({ lines })} onAgain={() => refresh(true)} />}
           {tab === "look" && <>
-            {custom && <div className="notice own"><p>This clip has its own settings.</p>{p.clips.length > 1 && <button type="button" className="btn" onClick={share}>Use this look for all clips</button>}<button type="button" className="btn" onClick={() => edit({ overrides: {} }, 0)}>Go back to the shared look</button></div>}
-            <RecipeEditor key={custom ? "c" : "d"} r={r} set={setRecipe} skipFind initial="captions" />
+            {custom && <div className="notice own"><p>This clip has its own settings.</p>{p.clips.length > 1 && <button type="button" className="btn" onClick={share}>Use this look for all clips</button>}<button type="button" className="btn" onClick={() => { edit({ overrides: {} }, 0); setAgain(again + 1); }}>Go back to the shared look</button></div>}
+            <RecipeEditor again={again} r={r} set={setRecipe} skipFind initial="captions" film={{ src: `/api/projects/${p.id}/source`, t: now }} />
           </>}
           {tab === "post" && <Post key={tick} c={c} edit={edit} disclosure={r.brand.disclosure} to={plan?.translation ?? undefined} base={url} video={fresh ? `${url}/video?v=${state.at}` : undefined} srt={fresh && c.words.length ? `${url}/srt` : undefined} />}
         </div>

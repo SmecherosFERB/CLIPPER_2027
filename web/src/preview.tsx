@@ -141,8 +141,8 @@ function Wave({ b, t, levels, W, H, tap, move }: { b: Recipe["brand"]; t: number
 }
 
 /** Text layers with the same proportions as the render. `t` is the time in the final clip. With `set`, everything can be dragged into place. */
-export function Overlay({ wave, onPan, notes, onNote, r, title, groups, stickers, t, length, W, H, logo, set, tap, cards, onCard }: {
-  wave?: number[]; onPan?: (dx: number, dy: number) => void; notes?: (Note & { k: number; a: number; b: number })[]; onNote?: (k: number, x: number, y: number) => void; cards?: Shown[]; onCard?: (k: number, y: number) => void; r: Recipe; title: string; groups: Group[]; stickers: Sticker[]; t: number; length: number; W: number; H: number; logo?: string; set?: Change; tap?: () => void;
+export function Overlay({ titleAt, wave, onPan, notes, onNote, r, title, groups, stickers, t, length, W, H, logo, set, tap, cards, onCard }: {
+  titleAt?: number; wave?: number[]; onPan?: (dx: number, dy: number) => void; notes?: (Note & { k: number; a: number; b: number })[]; onNote?: (k: number, x: number, y: number) => void; cards?: Shown[]; onCard?: (k: number, y: number) => void; r: Recipe; title: string; groups: Group[]; stickers: Sticker[]; t: number; length: number; W: number; H: number; logo?: string; set?: Change; tap?: () => void;
 }) {
   const u = unit(W, H), c = r.captions, b = r.brand, size = Math.min(1.7 * u);
   const gi = groups.findIndex((g, i) => t >= g.words[0].s && t < Math.min(groups[i + 1]?.words[0].s ?? length, g.words[g.words.length - 1].e + 0.35)), g = groups[gi];
@@ -165,7 +165,7 @@ export function Overlay({ wave, onPan, notes, onNote, r, title, groups, stickers
       {b.wave && (!wave || wave.length > 0) && <Wave b={b} t={t} levels={wave} W={W} H={H} tap={tap} move={set && ((y) => set("brand", { wave_y: y }))} />}
       {b.progress && <div className="progressbar" style={{ background: b.progress_color, width: `${(t / Math.max(0.1, length)) * 100}%`, height: Math.max(1, (H * b.progress_height) / 100), [b.progress_pos]: 0 }} />}
       {c.enabled && g && <Caption key={gi} all={groups.map((x) => x.words.map((w) => w.t).join(" ")).join(" ")} r={r} g={g} end={length} t={t} W={W} H={H} tap={tap} move={set && ((y) => set("captions", g.y === null ? { y } : { y, smart: false }))} />}
-      <Title x={r.hook} text={title} from={0} to={r.hook.seconds || length + 1} t={t} upper={r.hook.uppercase} W={W} H={H} tap={tap} move={set && ((y) => set("hook", { y }))} />
+      <Title x={r.hook} at={titleAt} text={title} from={0} to={r.hook.seconds || length + 1} t={t} upper={r.hook.uppercase} W={W} H={H} tap={tap} move={set && ((y) => set("hook", titleAt === undefined ? { y } : { y, smart: false }))} />
       <Title x={r.end} at={endHeight(r, near, W, H)} text={r.end.text} from={from} to={length + 1} t={t} W={W} H={H} tap={tap} move={set && ((y) => set("end", { y }))} />
       {notes?.map((x) => <Title key={x.k} x={{ ...x, enabled: true }} cx={x.x} text={x.text} from={x.a} to={x.b} t={t} W={W} H={H} tap={tap} move={onNote && ((y, at) => onNote(x.k, at, y))} />)}
       {b.handle.trim() && <div className="stamp" style={{ top: `${b.handle_y * 100}%`, fontSize: size }} {...grip(set && ((_, y) => set("brand", { handle_y: within(y, 0.03, 0.97) })), tap)}>{b.handle}</div>}
@@ -283,7 +283,7 @@ export function StylePreview({ r, set, poster, logo }: { r: Recipe; set?: Change
   }, [length]);
   const f = r.frame, a = RATIO[f.aspect];
   const gid = useId(), m = lookMatrix(r.look);
-  const split = f.layout === "split", stack = f.layout === "stack", fit = f.layout === "fit", seam = split ? 0.5 : f.cam_share;
+  const split = f.layout === "split", stack = f.layout === "stack", fit = f.layout === "fit", low = stack && f.cam_place === "bottom", seam = split ? 0.5 : low ? 1 - f.cam_share : f.cam_share;
   const shown = r.captions.smart && (split || stack) ? groups.map((g) => ({ ...g, y: seam })) : groups;
   const beat = groups.find((g, i) => i && groups[i - 1].color !== undefined && g.words[0].s - groups[i - 1].words[groups[i - 1].words.length - 1].e > 0.2)?.words[0].s ?? 0;
   const fx = r.cuts.transition === "none" ? STILL : fxAt(r.cuts.transition, t - beat);
@@ -296,11 +296,11 @@ export function StylePreview({ r, set, poster, logo }: { r: Recipe; set?: Change
       <Grade id={gid} m={m} />
       {still && <div className="film" style={still} />}
       <div className={`demo ${split ? "split" : ""} ${stack ? "stack" : ""} ${fit ? "fit" : ""}`}
-        style={{ filter: motion, "--cam": `${f.cam_share * 100}%`, background: still ? "none" : undefined, backgroundImage: poster && fit && !still ? `url(${poster})` : undefined } as React.CSSProperties}>
-        {[...(split ? [<Person key="a" />, <Person key="b" alt />] : stack ? [<Person key="a" />, <i key="b" className="game" />] : [<Person key="a" />])].map((x, i) => (
+        style={{ filter: motion, gridTemplateRows: stack ? (low ? `1fr ${f.cam_share * 100}%` : `${f.cam_share * 100}% 1fr`) : undefined, background: still ? "none" : undefined, backgroundImage: poster && fit && !still ? `url(${poster})` : undefined } as React.CSSProperties}>
+        {[...(split ? [<Person key="a" />, <Person key="b" alt />] : stack ? [<Person key="a" />, <i key="b" className={`game ${f.screen}`} />].sort(() => (low ? -1 : 1)) : [<Person key="a" />])].map((x, i) => (
           <div key={i} className={fit ? "scene" : ""} style={fit ? { margin: `0 ${f.inset * 100}%`, borderRadius: f.radius * w } : undefined}><div className="cam" style={{ transform: fx.z !== 1 || fx.dx ? `scale(${fx.z}) translateX(${-fx.dx * 100}%)` : undefined }}>{x}</div></div>))}
       </div>
-      {(split || stack) && f.divider > 0 && <div className="divider" style={{ top: `${(split ? 0.5 : f.cam_share) * 100}%`, height: Math.max(1, f.divider * h), background: f.divider_color }} />}
+      {(split || stack) && f.divider > 0 && <div className="divider" style={{ top: `${seam * 100}%`, height: Math.max(1, f.divider * h), background: f.divider_color }} />}
       <Film r={r} veil={veil} />
       {w > 0 && <Overlay r={r} title="The mistake everyone makes at the start" groups={shown} stickers={demoStickers(r, shown, length, w, h, boot.fonts.find((x) => x.name === r.captions.font)?.wide ?? 0.6)}
         t={t} length={length} W={w} H={h} logo={logo} set={set} />}
@@ -408,7 +408,7 @@ export function LivePlayer({ src, start, end, plan, r, set, title, logo, onTime,
       paintVeil(veil.current, fx.white, fx.black);
       film.current!.style.filter = fx.blur ? `blur(${(fx.blur * W) / dpr}px)` : "";
       if (plan && shot) {
-        if (shot.layout === "fit") {
+        if (shot.layout === "fit" || shot.open) {
           if (r.frame.background !== "blur") x.clearRect(0, 0, W, H); // the backdrop lies under the canvas
           else {
             const [bx, by, bw, bh] = shot.area ?? plan.box, a = W / H, sw = Math.min(vw * bw, vh * bh * a), sh = Math.min(vh * bh, (vw * bw) / a);
@@ -433,7 +433,7 @@ export function LivePlayer({ src, start, end, plan, r, set, title, logo, onTime,
         }
         if (shot.panels.length === 2 && plan.divider) {
           const hh = Math.max(1, plan.divider * H);
-          x.fillStyle = plan.divider_color; x.fillRect(0, shot.panels[1].dst[1] * H - hh / 2, W, hh);
+          x.fillStyle = plan.divider_color; x.fillRect(0, (shot.seam ?? shot.panels[1].dst[1]) * H - hh / 2, W, hh);
         }
       } else {
         const a = W / H, sw = Math.min(vw, vh * a), sh = Math.min(vh, vw / a);
@@ -468,7 +468,7 @@ export function LivePlayer({ src, start, end, plan, r, set, title, logo, onTime,
       <button type="button" className={`playpad ${playing ? "on" : ""}`} onClick={toggle} aria-label={playing ? "Pause" : "Play"}>
         {!playing && <span><svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor" /></svg></span>}
       </button>
-      {w > 0 && plan && <Overlay wave={plan.wave ?? []} r={r} title={title} groups={plan.groups} stickers={plan.stickers} t={out} length={plan.length} W={w} H={h} logo={logo} set={set} tap={toggle} cards={plan.inserts} onCard={onCard} notes={notes} onNote={onNote} onPan={pan} />}
+      {w > 0 && plan && <Overlay titleAt={r.hook.smart ? plan.title_y : undefined} wave={plan.wave ?? []} r={r} title={title} groups={plan.groups} stickers={plan.stickers} t={out} length={plan.length} W={w} H={h} logo={logo} set={set} tap={toggle} cards={plan.inserts} onCard={onCard} notes={notes} onNote={onNote} onPan={pan} />}
       {!plan && <div className="stage-note">Working out the framing</div>}
       {bad && <div className="stage-note">The browser cannot play the source yet. A compatible copy is being prepared.</div>}
     </div>

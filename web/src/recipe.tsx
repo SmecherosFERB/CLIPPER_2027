@@ -1,3 +1,4 @@
+import { CameraMark, type Film } from "./camera";
 import { Fragment, useId, useRef, useState } from "react";
 import { clock, del, parseClock, upload } from "./api";
 import type { Asset, Font, Recipe, Section, Titled } from "./types";
@@ -120,7 +121,7 @@ function point(box: HTMLElement | null, name: string) {
   setTimeout(() => whole.classList.remove("pointed"), 1800);
 }
 
-export function RecipeEditor({ r, set, skipFind, initial }: { r: Recipe; set: Change; skipFind?: boolean; initial?: Section }) {
+export function RecipeEditor({ r, set, skipFind, initial, film, again }: { again?: number; r: Recipe; set: Change; skipFind?: boolean; initial?: Section; film?: Film }) {
   const { boot } = useStore();
   const tabs = skipFind ? TABS.filter((t) => t.of !== "find") : TABS;
   const [tab, setTab] = useState<Tab>((initial as Tab) ?? tabs[0].id);
@@ -138,10 +139,10 @@ export function RecipeEditor({ r, set, skipFind, initial }: { r: Recipe; set: Ch
     <Sections label="Recipe" at={tab} go={setTab} items={tabs.map((t) => ({ id: t.id, name: t.name, icon: t.icon, note: note(t.id, r), changed: Object.keys(diff(t)).length > 0 }))}>
       <div className="panel-head"><h2>{now.name}</h2>
         {Object.keys(back).length > 0 && <button type="button" className="btn quiet" onClick={() => { set(now.of, structuredClone(back)); setRound(round + 1); }}><Icon n="undo" />Defaults</button>}</div>
-      <Fragment key={round}>
+      <Fragment key={`${round} ${again}`}>
         {tab === "pick" && <PickTab r={r} set={set} />}
         {tab === "algo" && <AlgoTab r={r} set={set} />}
-        {tab === "frame" && <FrameTab r={r} set={set} />}
+        {tab === "frame" && <FrameTab r={r} set={set} film={film} />}
         {tab === "look" && <LookTab r={r} set={set} />}
         {tab === "captions" && <CaptionsTab r={r} set={set} />}
         {tab === "hook" && <HookTab r={r} set={set} />}
@@ -312,7 +313,7 @@ function ExportTab({ r, set }: T) {
   );
 }
 
-function FrameTab({ r, set }: T) {
+function FrameTab({ r, set, film }: T & { film?: Film }) {
   const f = r.frame;
   return (
     <>
@@ -320,13 +321,21 @@ function FrameTab({ r, set }: T) {
         { v: "9:16", t: "9:16", tip: "TikTok, Reels, Shorts" }, { v: "4:5", t: "4:5", tip: "Instagram feed" }, { v: "1:1", t: "1:1" }, { v: "16:9", t: "16:9", tip: "YouTube" }]} />
       <Pick label="Framing" value={f.layout} onChange={(v) => set("frame", { layout: v })} options={[
         { v: "auto", t: "Automatic, scene by scene" }, { v: "follow", t: "Follow the speaker" }, { v: "split", t: "Two speakers, stacked" },
-        { v: "stack", t: "Camera on top, game or screen below" }, { v: "fit", t: "Full picture with background" }, { v: "center", t: "Center crop" }, { v: "manual", t: "I pick the point" }]} />
-      {(f.layout === "manual" || f.layout === "stack") && <Slider label="Left-right position" value={f.focus_x} min={0} max={1} step={0.01} show={pct} onChange={(v) => set("frame", { focus_x: v })} />}
+        { v: "stack", t: "Streamer's camera and the screen" }, { v: "fit", t: "Full picture with background" }, { v: "center", t: "Center crop" }, { v: "manual", t: "I pick the point" }]} />
+      {f.layout === "manual" && <Slider label="Left-right position" value={f.focus_x} min={0} max={1} step={0.01} show={pct} onChange={(v) => set("frame", { focus_x: v })} />}
       {f.layout === "manual" && f.zoom > 1 && <Slider label="Up-down position" value={f.focus_y} min={0} max={1} step={0.01} show={pct} onChange={(v) => set("frame", { focus_y: v })} />}
-      {f.layout === "stack" && <Slider label="Camera share" value={f.cam_share} min={0.2} max={0.6} step={0.02} show={pct} onChange={(v) => set("frame", { cam_share: v })} />}
       <Slider label="Closeness" value={f.zoom} min={1} max={3} step={0.05} show={(v) => `${v.toFixed(2)}×`} onChange={(v) => set("frame", { zoom: v })} />
       <Toggle label="Crop black bars" hint="Only if they are part of the source video." value={f.trim_bars} onChange={(v) => set("frame", { trim_bars: v })} />
       {f.layout === "auto" && <Seg label="When there is no face" value={f.empty} onChange={(v) => set("frame", { empty: v })} options={[{ v: "blur", t: "Full picture" }, { v: "crop", t: "Crop to the action" }]} />}
+      {(f.layout === "auto" || f.layout === "stack") && <Group title="Streams and games" hint="For videos with a small camera over the screen.">
+        <Seg label="Camera" value={f.cam_place} onChange={(v) => set("frame", { cam_place: v })} options={[{ v: "top", t: "On top" }, { v: "bottom", t: "At the bottom" }]} />
+        <Seg label="Screen" value={f.screen} onChange={(v) => set("frame", { screen: v })} options={[{ v: "fill", t: "Where something happens" }, { v: "whole", t: "All of it, smaller" }]} />
+        <div className="row-fields">
+          <Slider label="Camera share" value={f.cam_share} min={0.2} max={0.6} step={0.02} show={pct} onChange={(v) => set("frame", { cam_share: v })} />
+          {f.layout === "stack" && f.screen === "fill" && <Slider label="Screen, left to right" value={f.focus_x} min={0} max={1} step={0.01} show={(v) => (v === 0.5 ? "automatic" : pct(v))} onChange={(v) => set("frame", { focus_x: v })} />}
+        </div>
+        <CameraMark film={film} value={f.cam_box} onChange={(v) => set("frame", { cam_box: v })} />
+      </Group>}
       <Group title="Camera movement">
         <div className="row-fields">
           <Slider label="Alternate zoom between sentences" value={f.punch} min={0} max={0.4} step={0.02} show={(v) => (v ? `+${Math.round(v * 100)}%` : "off")} onChange={(v) => set("frame", { punch: v })} />
@@ -474,6 +483,7 @@ function HookTab({ r, set }: T) {
       {h.enabled && <>
         <Slider label="Time on screen" value={h.seconds} min={0} max={15} step={0.5} show={(v) => (v ? `${v} s` : "whole clip")} onChange={(v) => set("hook", { seconds: v })} />
         <TitleFields x={h} change={(v) => set("hook", v)} />
+        <Toggle label="Keep it off faces" hint="It moves up or down only where it would cover a face or the subtitles." value={h.smart} onChange={(v) => set("hook", { smart: v })} />
         <Toggle label="Uppercase" value={h.uppercase} onChange={(v) => set("hook", { uppercase: v })} />
       </>}
     </>

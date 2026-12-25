@@ -17,10 +17,10 @@ import numpy as np
 
 from . import brain, bumper, effects, fonts, inserts, soundwave, translate
 from . import lexicon as lx
-from .captions import build_ass, build_srt, for_sd, ink, keyword, layout, level, shown, split, stickers, suited
+from .captions import build_ass, build_srt, for_sd, ink, keyword, layout, level, shown, split, stickers, suited, title_height
 from .compose import Compositor, planes
 from .config import LIBRARY, load_settings, swap
-from .framing import build, cached, moments, output_size
+from .framing import build, cached, heads, moments, output_size
 from .look import NEUTRAL, BadLut, hdr_to_sdr, look_filter, lut_file, lut_filter, measure
 from .media import Cancelled, MediaError, draws_sd_colors, encoder_args, filter_path, last_line, probe, quick, rate, seek_opts
 from .models import Clip, HookTitle, Recipe, Source
@@ -155,7 +155,7 @@ def seams(pl: dict, tl: Timeline) -> list[tuple[float, float, float]]:
         if sh["layout"] in ("split", "stack"):
             a, b = tl.to_out(sh["s"]), tl.to_out(sh["e"])
             if b - a > .05:
-                out.append((a, b, sh["panels"][1]["dst"][1]))
+                out.append((a, b, sh.get("seam", sh["panels"][1]["dst"][1])))
     return out
 
 
@@ -177,8 +177,22 @@ def plan(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, cancel=No
         an = cached(folder / "cache", folder / src.file, clip.start, clip.end, src.width, src.height, src.fps, cancel)
     else:
         an = dict(duration=clip.end - clip.start, cuts=[], faces=[], motion=[[0] * 16] * 9)
-    return build(an, r.frame, src.width, src.height, genre, sentence_beats(clip), src.box,
-                 [(x.s - clip.start, x.e - clip.start, x) for x in clip.scenes])
+    pl = build(an, r.frame, src.width, src.height, genre, sentence_beats(clip), src.box,
+               [(x.s - clip.start, x.e - clip.start, x) for x in clip.scenes])
+    return pl | dict(an=an)
+
+
+def place_title(pl: dict, tl: Timeline, clip: Clip, r: Recipe, words: list[dict], title: str, sm: list) -> float:
+    """The height of the title in this clip."""
+    W, H = output_size(r.frame)
+    an, dur = pl.pop("an"), tl.duration
+    if not (r.hook.enabled and r.hook.smart):
+        return r.hook.y
+    until = min(dur, r.hook.seconds or dur)
+    times = tl.to_src(np.linspace(.1, max(.1, until - .1), 10 if r.hook.seconds else 30), 1)
+    st = r.captions
+    levels = sorted({level(w["s"], st, sm) for w in words if w["s"] < until}) if st.enabled else []
+    return round(title_height(r.hook, title, st, heads(an, pl, times), levels, W, H), 4)
 
 
 def waves(folder: Path, clip: Clip, r: Recipe, tl: Timeline) -> list[int]:
@@ -212,7 +226,8 @@ def preview(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str) -> dic
     st = suited(st, " ".join(w["t"] for w in words))
     gs = split(words, st, W, H)
     sm = seams(pl, tl) if st.smart else []
-    return pl | dict(wave=waves(folder, clip, r, tl), keep=tl.keep, length=round(tl.duration, 3), width=W, height=H, title=title, translation=tr, inserts=inserts.timeline(clip, tl), notes=[dict(k=x["k"], a=x["a"], b=x["b"]) for x in inserts.notes(clip, tl)], auto=auto_look(folder, src, clip, r),
+    high = place_title(pl, tl, clip, r, words, title, sm)
+    return pl | dict(title_y=high) | dict(wave=waves(folder, clip, r, tl), keep=tl.keep, length=round(tl.duration, 3), width=W, height=H, title=title, translation=tr, inserts=inserts.timeline(clip, tl), notes=[dict(k=x["k"], a=x["a"], b=x["b"]) for x in inserts.notes(clip, tl)], auto=auto_look(folder, src, clip, r),
                      stickers=stickers(gs, tl.duration, W, H, st, sm, r.end, censor), groups=[
         dict(y=level(g[0]["s"], st, sm) if sm else None, color=ink(st, g[0]["sp"]), rows=(at := layout(texts := [shown(w["t"], st, censor) for w in g], st, W, H))[0], fit=round(at[1], 4),
              words=[dict(s=w["s"], e=w["e"], t=t, key=keyword(w["t"]), hi=w["hi"]) for w, t in zip(g, texts)]) for g in gs])
@@ -468,7 +483,8 @@ def render(folder: Path, src: Source, clip: Clip, r: Recipe, genre: str, progres
     ass = folder / "cache" / f"{stem}.ass"
     ass.parent.mkdir(exist_ok=True)
     sm = seams(pl, tl) if r.captions.smart else []
-    _write_ass(ass, build_ass(words, tl.duration, W, H, r.captions, r.hook, clip.title, r.brand, r.audio.censor != "off", sm, r.end, inserts.notes(clip, tl)))
+    high = place_title(pl, tl, clip, r, words, clip.title, sm)
+    _write_ass(ass, build_ass(words, tl.duration, W, H, r.captions, r.hook, clip.title, r.brand, r.audio.censor != "off", sm, r.end, inserts.notes(clip, tl), high))
     look = look_filter(r.look, auto_look(folder, src, clip, r))
     try:
         look = lut_filter(lut_file(r.look, folder / "cache")) + look

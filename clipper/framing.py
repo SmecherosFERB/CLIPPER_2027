@@ -52,6 +52,7 @@ def analyze(src: Path, start: float, end: float, w: int, h: int, fps: float, can
     diffs: list[float] = []
     motion = np.zeros((9, 16), np.float32)
     every, seen = max(1, round(rate / 10)), []  # ten small pictures per second, to look back at
+    edges = Edges(dw, dh)
     i = 0
     try:
         with Watch(p, cancel=cancel) as guard:
@@ -98,6 +99,8 @@ def analyze(src: Path, start: float, end: float, w: int, h: int, fps: float, can
                     faces.append([round(t, 4), row])
                 if i % every == 0:
                     seen.append(small)
+                if i % max(1, round(rate / 2)) == 0:
+                    edges.add(f)
                 prev_small, prev_hist = small, hist
                 i += 1
     finally:
@@ -109,7 +112,108 @@ def analyze(src: Path, start: float, end: float, w: int, h: int, fps: float, can
     motion /= max(1, i)
     seen, dur, gap = np.array(seen, np.uint8).reshape(-1, 27, 48, 3), end - start, every / rate
     cuts = sorted([*cuts, *(t for t in _dissolves(seen, gap) if all(abs(t - c) > .5 for c in cuts))])
-    return dict(duration=round(dur, 3), cuts=cuts, still=_stills(seen, gap, _spans(cuts, dur)), faces=faces, motion=[[round(float(v), 2) for v in r] for r in motion])
+    return dict(duration=round(dur, 3), cuts=cuts, cam=webcam(faces, edges), still=_stills(seen, gap, _spans(cuts, dur)), faces=faces, motion=[[round(float(v), 2) for v in r] for r in motion])
+
+
+class Edges:
+    """Which lines of the picture stay in place: the border of a streamer's camera does, whatever happens on the screen behind it."""
+
+    def __init__(self, w: int, h: int):
+        self.w, self.h, self.n = w, h, 0
+        self.x, self.y = np.zeros((h, w - 1), np.float32), np.zeros((h - 1, w), np.float32)
+        self.last, self.life = None, np.zeros((h, w), np.float32)
+
+    def add(self, f: np.ndarray) -> None:
+        import cv2
+        g = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
+        self.x += cv2.absdiff(g[:, 1:], g[:, :-1]) > 8
+        self.y += cv2.absdiff(g[1:], g[:-1]) > 8
+        if self.last is not None:
+            self.life += cv2.absdiff(g, self.last)
+        self.last, self.n = g, self.n + 1
+
+
+def _peaks(line: np.ndarray, first: int, n: int = 12) -> list[int]:
+    """The strongest separate lines; `first` is the position of line[0]."""
+    out: list[int] = []
+    for i in np.argsort(-line, kind="stable"):
+        if len(out) == n or line[i] < .2:
+            break
+        if all(abs(i + first - x) > 2 for x in out):
+            out.append(int(i) + first)
+    return out
+
+
+def _border(e: Edges, x: float, y: float, w: float, h: float) -> tuple[float, float, list[float]] | None:
+    """The rectangle around a face (all in 0..1) whose four sides stay in place the best: score, how much of the time they are there, rectangle."""
+    W, H = e.w, e.h
+    x, y, w, h = x * W, y * H, w * W, h * H
+    px, py = e.x / e.n, e.y / e.n
+    near = py[:, int(max(0, x - w * .8)):int(min(W, x + w * .8)) + 1].mean(1), px[int(max(0, y - h * .5)):int(min(H, y + h * .9)) + 1].mean(0)
+    # a line between pixels c-1 and c has the number c; 0 and W are the edges of the frame
+    a, b, c, d = int(max(1, x - 5 * h)), int(x - w * .5), int(x + w * .5) + 1, int(min(W - 1, x + 5 * h))
+    x0 = _peaks(near[1][a - 1:b], a) + ([0] if x < 5 * h else [])
+    x1 = _peaks(near[1][c - 1:d], c) + ([W] if W - x < 5 * h else [])
+    a, b, c, d = int(max(1, y - 2.6 * h)), int(y - h * .35), int(y + h * .45) + 1, int(min(H - 1, y + 4 * h))
+    y0 = _peaks(near[0][a - 1:b], a) + ([0] if y < 2.6 * h else [])
+    y1 = _peaks(near[0][c - 1:d], c) + ([H] if H - y < 4 * h else [])
+    if not (x0 and x1 and y0 and y1):
+        return None
+    cx, cy = np.pad(px.cumsum(0), ((1, 0), (0, 0))), np.pad(py.cumsum(1), ((0, 0), (1, 0)))
+    le, r, t, u = (v.ravel() for v in np.meshgrid(x0, x1, y0, y1, indexing="ij"))
+    bw, bh = r - le, u - t
+    ok = (bh >= 1.8 * h) & (bw >= 1.9 * h) & (bw / bh > .7) & (bw / bh < 2.4) & (bw * bh < .2 * W * H)
+    ok &= np.minimum(np.minimum(le, W - r) / W, np.minimum(t, H - u) / H) < .045  # it lies by an edge of the frame
+    le, r, t, u, bw, bh = (v[ok] for v in (le, r, t, u, bw, bh))
+    if not len(le):
+        return None
+    sides = np.stack([np.where((le > 1) & (le < W - 1), cx[u, np.clip(le - 1, 0, W - 2)] - cx[t, np.clip(le - 1, 0, W - 2)], np.nan) / bh,
+                      np.where((r > 1) & (r < W - 1), cx[u, np.clip(r - 1, 0, W - 2)] - cx[t, np.clip(r - 1, 0, W - 2)], np.nan) / bh,
+                      np.where((t > 1) & (t < H - 1), cy[np.clip(t - 1, 0, H - 2), r] - cy[np.clip(t - 1, 0, H - 2), le], np.nan) / bw,
+                      np.where((u > 1) & (u < H - 1), cy[np.clip(u - 1, 0, H - 2), r] - cy[np.clip(u - 1, 0, H - 2), le], np.nan) / bw])
+    seen = np.isfinite(sides)
+    n = seen.sum(0)
+    v = np.where(seen, sides, 0)
+    worst = np.where(seen, sides, 9).min(0)
+    held = v.sum(0) / np.maximum(1, n)
+    mean = (v.sum(0) + .8 * (4 - n)) / 4  # a side on the edge of the frame cannot be seen, and is a usual place
+    q = np.where((n >= 2) & (worst > .4), worst / 2 + mean / 2 + .05 * np.sqrt(bw * bh) / h, 0)
+    k = int(q.argmax())
+    return (float(q[k]), float(held[k]), [le[k] / W, t[k] / H, bw[k] / W, bh[k] / H]) if q[k] > .68 else None
+
+
+def webcam(faces: list, e: Edges) -> dict | None:
+    """The camera of a streamer: a small picture with a face, over the screen. {box, face}, both x, y, w, h (the face by its center)."""
+    if e.n < 4 or len(faces) < 4:
+        return None
+    bins: dict = {}
+    for _, row in faces:
+        for o in row:
+            if .03 < o["h"] < .22:
+                bins.setdefault((round(o["x"] * 12), round(o["y"] * 8)), []).append(o)
+    best = None
+    for b in sorted(bins.values(), key=len, reverse=True)[:6]:
+        if len(b) < .1 * len(faces):
+            break
+        face = [float(np.median([o[k] for o in b])) for k in "xywh"]
+        found = _border(e, *face)
+        if not found:
+            continue
+        q, held, (x, y, w, h) = found
+        x0, y0, x1, y1 = int(x * e.w), int(y * e.h), int((x + w) * e.w), int((y + h) * e.h)
+        if float((e.life[y0:y1, x0:x1] / max(1, e.n - 1)).mean()) < .6:
+            continue  # a picture, not a camera
+        crowd = sum(len(o) > .4 * len(faces) for o in bins.values() if not (x < float(np.median([p["x"] for p in o])) < x + w and y < float(np.median([p["y"] for p in o])) < y + h))
+        if q < .9 and crowd > 1:
+            continue  # people next to each other in front of something with straight lines
+        q += .1 * len(b) / len(faces)
+        if best is None or q > best[0]:
+            best = q, [x, y, w, h], held
+    if best is None:
+        return None
+    x, y, w, h = best[1]
+    mine = [o for _, row in faces for o in row if x < o["x"] < x + w and y < o["y"] < y + h]
+    return dict(box=[round(float(v), 4) for v in best[1]], face=[round(float(np.median([o[k] for o in mine])), 4) for k in "xywh"], held=round(best[2], 2))
 
 
 def _spans(cuts: list[float], dur: float) -> list[tuple[float, float]]:
@@ -187,11 +291,25 @@ def cached(folder: Path, src: Path, start: float, end: float, w: int, h: int, fp
     folder.mkdir(exist_ok=True)
     f = folder / f"faces_{int(start * 1000)}_{int(end * 1000)}.json"
     d = read_json(f)
-    if isinstance(d, dict) and {"duration", "cuts", "faces", "motion", "still"} <= d.keys():
-        return d
-    d = analyze(src, start, end, w, h, fps, cancel)
-    write_json(f, d)
+    if not (isinstance(d, dict) and {"duration", "cuts", "faces", "motion", "still", "cam"} <= d.keys()):
+        d = analyze(src, start, end, w, h, fps, cancel)
+        write_json(f, d)
+    if not d["cam"]:
+        d["cam"] = _known_camera(folder, d["faces"])
     return d
+
+
+def _known_camera(folder: Path, faces: list) -> dict | None:
+    """The border cannot be seen in this clip (a dark game, say), but the camera was found in another part of the video and somebody is there now too."""
+    for f in sorted(folder.glob("faces_*.json")):
+        d = read_json(f)
+        cam = d.get("cam") if isinstance(d, dict) else None
+        if cam:
+            (x, y, w, h), size = cam["box"], cam["face"][3]
+            mine = [o for _, row in faces for o in row if x < o["x"] < x + w and y < o["y"] < y + h and .6 < o["h"] / size < 1.6]
+            if len(mine) >= max(3, .1 * len(faces)):
+                return dict(box=cam["box"], face=[round(float(np.median([o[k] for o in mine])), 4) for k in "xywh"], held=0)
+    return None
 
 
 # -- planning ----------------------------------------------------------------
@@ -226,6 +344,19 @@ class Track:
         return float(np.median(self.a[:, 2]))
 
 
+def _joined(out: list[Track], n: int) -> list[Track] | None:
+    """One person who moves fast or turns away is found in pieces. If no two pieces are ever seen together, they are the same person."""
+    out = [t for t in out if len(t.t) > 1 and t.h >= .6 * max(x.h for x in out)]
+    if len(out) < 2 or sum(len(t.t) for t in out) < .3 * n:
+        return None
+    ts = sorted(x for t in out for x in t.t)
+    if len(set(ts)) < .95 * len(ts):
+        return None
+    one = Track(0, {})
+    one.t, one.o = map(list, zip(*sorted(((x, o) for t in out for x, o in zip(t.t, t.o)), key=lambda p: p[0])))
+    return [one]
+
+
 def tracks(faces: list) -> list[Track]:
     out: list[Track] = []
     for t, row in faces:
@@ -246,6 +377,8 @@ def tracks(faces: list) -> list[Track]:
         return []
     n = len(faces)
     keep = [t for t in out if len(t.t) >= max(2 if n > 3 else 1, .3 * n)]
+    if len(out) > 1:
+        keep = _joined(out, n) or keep
     if not keep:
         return []
     big = max(t.h for t in keep)
@@ -261,15 +394,21 @@ def build(an: dict, fr: Frame, sw: int, sh: int, genre: str = "talk", beats: lis
     if (bw, bh) != (1, 1):
         sw, sh = sw * bw, sh * bh
         mo = np.array(an["motion"])
+        if fr.cam_box:
+            x, y, w, h = fr.cam_box
+            fr = fr.model_copy(update=dict(cam_box=((x - bx) / bw, (y - by) / bh, w / bw, h / bh)))
         rows, cols = mo.shape
         an = an | dict(faces=[[t, [o | dict(x=(o["x"] - bx) / bw, y=(o["y"] - by) / bh, w=o["w"] / bw, h=o["h"] / bh) for o in r]]
                               for t, r in an["faces"]],
+                       cam=an.get("cam") and an["cam"] | dict(box=[(an["cam"]["box"][0] - bx) / bw, (an["cam"]["box"][1] - by) / bh, an["cam"]["box"][2] / bw, an["cam"]["box"][3] / bh],
+                                                  face=[(an["cam"]["face"][0] - bx) / bw, (an["cam"]["face"][1] - by) / bh, an["cam"]["face"][2] / bw, an["cam"]["face"][3] / bh]),
                        motion=mo[int(by * rows):max(1, round((by + bh) * rows)), int(bx * cols):max(1, round((bx + bw) * cols))].tolist())
     src_a, out_a = sw / sh, ASPECT[fr.aspect]
     spans = _spans(an["cuts"], dur)
     marks = sorted({x for s in scenes for x in s[:2]})
     spans = [(p, q) for a, b in spans for p, q in itertools.pairwise([a, *(x for x in marks if a + .05 < x < b - .05), b])]
-    cam = _facecam(an, spans) if fr.layout in ("auto", "stack") else None
+    cam = _camera_of(an, fr) if fr.layout in ("auto", "stack") else None
+    always = bool(cam and not fr.cam_box and an.get("cam") and an["cam"]["held"] > .6)  # its border is there all the time, also when the face cannot be seen
     shots = []
     for a, b in spans:
         rows = [(t, r) for t, r in an["faces"] if a - 1e-3 <= t < b - 1e-3]
@@ -283,7 +422,7 @@ def build(an: dict, fr: Frame, sw: int, sh: int, genre: str = "talk", beats: lis
         if photo and fr.layout == "auto" and fr.empty == "blur" and genre not in ("gaming", "sport") and not cam:
             shots.append(dict(s=round(a, 4), e=round(b, 4), **_photo(fr, _within(photo, (bx, by, bw, bh)), a, src_a, out_a)))
             continue
-        shots.append(dict(s=round(a, 4), e=round(b, 4), **_shot(fr, tr, a, b, src_a, out_a, cam, genre, an)))
+        shots.append(dict(s=round(a, 4), e=round(b, 4), **_shot(fr, tr, a, b, src_a, out_a, None if cam and not always and _away(cam, rows) else cam, genre, an)))
     if (bw, bh) != (1, 1):
         for s in shots:
             for p in s["panels"]:
@@ -298,6 +437,28 @@ def build(an: dict, fr: Frame, sw: int, sh: int, genre: str = "talk", beats: lis
     return dict(duration=dur, aspect=out_a, box=[bx, by, bw, bh], background=fr.background, background_color=fr.background_color,
                 background_color2=fr.background_color2, background_image=fr.background_image, radius=fr.radius, divider=fr.divider,
                 divider_color=fr.divider_color, drift=fr.drift, smooth=fr.punch_style == "smooth", shots=shots, zooms=zooms, beats=[])
+
+
+def heads(an: dict, pl: dict, times) -> list[list[tuple[float, float, float, float]]]:
+    """Where the heads are in the finished frame at these moments: left, top, right, bottom, in 0..1."""
+    out, rows, k = [], an["faces"], 0
+    if not rows:
+        return []
+    ts = [r[0] for r in rows]
+    for t in times:
+        k = min(range(len(ts)), key=lambda i: abs(ts[i] - t))
+        shot = next((s for s in pl["shots"] if t < s["e"]), pl["shots"][-1])
+        here = []
+        for p in shot["panels"] if abs(ts[k] - t) < .5 else ():
+            (x, y, w, h), (dx, dy, dw, dh) = at(p["path"], t), p["dst"]
+            for o in rows[k][1]:
+                a, b = (o["x"] - o["w"] / 2 - x) / w, (o["x"] + o["w"] / 2 - x) / w
+                c, d = (o["y"] - o["h"] * .62 - y) / h, (o["y"] + o["h"] / 2 - y) / h  # the hair is above what is found as a face
+                seen = max(0, min(1, b) - max(0, a)) * max(0, min(1, d) - max(0, c))
+                if seen > .4 * (b - a) * (d - c) and (d - c) * dh > .05:
+                    here.append(tuple(round(v, 4) for v in (dx + max(0, a) * dw, dy + max(0, c) * dh, dx + min(1, b) * dw, dy + min(1, d) * dh)))
+        out.append(here)
+    return out
 
 
 def moments(pl: dict, beats: list[float], keep: list, every: float) -> list[float]:
@@ -331,7 +492,31 @@ def zoom_at(pl: dict, t: float, shot: dict) -> float:
     return z
 
 
-def _facecam(an: dict, spans) -> tuple | None:
+def _camera_of(an: dict, fr: Frame) -> tuple | None:
+    """The camera of a streamer: its face (x, y, w, h) and, if known, its rectangle. Marked by the user, found by its border or by a face that stays in a corner."""
+    cam = an.get("cam")
+    if fr.cam_box:
+        x, y, w, h = fr.cam_box
+        inside = [o for _, row in an["faces"] for o in row if x < o["x"] < x + w and y < o["y"] < y + h]
+        face = tuple(float(np.median([o[k] for o in inside])) for k in "xywh") if len(inside) > .1 * len(an["faces"]) else (x + w / 2, y + h * .42, w * .2, h * .33)
+        return face, tuple(fr.cam_box)
+    if cam:
+        return tuple(cam["face"]), tuple(cam["box"])
+    face = _facecam(an)
+    return (face, None) if face else None
+
+
+def _away(cam: tuple, rows: list) -> bool:
+    """In this shot the camera is not on the screen: somebody fills it, and nobody is in the camera's place."""
+    (fx, fy, fw, fh), box = cam
+    x, y, w, h = box or (fx - 2 * fw, fy - fh, 4 * fw, 3 * fh)
+    n = len(rows)
+    here = sum(any(x < o["x"] < x + w and y < o["y"] < y + h and o["h"] < 1.8 * fh for o in r) for _, r in rows)
+    big = sum(any(o["h"] > 1.8 * fh for o in r) for _, r in rows)
+    return n > 1 and here < .1 * n and big > .6 * n
+
+
+def _facecam(an: dict) -> tuple | None:
     """A small, still face stuck to an edge for the whole clip = a streamer's camera."""
     det = [o for _, row in an["faces"] for o in row]
     n = len(an["faces"])
@@ -382,12 +567,12 @@ def _shot(fr: Frame, tr: list[Track], a: float, b: float, src_a: float, out_a: f
         return center()
     if mode == "fit" or (mode == "auto" and src_a / out_a < 1.02 and src_a / out_a > .98):
         return _fit(fr, a, src_a, out_a)
-    if cam and (mode == "stack" or genre == "gaming" or cam[3] < .2):
-        return _stack(fr, cam, a, src_a, out_a, an)
+    if cam and (mode == "stack" or genre == "gaming" or cam[1] or cam[0][3] < .2):
+        return _stack(fr, cam, tr, a, b, src_a, out_a, an)
     if mode == "stack":
         if tr:
-            t = tr[0]
-            return _stack(fr, (t.x, t.y, t.w, t.h), a, src_a, out_a, an)
+            t = min(tr, key=lambda t: min(t.x, 1 - t.x))  # nobody else is as close to the side as a camera
+            return _stack(fr, ((t.x, t.y, t.w, t.h), None), tr, a, b, src_a, out_a, an)
         mode = "auto"
     if not tr:
         if fr.empty == "blur" and genre not in ("gaming", "sport"):
@@ -464,24 +649,64 @@ def _photo(fr: Frame, area, a: float, src_a: float, out_a: float) -> dict:
     return out | dict(area=[round(v, 5) for v in area])
 
 
-def _stack(fr: Frame, cam: tuple, a: float, src_a: float, out_a: float, an: dict) -> dict:
-    x, y, _, h = cam
+def _stack(fr: Frame, cam: tuple, tr: list[Track], a: float, b: float, src_a: float, out_a: float, an: dict) -> dict:
+    (x, y, _, h), box = cam
     k = fr.cam_share
-    # camera: crop around the face, with the ratio of the top panel
     pa = out_a / k
-    ph = min(1.0, h * 2.3)
-    pw = ph * pa / src_a
-    if pw > .5:
-        pw, ph = .5, .5 * src_a / pa
-    top = _rect(x, y + h * .1, pw, ph)
-    ga = out_a / (1 - k)
-    gw, gh = _crop(src_a, ga, fr.zoom)
-    # game: center of the screen, kept clear of the camera area
-    gx = .5
+    if box:  # the whole camera, without its border, or closer if the face is small in it
+        edge = .004
+        le, t, w0, h0 = box[0] + edge, box[1] + edge, box[2] - 2 * edge, box[3] - 2 * edge
+        ph = min(h0, w0 * src_a / pa)
+        ph /= min(1.7, max(1, .3 * ph / max(h, 1e-3)))
+        pw = ph * pa / src_a
+        top = [round(min(max(le, x - pw / 2), le + w0 - pw), 5), round(min(max(t, y + h * .15 - ph / 2), t + h0 - ph), 5), round(pw, 5), round(ph, 5)]
+    else:
+        ph = min(1.0, h * 2.3)
+        pw = ph * pa / src_a
+        if pw > .5:
+            pw, ph = .5, .5 * src_a / pa
+        top = _rect(x, y + h * .1, pw, ph)
+        box = (x - 2 * h / src_a, y - h, 4 * h / src_a, 3 * h)
+    first, room = (0, 1 - k) if fr.cam_place == "bottom" else (k, 0)  # where the screen starts, where the camera starts
+    if fr.screen == "whole":
+        hh = min(1 - k, out_a / src_a)
+        ww = hh * src_a / out_a
+        path = _still([0, 0, 1, 1], a)
+        dst = [round((1 - ww) / 2, 5), round(first + (1 - k - hh) / 2, 5), round(ww, 5), round(hh, 5)]
+        return dict(layout="stack", open=True, seam=round(max(first, room), 4), panels=_in_order(dict(dst=[0, round(room, 4), 1, round(k, 4)], path=_still(top, a)), dict(dst=dst, path=path)))
+    gw, gh = _crop(src_a, out_a / (1 - k), fr.zoom)
+    path = _screen(fr, box, tr, a, b, gw, gh, an)
+    return dict(layout="stack", seam=round(max(first, room), 4), panels=_in_order(dict(dst=[0, round(room, 4), 1, round(k, 4)], path=_still(top, a)),
+                                                    dict(dst=[0, round(first, 4), 1, round(1 - k, 4)], path=path)))
+
+
+def _in_order(*panels: dict) -> list[dict]:
+    return sorted(panels, key=lambda p: p["dst"][1])
+
+
+def _screen(fr: Frame, box, tr: list[Track], a: float, b: float, w: float, h: float, an: dict) -> list:
+    """What to show of the screen next to the camera: not the camera again, and where something happens."""
     if fr.layout == "stack" and abs(fr.focus_x - .5) > .01:
-        gx = fr.focus_x
-    return dict(layout="stack", panels=[dict(dst=[0, 0, 1, round(k, 4)], path=_still(top, a)),
-                                        dict(dst=[0, round(k, 4), 1, round(1 - k, 4)], path=_still(_rect(gx, .5, gw, gh), a))])
+        return _still(_rect(fr.focus_x, .5, w, h), a)
+    bx, by, bw, bh = box
+    m = np.sqrt(np.array(an["motion"], np.float32))
+    rows, cols = m.shape
+    gx, gy = np.meshgrid((np.arange(cols) + .5) / cols, (np.arange(rows) + .5) / rows)
+    m[(gx > bx - .5 / cols) & (gx < bx + bw + .5 / cols) & (gy > by - .5 / rows) & (gy < by + bh + .5 / rows)] = 0
+    share = m.sum(0) / max(1e-6, float(m.sum())) if m.sum() > 1 else np.zeros(cols)
+    people = [t for t in tr if not (bx < t.x < bx + bw and by < t.y < by + bh)]
+    size = max((t.h for t in people), default=0)
+    best = (-9.0, .5)
+    for c in np.linspace(w / 2, 1 - w / 2, 41):
+        le, r = c - w / 2, c + w / 2
+        inside = np.clip((np.minimum(r, (np.arange(cols) + 1) / cols) - np.maximum(le, np.arange(cols) / cols)) * cols, 0, 1)
+        hidden = max(0, min(r, bx + bw) - max(le, bx)) / w * min(1, bh / h)
+        q = float((share * inside).sum()) - 3 * hidden - .5 * abs(c - .5)
+        if size > .1:  # somebody on the screen, large enough to matter
+            q += .6 * max(min(1, t.h / size) * (le + t.w * .6 < t.x < r - t.w * .6) for t in people)
+        if q > best[0] + 1e-6:
+            best = q, float(c)
+    return _still(_rect(best[1], .5, w, h), a)
 
 
 def _busy_x(an: dict, cw: float) -> float:

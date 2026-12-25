@@ -201,7 +201,9 @@ fieldset { border: 0; display: grid; gap: 10px; min-width: 0; } legend { margin-
 .playpad:focus-visible { outline-offset: -4px; }
 .playpad span { display: grid; place-content: center; width: 58px; height: 58px; border-radius: 50%; background: rgba(8, 20, 23, .7); color: #fff; transition: transform .22s var(--spring), background .15s; } .playpad:hover span { transform: scale(1.09); background: var(--accent); color: var(--on); } .playpad svg { width: 28px; }
 .demo { position: absolute; inset: 0; background: var(--bg, #58616f) center/cover; } .demo > div { width: 100%; height: 100%; overflow: hidden; } .demo .cam { width: 100%; height: 100%; } .demo svg, .demo .game { width: 100%; height: 100%; display: block; }
-.demo.split, .demo.stack { display: grid; grid-template-rows: 50% 50%; } .demo.stack { grid-template-rows: var(--cam) 1fr; } .demo > div { min-height: 0; overflow: hidden; }
+.demo.split, .demo.stack { display: grid; grid-template-rows: 50% 50%; } .demo .game.whole { height: auto; aspect-ratio: 16/9; top: 50%; transform: translateY(-50%); }
+.marker { position: relative; cursor: crosshair; touch-action: none; user-select: none; } .marker video { display: block; width: 100%; max-height: 60vh; pointer-events: none; background: #000; }
+.marker i { position: absolute; border: 2px solid var(--accent, #ff9a4d); box-shadow: 0 0 0 9999px rgb(0 0 0 / .45); pointer-events: none; } .marker { overflow: hidden; } .demo > div { min-height: 0; overflow: hidden; }
 .demo.fit { display: grid; align-content: center; } .demo.fit .scene { aspect-ratio: 16/9; width: auto; height: auto; }
 .game { background: linear-gradient(#5d7a92 0 46%, #54775f 46%); position: relative; } .game::after { content: ""; position: absolute; left: 38%; top: 34%; width: 24%; aspect-ratio: 1; border-radius: 4px; background: #c9774f; }
 .p-wall { fill: #6f7a8a; } .p-lamp { fill: #8d98a7; } .p-body { fill: #3c4a63; } .p-neck { fill: #c99b7d; } .p-face { fill: #dfb294; } .p-hair { fill: #3a2c28; }

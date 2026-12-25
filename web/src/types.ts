@@ -12,7 +12,7 @@ export interface Recipe {
   frame: {
     aspect: "9:16" | "4:5" | "1:1" | "16:9"; layout: string; empty: string; focus_x: number; focus_y: number; zoom: number;
     punch: number; punch_style: string; drift: number; background: string; background_color: string; background_color2: string; background_image: string;
-    inset: number; radius: number; divider: number; divider_color: string; cam_share: number; height: number; fps: number; trim_bars: boolean;
+    inset: number; radius: number; divider: number; divider_color: string; cam_share: number; cam_place: "top" | "bottom"; screen: "fill" | "whole"; cam_box: [number, number, number, number] | null; height: number; fps: number; trim_bars: boolean;
   };
   look: {
     auto: boolean; brightness: number; contrast: number; saturation: number; warmth: number; tint: number; fade: number; sharpen: number; vignette: number; grain: number;
@@ -24,7 +24,7 @@ export interface Recipe {
     punctuation: boolean; smart: boolean; translate: string; entrance: string; align: "left" | "center" | "right"; angle: number; dim: number; plate: boolean; plate_color: string; plate_opacity: number;
     emoji: boolean; emoji_size: number; emoji_pos: string; by_speaker: boolean; color2: string; color3: string;
   };
-  hook: Titled & { uppercase: boolean };
+  hook: Titled & { uppercase: boolean; smart: boolean };
   end: Titled & { text: string };
   cuts: { remove_silence: boolean; max_pause: number; remove_fillers: boolean; breath: number; speed: number; transition: string; transition_gap: number; fade_in: number; fade_out: number };
   audio: { normalize: boolean; loudness: number; clean: number; cleaner: string; clarity: number; music: string; music_volume: number; music_start: number; duck: boolean; censor: string; sfx: string; sfx_volume: number };
@@ -63,8 +63,8 @@ export type Rect = [number, number, number, number];
 export interface Sticker { a: number; b: number; em: string; file: string; x: number; y: number; size: number }
 export interface Preview {
   duration: number; length: number; width: number; height: number; background: string; background_color: string;
-  wave?: number[]; keep: [number, number][]; zooms: [number, number, number][]; box: Rect;
-  shots: { s: number; e: number; layout: string; area?: Rect; panels: { dst: Rect; path: [number, number, number, number, number][] }[] }[];
+  wave?: number[]; keep: [number, number][]; zooms: [number, number, number][]; box: Rect; title_y: number;
+  shots: { s: number; e: number; layout: string; area?: Rect; open?: boolean; seam?: number; panels: { dst: Rect; path: [number, number, number, number, number][] }[] }[];
   groups: { y: number | null; color?: string; rows?: number[]; fit?: number; words: { s: number; e: number; t: string; key: boolean; hi?: boolean }[] }[];
   smooth: boolean; drift: number; divider: number; divider_color: string; beats: number[]; auto: [number, number, number, number, number]; stickers: Sticker[];
   inserts: Shown[]; notes: { k: number; a: number; b: number }[]; title: string; translation: Translation | null;

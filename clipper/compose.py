@@ -161,7 +161,7 @@ class Compositor:
             z *= 1 + .06 * p
             dx = .022 * p * math.sin(dt * 75)
         fit = sh["layout"] == "fit"
-        if fit:
+        if fit or sh.get("open"):
             self._background(src, sh.get("area") or self.pl["box"])
         for q in sh["panels"]:
             x, y, w, h = q["dst"]
@@ -180,7 +180,7 @@ class Compositor:
                     for (s, a), u in zip(spots, under):
                         s[:] = (s * a + u * (1 - a) + .5).astype(np.uint8)
         if self.line and len(sh["panels"]) == 2:
-            y, hh = sh["panels"][1]["dst"][1] * H, max(2, self.pl["divider"] * H)
+            y, hh = sh.get("seam", sh["panels"][1]["dst"][1]) * H, max(2, self.pl["divider"] * H)
             for k, o in enumerate(self.out):
                 d = 2 if k else 1
                 o[round((y - hh / 2) / 2) * 2 // d:round((y + hh / 2) / 2) * 2 // d] = self.line[k]

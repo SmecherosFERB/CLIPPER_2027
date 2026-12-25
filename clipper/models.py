@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import time
 import uuid
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -58,6 +58,9 @@ class Find(Part):
         return self
 
 
+Unit = Annotated[float, Field(ge=0, le=1)]
+
+
 class Frame(Part):
     aspect: Literal["9:16", "4:5", "1:1", "16:9"] = "9:16"
     layout: Literal["auto", "follow", "split", "stack", "fit", "center", "manual"] = "auto"
@@ -77,9 +80,22 @@ class Frame(Part):
     divider: float = Field(0, ge=0, le=0.02)  # line between the two panels
     divider_color: str = Field("#FFFFFF", pattern=r"^#[0-9a-fA-F]{6}$")
     cam_share: float = Field(0.36, ge=0.2, le=0.6)  # how much the camera takes in the gaming layout
+    cam_place: Literal["top", "bottom"] = "top"
+    screen: Literal["fill", "whole"] = "fill"  # next to the camera: the part where something happens, or all of the screen
+    cam_box: tuple[Unit, Unit, Unit, Unit] | None = None  # the camera's rectangle in the video (x, y, w, h), if marked by hand
     height: Literal[720, 1080] = 1080  # short side of the clip
     trim_bars: bool = True  # crop black bars that are part of the source
     fps: Literal[0, 24, 30, 60] = 0  # 0 = same as source (60 at most)
+
+    @field_validator("cam_box")
+    @classmethod
+    def _box(cls, v):
+        """Kept inside the frame; a click without a drag is no rectangle."""
+        if v is None:
+            return None
+        x, y, w, h = v
+        w, h = min(w, 1 - x), min(h, 1 - y)
+        return (x, y, w, h) if w >= .03 and h >= .03 else None
 
 
 class Look(Part):
@@ -142,6 +158,7 @@ class HookTitle(Part):
     color: str = Field("#111111", pattern=r"^#[0-9a-fA-F]{6}$")
     box: str = Field("#FFFFFF", pattern=r"^#[0-9a-fA-F]{6}$")
     y: float = Field(0.16, ge=0.03, le=0.95)
+    smart: bool = True  # moves away from the asked height if it would cover a face or the subtitles
     style: Literal["box", "outline", "plain"] = "box"
     entrance: Literal["none", "pop", "fade", "slide"] = "pop"
 

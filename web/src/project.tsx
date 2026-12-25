@@ -226,7 +226,7 @@ function RecipeDialog({ p, mode, onClose, act }: { p: Project; mode: "find" | "l
       ? <><p className="dim">{lost ? `The ${lost} clips found automatically will be replaced. The transcript is reused.` : "The transcript is reused, so this is quick."}</p><button type="button" className="btn primary" onClick={() => { onClose(); act(() => post(`/api/projects/${p.id}/start`, { recipe: r })); }}>Find clips</button></>
       : <><p className="dim">Anything you changed on a single clip stays as it is.</p><button type="button" className="btn primary" onClick={() => { onClose(); act(async () => { await put(`/api/projects/${p.id}/recipe`, r); await post(`/api/projects/${p.id}/render`, {}); }); }}>Apply and render</button></>}>
       <div className="config">
-        <div><Presets r={r} setR={(x) => setR(find ? x : { ...x, find: r.find })} /><RecipeEditor r={r} set={set} skipFind={!find} /></div>
+        <div><Presets r={r} setR={(x) => setR(find ? x : { ...x, find: r.find })} /><RecipeEditor r={r} set={set} skipFind={!find} film={p.source.file ? { src: `/api/projects/${p.id}/source`, t: p.clips.length ? (p.clips[0].start + p.clips[0].end) / 2 : p.source.duration / 2 } : undefined} /></div>
         <LookSide r={r} set={set} poster={`/api/projects/${p.id}/poster`} logo={r.brand.logo ? `/api/library/${r.brand.logo}` : undefined} />
       </div>
     </Dialog>

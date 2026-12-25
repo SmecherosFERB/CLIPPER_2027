@@ -110,7 +110,7 @@ def keyword(w: str) -> bool:
 
 
 def build_ass(words: list[dict], dur: float, W: int, H: int, st: Captions, hook: HookTitle, title: str,
-              brand: Brand, censor: bool, seams: list[tuple[float, float, float]] = (), end: End | None = None, notes: list[dict] = ()) -> str:
+              brand: Brand, censor: bool, seams: list[tuple[float, float, float]] = (), end: End | None = None, notes: list[dict] = (), title_y: float | None = None) -> str:
     st, hook = suited(st, " ".join(w["t"] for w in words)), suited(hook, title)
     unit = min(H, W * 16 / 9) / 100  # sizes stay visually equal in any format
     fs = st.size * unit  # em size, in pixels
@@ -143,7 +143,7 @@ def build_ass(words: list[dict], dur: float, W: int, H: int, st: Captions, hook:
         _caption_events(add, words, dur, W, H, st, fs, k, mx, censor, seams)
     if hook.enabled and title.strip():
         head.append(_title_style("Hook", hook, unit, k, mx))
-        _title(add, "Hook", hook, title, 0, dur if hook.seconds == 0 else min(dur, hook.seconds), W, H, unit, k, mx, hook.uppercase)
+        _title(add, "Hook", hook, title, 0, dur if hook.seconds == 0 else min(dur, hook.seconds), W, H, unit, k, mx, hook.uppercase, at=title_y)
     if end and end.enabled and end.text.strip():
         end = suited(end, end.text)
         head.append(_title_style("End", end, unit, k, mx))
@@ -185,6 +185,26 @@ def end_height(end: End, st: Captions, levels: list[float], W: int, H: int) -> f
         if abs(y - at) < need:
             y = at - need if at - need > .06 else at + need
     return y
+
+
+def title_height(t: HookTitle, text: str, st: Captions, heads: list, levels: list[float], W: int, H: int) -> float:
+    """Where the title goes: where it was asked to, or the nearest place where it covers neither a face nor the subtitles.
+    heads = the faces at a few moments while the title is shown; levels = the heights of the subtitles then."""
+    if not t.smart or not text.strip() or not heads:
+        return t.y
+    t, unit = suited(t, text), min(H, W * 16 / 9) / 100
+    rows, em = rows_of(t, text.upper() if t.uppercase else text, W, unit), t.size * unit
+    high = (len(rows) * em * fonts.info(t.font)["line"] + 32 * unit / 19.2) / H / 2
+    wide = (max(fonts.width(t.font, x) for x in rows) * em + 32 * unit / 19.2) / W / 2
+    need = high + (min(2, st.lines) * st.size * .62 + .6) * unit / H
+
+    def cost(y: float) -> float:
+        hidden = sum(max(0, min(y + high, d) - max(y - high, b)) / (d - b) * max(0, min(.5 + wide, c) - max(.5 - wide, a)) / (c - a)
+                     for faces in heads for a, b, c, d in faces) / len(heads)
+        crossed = max((max(0, need - abs(y - v)) / need for v in levels), default=0)
+        return abs(y - t.y) + 3 * hidden + 2 * crossed
+    low, top = max(.07 + high, 0), .8 - high  # where no app puts its buttons
+    return t.y if cost(t.y) < .12 else min((t.y, *(round(low + k * .01, 3) for k in range(int((top - low) * 100) + 1))), key=cost)
 
 
 def _title(add, style: str, t: HookTitle | End | Note, text: str, a: float, b: float, W, H, unit, k, mx, upper=False, at: float | None = None, cx: float = .5) -> None:
